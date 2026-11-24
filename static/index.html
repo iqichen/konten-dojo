@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Mortal v3 本地 1v3 日麻对战台</title>
+<title>王牌道场 · 日麻决策与实战训练台</title>
 <style>
   :root {
     --bg: #0b1915;
@@ -611,7 +611,7 @@
 <div id="dropOverlay" class="drop-overlay">📂 松开鼠标即可导入 JSON 复刻局面</div>
 
 <div class="topbar">
-  <div class="brand">🀄 Mortal v3</div>
+  <div class="brand">🀄 王牌道场</div>
   <div class="nav-tabs">
     <button class="tab-btn active pz" id="tabPuzzle" onclick="switchTab('puzzle')">⚡ 一念之间</button>
     <button class="tab-btn" id="tabPlay" onclick="switchTab('play')">🀄 实战练习</button>
@@ -1736,7 +1736,7 @@ function _buildUnifiedBaseSnapshot(board, meta) {
   const closedHand = hasDrawn ? rawHand.slice(0, -1) : rawHand.slice();
   const drawnTile = hasDrawn ? rawHand[rawHand.length - 1] : null;
   return {
-    schema: "mortal-snapshot-v2",
+    schema: "wanpai-dojo-v2",
     source: meta.source,
     exported_at: meta.exported_at,
     model: meta.model,
@@ -1836,7 +1836,7 @@ function exportCurrentJson() {
     payload.user_choice = pickedObj
       ? { letter: pickedObj.letter, label: pickedObj.label, is_best: !!pickedObj.is_best }
       : null;
-    filename = `mortal_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
+    filename = `王牌道场_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
   } else {
     if (!gState) {
       alert("牌局尚未加载完成，请稍候再导出。");
@@ -1856,7 +1856,7 @@ function exportCurrentJson() {
     });
     payload.game_mode = gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场";
     payload.mortal_hint = gState.hint && gState.hint.available ? gState.hint.top : null;
-    filename = `mortal_${gState.round_label}_第${turnNum}巡_${tsFile}.json`;
+    filename = `王牌道场_${gState.round_label}_第${turnNum}巡_${tsFile}.json`;
   }
 
   const jsonStr = JSON.stringify(payload, null, 2);
