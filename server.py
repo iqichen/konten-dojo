@@ -23,6 +23,7 @@ from board_utils import (
     reconstruct_kyoku_state,
     sort_tile_key,
 )
+from intent_analyzer import compute_discard_ukeire, count_visible_tiles
 from mortal_engine import (
     DIFFICULTY_PRESETS,
     MortalModel,
@@ -99,6 +100,7 @@ class GameSession:
         self.pending_round_summary: Optional[dict] = None
         self.action_log: List[str] = []
         self.last_hint: Optional[dict] = None
+        self.last_human_review: Optional[dict] = None
         self.human_stats = {"rounds": 0, "wins": 0, "tsumos": 0, "deal_ins": 0, "riichis": 0, "calls": 0}
         self._round_flags = {"riichi": False, "call": False}
         self._round_eval = self._make_empty_round_eval()
@@ -133,16 +135,26 @@ class GameSession:
         if chosen_idx == res["greedy_idx"] or q_loss < 1e-4:
             ev["top1_hits"][seat] += 1
         ev["q_loss_sum"][seat] += min(q_loss, 4.0)
-        if seat == 0 and q_loss >= 0.60:
-            prev = ev["human_worst"]
-            if prev is None or q_loss > prev["q_loss"]:
-                turn_num = int(self.states[0].at_turn) + 1
-                ev["human_worst"] = {
-                    "turn": turn_num,
-                    "you": action_idx_to_label(chosen_idx, self.states[0]),
-                    "mortal": action_idx_to_label(res["greedy_idx"], self.states[0]),
-                    "q_loss": round(q_loss, 2),
-                }
+        if seat == 0:
+            turn_num = int(self.states[0].at_turn) + 1
+            you_lbl = action_idx_to_label(chosen_idx, self.states[0])
+            mortal_lbl = action_idx_to_label(res["greedy_idx"], self.states[0])
+            self.last_human_review = {
+                "turn": turn_num,
+                "you": you_lbl,
+                "mortal": mortal_lbl,
+                "is_best": (chosen_idx == res["greedy_idx"] or q_loss < 1e-4),
+                "q_loss": round(q_loss, 2),
+            }
+            if q_loss >= 0.60:
+                prev = ev["human_worst"]
+                if prev is None or q_loss > prev["q_loss"]:
+                    ev["human_worst"] = {
+                        "turn": turn_num,
+                        "you": you_lbl,
+                        "mortal": mortal_lbl,
+                        "q_loss": round(q_loss, 2),
+                    }
 
     def _compute_round_ratings(self, kyoku_slice: List[dict], snap: dict, hora_evs: List[dict], total_deltas: List[int], ura_markers: List[str]) -> dict:
         ev = self._round_eval
@@ -399,6 +411,7 @@ class GameSession:
             new_scores = [snap["scores"][i] + total_deltas[i] for i in range(4)]
             ratings = self._compute_round_ratings(kyoku_slice, snap, hora_evs, total_deltas, ura_markers)
             self._round_eval = self._make_empty_round_eval()
+            self.last_human_review = None
             self.pending_round_summary = {
                 "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局 {snap['honba']}本场",
                 "is_ryukyoku": len(hora_evs) == 0,
@@ -581,6 +594,83 @@ class GameSession:
         # Opponent hand counts (hidden tiles!)
         opp_hand_counts = [len(snap["hands"][s]) for s in range(4)]
 
+        # 1) Live Mortal rating & stats for right sidebar
+        d0 = self._round_eval["decisions"][0]
+        if d0 > 0:
+            avg_l0 = self._round_eval["q_loss_sum"][0] / d0
+            mr0 = self._round_eval["top1_hits"][0] / d0
+            cur_play_score = int(round(max(25.0, min(100.0, 100.0 - avg_l0 * 16.0 - (1.0 - mr0) * 18.0))))
+            cur_match_rate = int(round(100.0 * mr0))
+        else:
+            cur_play_score = None
+            cur_match_rate = None
+        my_score = snap["scores"][0]
+        cur_rank = 1 + sum(1 for s in range(1, 4) if snap["scores"][s] > my_score)
+        hist_play = self._match_eval[0]["play"]
+        live_eval = {
+            "round_play_score": cur_play_score,
+            "round_match_rate": cur_match_rate,
+            "round_decisions": d0,
+            "last_review": self.last_human_review,
+            "current_rank": cur_rank,
+            "match_avg_play": round(sum(hist_play) / len(hist_play), 1) if hist_play else None,
+            "human_stats": dict(self.human_stats),
+        }
+
+        # 2) 0ms exact ukeire map (per discardable tile) & wait remaining counts
+        board_for_uke = {
+            "human_hand": human_hand,
+            "discards": snap["discards"],
+            "melds": snap["melds"],
+            "dora_markers": snap["dora_markers"],
+        }
+        vis_counts = count_visible_tiles(board_for_uke)
+        wait_counts = []
+        if shanten == 0 and waits:
+            for w in waits:
+                w34 = TILE_NAMES_37.index(mjai_to_deaka(w))
+                wait_counts.append({"pai": w, "rem": max(0, 4 - vis_counts[w34])})
+
+        ukeire_map: Dict[str, dict] = {}
+        waiting_bots = self._needs_bot_step()
+        if not waiting_bots and not self.env.done() and self.pending_round_summary is None:
+            seen_disc = set()
+            for a in legal_ui:
+                if a["kind"] == "discard" and a["tile"] and a["tile"] not in seen_disc:
+                    seen_disc.add(a["tile"])
+                    try:
+                        ukeire_map[a["tile"]] = compute_discard_ukeire(board_for_uke, a["tile"], include_tiles=True)
+                    except Exception:
+                        pass
+
+        # 3) Exact genbutsu (现物) against any riichi opponents
+        riichi_safe = []
+        for s in (1, 2, 3):
+            if not snap["riichi_declared"][s]:
+                continue
+            gen_set = {mjai_to_deaka(d["pai"]) for d in snap["discards"][s]}
+            # Also include all tiles discarded by any player AFTER s declared reach
+            seen_r = False
+            for ev in kyoku_evs:
+                et = ev.get("type")
+                if et == "reach" and ev.get("actor") == s:
+                    seen_r = True
+                elif seen_r and et == "dahai":
+                    gen_set.add(mjai_to_deaka(ev["pai"]))
+            safe_in_hand = []
+            added_d = set()
+            for p in human_hand:
+                dp = mjai_to_deaka(p)
+                if dp in gen_set and dp not in added_d:
+                    safe_in_hand.append(p)
+                    added_d.add(dp)
+            riichi_safe.append({
+                "seat": s,
+                "label": ["自家", "下家", "对家", "上家"][s],
+                "wind": seat_winds[s],
+                "safe_tiles": safe_in_hand,
+            })
+
         game_over_info = None
         if self.env.done():
             sc = list(self.env.scores())
@@ -628,10 +718,14 @@ class GameSession:
             "discards": snap["discards"],
             "last_actor": snap["last_actor"],
             "last_tile": snap["last_tile"],
-            "legal_actions": [] if self._needs_bot_step() else legal_ui,
-            "waiting_for_bots": self._needs_bot_step(),
+            "legal_actions": [] if waiting_bots else legal_ui,
+            "waiting_for_bots": waiting_bots,
             "shanten": shanten,
             "waits": waits,
+            "wait_counts": wait_counts,
+            "ukeire_map": ukeire_map,
+            "riichi_safe": riichi_safe,
+            "live_eval": live_eval,
             "at_furiten": bool(self.states[0].at_furiten),
             "pending_round_summary": self.pending_round_summary,
             "game_over": game_over_info,

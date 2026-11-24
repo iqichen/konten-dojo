@@ -263,6 +263,7 @@
     overflow: hidden;
   }
   .tile img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block; }
+  .tile.xs { width: 24px; height: 33px; border-bottom-width: 2px; border-radius: 4px; padding: 1px; }
   .tile.sm { width: 46px; height: 62px; border-bottom-width: 4px; border-radius: 5px; padding: 2px; }
   .tile.md { width: 51px; height: 68px; border-bottom-width: 5px; border-radius: 6px; padding: 2px; }
   .tile.lg { width: 73px; height: 99px; border-bottom-width: 7px; border-radius: 8px; padding: 3px; }
@@ -412,8 +413,40 @@
   .hint-bar-bg { height: 4px; background: rgba(255,255,255,0.08); border-radius: 2px; margin-top: 3px; overflow: hidden; }
   .hint-bar-fill { height: 100%; background: var(--cyan); }
   .log-list {
-    max-height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+    flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
     color: #b5d1c7; line-height: 1.4;
+  }
+  .eval-kpi-row {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 7px;
+  }
+  .eval-kpi {
+    background: rgba(0,0,0,0.28); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 6px; padding: 5px 6px; text-align: center;
+  }
+  .eval-kpi small { display: block; font-size: 10px; color: #8fb8aa; }
+  .eval-kpi b { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .review-pill {
+    padding: 6px 8px; border-radius: 6px; font-size: 11.5px; line-height: 1.45;
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
+  }
+  .review-pill.ok { background: rgba(22, 101, 52, 0.32); border-color: rgba(74, 222, 128, 0.45); color: #bbf7d0; }
+  .review-pill.warn { background: rgba(153, 27, 27, 0.32); border-color: rgba(248, 113, 113, 0.45); color: #fecaca; }
+  .mini-tiles-grid {
+    display: flex; flex-wrap: wrap; gap: 5px 6px; margin-top: 6px; align-items: center;
+  }
+  .mini-tile-item {
+    display: inline-flex; flex-direction: column; align-items: center; gap: 1px;
+  }
+  .mini-tile-cnt {
+    font-size: 10px; color: #7dd3fc; font-weight: 700; line-height: 1;
+  }
+  .mini-tile-cnt.zero { color: #64748b; }
+  .safe-banner {
+    margin-top: 8px; padding-top: 7px; border-top: 1px dashed rgba(248, 113, 113, 0.35);
+  }
+  .safe-head {
+    font-size: 11px; font-weight: 700; color: #fca5a5; margin-bottom: 4px;
+    display: flex; align-items: center; gap: 5px;
   }
 
   /* Modal */
@@ -707,15 +740,26 @@
     </div>
 
     <div class="side-card">
-      <h3><span>📜 牌局动态</span></h3>
-      <div class="log-list" id="actionLog"></div>
+      <h3>
+        <span>📊 实时评分 & 上一手复盘</span>
+        <span id="liveRankBadge" style="font-size:11px;color:#f5c542;font-weight:600;"></span>
+      </h3>
+      <div id="liveEvalPanel" style="color:#89aba0;">出牌后将实时反馈 Mortal 操作分与吻合度。</div>
     </div>
 
-    <div class="side-card" style="font-size:11px;color:#8cb3a6;line-height:1.55;">
-      <b style="color:#d4ede4;">操作说明：</b><br>
-      • 直接点击高亮手牌即可切牌；<br>
-      • 点击「立直」后，再点要宣言切出的牌；<br>
-      • 随时可在顶部切换任意对手难度（立即生效）或点「开新局」。
+    <div class="side-card">
+      <h3>
+        <span>🎯 牌效进张 & 听牌</span>
+        <label style="font-size:11px;color:#9cc2b5;font-weight:400;cursor:pointer;">
+          <input type="checkbox" id="ukeireChk" checked onchange="renderUkeirePanel()" /> 牌效辅助
+        </label>
+      </h3>
+      <div id="ukeirePanel" style="color:#89aba0;font-size:11.5px;">鼠标悬停手牌即可查看切牌后的有效进张与剩余枚数。</div>
+    </div>
+
+    <div class="side-card" style="flex:1;min-height:80px;display:flex;flex-direction:column;">
+      <h3><span>📜 牌局动态</span></h3>
+      <div class="log-list" id="actionLog"></div>
     </div>
   </div>
 </div>
@@ -818,6 +862,7 @@ const DIFF_OPTS = [
 ];
 
 let gState = null;
+let hoveredPlayPai = null;
 let modelTagStr = "mortal3-b40c192-t23032505";
 let busy = false;
 let botTimer = null;
@@ -905,6 +950,121 @@ function renderRiver(s) {
   }).join("");
 }
 
+function renderLiveEvalPanel() {
+  const el = document.getElementById("liveEvalPanel");
+  const rkEl = document.getElementById("liveRankBadge");
+  const le = gState && gState.live_eval;
+  if (!le) {
+    if (rkEl) rkEl.textContent = "";
+    el.innerHTML = `<span style="color:#89aba0;">出牌后将实时反馈 Mortal 操作分与吻合度。</span>`;
+    return;
+  }
+  if (rkEl) rkEl.textContent = `当前第 ${le.current_rank} 位`;
+
+  const ps = le.round_play_score;
+  const mr = le.round_match_rate;
+  const pColor = ps === null ? "#94a3b8" : (ps >= 85 ? "#4ade80" : (ps >= 68 ? "#f5c542" : "#f87171"));
+  const st = le.human_stats || {};
+
+  let html = `<div class="eval-kpi-row">
+    <div class="eval-kpi"><small>本局操作分</small><b style="color:${pColor};">${ps !== null ? ps : "—"}</b></div>
+    <div class="eval-kpi"><small>Mortal 吻合</small><b style="color:#7dd3fc;">${mr !== null ? mr + "%" : "—"}</b></div>
+    <div class="eval-kpi"><small>场均操作分</small><b style="color:#fde68a;">${le.match_avg_play !== null ? le.match_avg_play : (ps !== null ? ps : "—")}</b></div>
+  </div>`;
+
+  const rv = le.last_review;
+  if (rv) {
+    if (rv.is_best) {
+      html += `<div class="review-pill ok">✅ 第 ${rv.turn} 巡 <b>${rv.you}</b> 与满血 Mortal 一致！</div>`;
+    } else {
+      const cls = rv.q_loss >= 0.6 ? "warn" : "";
+      html += `<div class="review-pill ${cls}">第 ${rv.turn} 巡：你选 <b>${rv.you}</b> → Mortal 推荐 <b style="color:#4ade80;">${rv.mortal}</b> <small style="color:#94a3b8;">(Q差 -${rv.q_loss})</small></div>`;
+    }
+  } else {
+    html += `<div class="review-pill" style="color:#8fb8aa;">本局尚无已评估手数，切牌后实时显示复盘。</div>`;
+  }
+
+  html += `<div style="margin-top:6px;font-size:11px;color:#9ec4b6;display:flex;justify-content:space-between;">
+    <span>和 <b>${st.wins || 0}</b> · 铳 <b>${st.deal_ins || 0}</b></span>
+    <span>立直 <b>${st.riichis || 0}</b> · 副露 <b>${st.calls || 0}</b></span>
+  </div>`;
+  el.innerHTML = html;
+}
+
+function previewUkeire(pai) {
+  hoveredPlayPai = pai;
+  renderUkeirePanel();
+}
+
+function renderUkeirePanel() {
+  const el = document.getElementById("ukeirePanel");
+  if (!gState) return;
+  const enabled = document.getElementById("ukeireChk") && document.getElementById("ukeireChk").checked;
+  let html = "";
+
+  if (!enabled) {
+    html = `<div style="color:#789d90;">已关闭牌效辅助（纯实战模式）。</div>`;
+  } else {
+    const umap = gState.ukeire_map || {};
+    const keys = Object.keys(umap);
+    const waits = gState.wait_counts || [];
+
+    if (keys.length > 0) {
+      let targetPai = (hoveredPlayPai && umap[hoveredPlayPai]) ? hoveredPlayPai : null;
+      if (!targetPai) {
+        // Default to the best-shanten, highest-ukeire discard
+        targetPai = keys.slice().sort((a, b) => (umap[a].shanten - umap[b].shanten) || (umap[b].ukeire - umap[a].ukeire))[0];
+      }
+      const info = umap[targetPai];
+      const shTxt = info.shanten === 0 ? "听牌" : `${info.shanten} 向听`;
+      const isHover = hoveredPlayPai === targetPai;
+      html += `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+        <span style="display:inline-flex;align-items:center;gap:5px;color:#eef5f2;font-weight:700;">
+          ${isHover ? "悬停切" : "最大牌效切"} ${tileHtml(targetPai, "xs")}
+        </span>
+        <span class="uke-tag">${shTxt} · 进张 ${info.ukeire} 枚</span>
+      </div>`;
+      if (info.tiles && info.tiles.length > 0) {
+        const showTiles = info.tiles.slice(0, 14);
+        html += `<div class="mini-tiles-grid">` + showTiles.map(t =>
+          `<div class="mini-tile-item">${tileHtml(t.pai, "xs")}<span class="mini-tile-cnt">×${t.rem}</span></div>`
+        ).join("") + (info.tiles.length > 14 ? `<span style="font-size:10px;color:#8fb8aa;">+${info.tiles.length - 14}种</span>` : "") + `</div>`;
+      } else {
+        html += `<div style="color:#8fb8aa;margin-top:4px;">无有效进张。</div>`;
+      }
+    } else if (waits.length > 0) {
+      const totalRem = waits.reduce((s, w) => s + w.rem, 0);
+      html += `<div style="display:flex;justify-content:space-between;align-items:center;">
+        <b style="color:#f5c542;">听牌中</b>
+        <span class="uke-tag">剩余 ${totalRem} 枚</span>
+      </div>`;
+      html += `<div class="mini-tiles-grid">` + waits.map(w =>
+        `<div class="mini-tile-item">${tileHtml(w.pai, "xs")}<span class="mini-tile-cnt ${w.rem === 0 ? 'zero' : ''}">剩${w.rem}</span></div>`
+      ).join("") + `</div>`;
+    } else {
+      html += `<div style="color:#89aba0;">当前 ${gState.shanten} 向听（轮到你切牌时悬停手牌看进张）。</div>`;
+    }
+  }
+
+  // Always show Riichi Genbutsu (现物) defense quick-check when any opponent is in Riichi!
+  const rs = gState.riichi_safe || [];
+  if (rs.length > 0) {
+    html += `<div class="safe-banner">`;
+    for (const r of rs) {
+      html += `<div class="safe-head">🛡️ 对 ${r.label}(${r.wind}) 立直现物：</div>`;
+      if (r.safe_tiles && r.safe_tiles.length > 0) {
+        html += `<div class="mini-tiles-grid" style="margin-top:2px;margin-bottom:5px;">` +
+          r.safe_tiles.map(p => tileHtml(p, "xs")).join("") + `</div>`;
+      } else {
+        html += `<div style="font-size:11px;color:#fca5a5;margin-bottom:4px;">手牌中无现物安牌！</div>`;
+      }
+    }
+    html += `</div>`;
+  }
+
+  el.innerHTML = html;
+}
+
 function renderHintPanel() {
   const el = document.getElementById("hintPanel");
   const h = gState && gState.hint;
@@ -970,6 +1130,7 @@ function render() {
 
   // Render human hand
   const hand = gState.human_hand || [];
+  hoveredPlayPai = null;
   document.getElementById("humanHand").innerHTML = hand.map((pai, i) => {
     const isLastDrawn = gState.has_drawn_gap && i === hand.length - 1;
     const actIdx = discardMap[pai];
@@ -977,7 +1138,8 @@ function render() {
     let extra = isLastDrawn ? "drawn-gap " : "";
     extra += canPlay ? "playable " : "disabled ";
     if (hintPai && pai === hintPai && canPlay) extra += "hint-pick ";
-    return tileHtml(pai, "lg", extra, canPlay ? `doAction(${actIdx})` : "");
+    const htmlTile = tileHtml(pai, "lg", extra, canPlay ? `doAction(${actIdx})` : "");
+    return canPlay ? htmlTile.replace("<div ", `<div onmouseenter="previewUkeire('${pai}')" `) : htmlTile;
   }).join("");
 
   // Render action buttons (win / riichi / call / pass)
@@ -1015,9 +1177,11 @@ function render() {
   }
   document.getElementById("furitenBadge").innerHTML = gState.at_furiten ? `<span class="furiten-pill">振听</span>` : "";
 
-  // Log & hint
+  // Log, hint, live eval & ukeire
   document.getElementById("actionLog").innerHTML = (gState.action_log || []).slice().reverse().map(l => `<div>${l}</div>`).join("");
   renderHintPanel();
+  renderLiveEvalPanel();
+  renderUkeirePanel();
 
   // Modals
   const modalBg = document.getElementById("summaryModal");

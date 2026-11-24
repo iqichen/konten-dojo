@@ -72,7 +72,24 @@ def _mjai_to_t34(pai: str) -> int:
     return TILE_NAMES_37.index(d)
 
 
-def compute_discard_ukeire(board: dict, discard_pai: str) -> Dict[str, Any]:
+def count_visible_tiles(board: dict) -> List[int]:
+    """Count all visible copies of each 34-tile index across hand, rivers, melds, and dora markers."""
+    visible = [0] * 34
+    for p in board.get("human_hand", []):
+        visible[_mjai_to_t34(p)] += 1
+    for s in range(4):
+        for d in board.get("discards", [[], [], [], []])[s]:
+            if not d.get("called"):
+                visible[_mjai_to_t34(d["pai"])] += 1
+        for m in board.get("melds", [[], [], [], []])[s]:
+            for t in m.get("tiles", []):
+                visible[_mjai_to_t34(t)] += 1
+    for dm in board.get("dora_markers", []):
+        visible[_mjai_to_t34(dm)] += 1
+    return visible
+
+
+def compute_discard_ukeire(board: dict, discard_pai: str, include_tiles: bool = False) -> Dict[str, Any]:
     """Exact 0ms post-discard shanten and remaining unseen effective tile count (ukeire)."""
     hand = list(board.get("human_hand", []))
     if discard_pai in hand:
@@ -84,21 +101,7 @@ def compute_discard_ukeire(board: dict, discard_pai: str) -> Dict[str, Any]:
                 hand.pop(i)
                 break
 
-    # Count all visible tiles across hand, all 4 rivers, all 4 melds, and dora markers
-    visible = [0] * 34
-    for p in hand:
-        visible[_mjai_to_t34(p)] += 1
-    visible[_mjai_to_t34(discard_pai)] += 1
-    for s in range(4):
-        for d in board.get("discards", [[], [], [], []])[s]:
-            # Don't double-count called tiles (they appear inside melds)
-            if not d.get("called"):
-                visible[_mjai_to_t34(d["pai"])] += 1
-        for m in board.get("melds", [[], [], [], []])[s]:
-            for t in m.get("tiles", []):
-                visible[_mjai_to_t34(t)] += 1
-    for dm in board.get("dora_markers", []):
-        visible[_mjai_to_t34(dm)] += 1
+    visible = count_visible_tiles(board)
 
     # Build 136-tile IDs for remaining closed hand
     used_cnt = [0] * 34
@@ -111,6 +114,7 @@ def compute_discard_ukeire(board: dict, discard_pai: str) -> Dict[str, Any]:
     base_sh = int(riichienv.calculate_shanten(tiles_136))
     ukeire = 0
     kinds = 0
+    eff_tiles = []
     for t34 in range(34):
         rem = max(0, 4 - visible[t34])
         if rem <= 0 or used_cnt[t34] >= 4:
@@ -119,8 +123,13 @@ def compute_discard_ukeire(board: dict, discard_pai: str) -> Dict[str, Any]:
         if int(riichienv.calculate_shanten(test_tiles)) < base_sh:
             ukeire += rem
             kinds += 1
+            if include_tiles:
+                eff_tiles.append({"pai": TILE_NAMES_37[t34], "rem": rem})
 
-    return {"shanten": base_sh, "ukeire": ukeire, "ukeire_kinds": kinds}
+    res: Dict[str, Any] = {"shanten": base_sh, "ukeire": ukeire, "ukeire_kinds": kinds}
+    if include_tiles:
+        res["tiles"] = eff_tiles
+    return res
 
 
 def _build_states_from_events(kyoku_events: List[dict]) -> List[Any]:
