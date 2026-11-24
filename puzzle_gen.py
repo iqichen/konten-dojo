@@ -17,26 +17,6 @@ from mortal_engine import (
 )
 
 
-def _describe_context(board: dict, shanten: int, top_cands: List[dict], turn: int) -> str:
-    opp_riichi = [board["names"][i] for i in (1, 2, 3) if board["riichi_declared"][i]]
-    opp_melds = [f"{board['names'][i]}({len(board['melds'][i])}副露)" for i in (1, 2, 3) if len(board["melds"][i]) >= 2]
-    tags = [f"第 {turn} 巡", f"{shanten} 向听" if shanten > 0 else "听牌中"]
-    if opp_riichi:
-        tags.append("⚡ " + "/".join(opp_riichi) + "已立直")
-    if opp_melds:
-        tags.append("🔔 " + "/".join(opp_melds))
-    action_types = {c["mjai"].get("type") for c in top_cands}
-    if "reach" in action_types:
-        tags.append("立直 vs 默听")
-    elif action_types & {"pon", "chi", "daiminkan", "ankan", "kakan"}:
-        tags.append("鸣牌 vs 跳过")
-    elif opp_riichi:
-        tags.append("攻守 / 押引判断")
-    else:
-        tags.append("牌效 / 打点取舍")
-    return " ｜ ".join(tags)
-
-
 class PuzzleBank:
     """Generates high-signal 4xMortal puzzles on demand and prepares ONLY the next 1 puzzle
     (plus its batched Mortal Monte Carlo intent & yaku analysis) in the background while
@@ -344,7 +324,6 @@ class PuzzleBank:
             opt["letter"] = letters[i]
 
         stage_cn = {"early": "序盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "终盘 (11巡+/押引)"}[picked["stage"]]
-        context_desc = _describe_context(board, picked["shanten"], cands, picked["turn"])
         puzzle_id = uuid.uuid4().hex[:12]
 
         # Record opponents' real hidden hands (god view, for JSON export / deep analysis only; never shown in UI)
@@ -362,7 +341,6 @@ class PuzzleBank:
             "stage_cn": stage_cn,
             "turn": picked["turn"],
             "num_choices": len(shuffled),
-            "context_desc": context_desc,
             "shanten": picked["shanten"],
             "waits": picked["waits"],
             "at_furiten": picked["at_furiten"],

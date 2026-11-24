@@ -18,7 +18,18 @@
     --tile-bg: #faf6eb;
     --tile-edge: #d8cdb8;
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  * {
+    box-sizing: border-box; margin: 0; padding: 0; user-select: none;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(143, 184, 170, 0.28) transparent;
+  }
+  *::-webkit-scrollbar { width: 5px; height: 5px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb {
+    background: rgba(143, 184, 170, 0.28);
+    border-radius: 99px;
+  }
+  *::-webkit-scrollbar-thumb:hover { background: rgba(143, 184, 170, 0.52); }
   html, body {
     height: 100vh;
     width: 100vw;
@@ -502,10 +513,6 @@
   }
   .pz-banner.ok { background: rgba(22, 101, 52, 0.45); border: 1px solid #4ade80; color: #86efac; }
   .pz-banner.no { background: rgba(153, 27, 27, 0.4); border: 1px solid #f87171; color: #fca5a5; }
-  .pz-ctx-pill {
-    background: rgba(245, 197, 66, 0.14); border: 1px solid rgba(245, 197, 66, 0.35);
-    color: #fde68a; padding: 6px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5;
-  }
   .intent-box {
     margin-top: 5px; padding-top: 5px;
     border-top: 1px dashed rgba(255,255,255,0.1);
@@ -781,11 +788,6 @@
 
   <!-- Puzzle Sidebar -->
   <div class="sidebar">
-    <div class="side-card">
-      <h3><span>⚡ 当前局面</span><span id="pzStageTag" style="font-size:11px;color:#9ec4b6;"></span></h3>
-      <div class="pz-ctx-pill" id="pzContextDesc">正在由满血 Mortal 生成高质量实战局面...</div>
-    </div>
-
     <div class="side-card" style="flex:1;min-height:0;display:flex;flex-direction:column;">
       <h3><span>🎯 Mortal v3 答案解析</span><span id="pzIntentHint" style="font-size:10.5px;color:#8fb8aa;font-weight:400;"></span></h3>
       <div id="pzAnswerPanel" style="color:#89aba0;line-height:1.5;overflow-y:auto;flex:1;padding-right:2px;">
@@ -1373,8 +1375,6 @@ function renderPuzzle() {
   document.getElementById("pzKyotaku").textContent = b.kyotaku;
   document.getElementById("pzDoraMarkers").innerHTML = b.dora_markers.map(m => tileHtmlForBoard(m, dt, "sm", "", "", true)).join("");
   document.getElementById("pzDoraRealTiles").innerHTML = dt.map(t => tileHtmlForBoard(t, dt, "sm", "dora", "", true)).join("");
-  document.getElementById("pzStageTag").textContent = pzData.stage_cn;
-  document.getElementById("pzContextDesc").textContent = pzData.context_desc;
 
   for (let s = 0; s < 4; s++) {
     const isOya = s === b.oya;
@@ -1629,7 +1629,6 @@ function exportCurrentJson() {
       model: pzData.model_tag || modelTagStr,
       stage: pzData.stage_cn,
       stage_key: pzData.stage,
-      context: pzData.context_desc,
       round: {
         label: b.round_label,
         honba: b.honba,
@@ -1852,7 +1851,6 @@ async function importJsonFile(file) {
         stage_cn: `📂 复刻 · ${data.stage || "经典题"}`,
         turn: (data.round && data.round.turn) || 0,
         num_choices: options.length,
-        context_desc: data.context || "已导入经典抉择题目",
         shanten: (data.self && data.self.shanten !== undefined) ? data.self.shanten : 0,
         waits: (data.self && data.self.waits) || [],
         at_furiten: !!(data.self && data.self.at_furiten),
