@@ -1507,7 +1507,8 @@ function renderPuzzle() {
       if (an) {
         const dealCls = an.deal_in_rate >= 15 ? "m-deal" : "m-deal low";
         const ptsVal = an.robust_win_pts !== undefined ? an.robust_win_pts : (an.avg_win_pts || 0);
-        const ptsTxt = ptsVal > 0 ? `<span title="去里宝/一发 + 满贯折算后的稳健胡牌打点">稳健点 <b class="m-pts">${ptsVal}</b></span>` : "";
+        const ptsCls = ptsVal > 0 ? "m-pts" : "m-deal low";
+        const ptsTxt = `<span title="去里宝/一发 + 满贯折算后的稳健胡牌打点">稳健点 <b class="${ptsCls}">${ptsVal}</b></span>`;
         let evTxt = "";
         if (an.robust_ev !== undefined && an.robust_ev !== null) {
           const evSign = an.robust_ev > 0 ? "+" : "";
