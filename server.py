@@ -17,7 +17,6 @@ import mjai.mlibriichi as libriichi
 import riichienv
 
 from board_utils import (
-    BAKAZE_MAP,
     WIND_CN,
     dora_from_marker,
     reconstruct_kyoku_state,
@@ -27,7 +26,6 @@ from intent_analyzer import compute_discard_ukeire, count_visible_tiles
 from mortal_engine import (
     DIFFICULTY_PRESETS,
     MortalModel,
-    TILE_CN,
     TILE_NAMES_37,
     action_idx_to_label,
     match_mjai_to_legal,
@@ -98,7 +96,6 @@ class GameSession:
         self.mjai_cursor = 0
         self.kyoku_start_idx = 0
         self.pending_round_summary: Optional[dict] = None
-        self.action_log: List[str] = []
         self.last_hint: Optional[dict] = None
         self.last_human_review: Optional[dict] = None
         self.human_stats = {"rounds": 0, "wins": 0, "tsumos": 0, "deal_ins": 0, "riichis": 0, "calls": 0}
@@ -303,7 +300,6 @@ class GameSession:
                 self._process_new_log_events()
                 if self.pending_round_summary is not None and idx_s < total - 1:
                     self.pending_round_summary = None
-            self.action_log.append("📂 已从 JSON 精准复刻此对局，可继续打牌或问 Mortal")
             return self.get_ui_state()
 
     def _sync_player(self, p: int, obs):
@@ -337,20 +333,12 @@ class GameSession:
                     self.kyoku_start_idx = abs_idx
                     self._round_flags = {"riichi": False, "call": False}
                     self.human_stats["rounds"] += 1
-                    bk = BAKAZE_MAP.get(ev.get("bakaze", "E"), "东")
-                    self.action_log.append(f"── {bk}{ev.get('kyoku',1)}局 {ev.get('honba',0)}本场 开始 ──")
             elif t == "reach":
-                a = ev["actor"]
-                if a == 0:
+                if ev["actor"] == 0:
                     self._round_flags["riichi"] = True
-                self.action_log.append(f"⚡ {self.names[a]} 宣言立直！")
             elif t in ("pon", "chi", "daiminkan", "ankan", "kakan"):
-                a = ev["actor"]
-                if a == 0:
+                if ev["actor"] == 0:
                     self._round_flags["call"] = True
-                cn = {"pon": "碰", "chi": "吃", "daiminkan": "大明杠", "ankan": "暗杠", "kakan": "加杠"}[t]
-                pai = ev.get("pai") or (ev.get("consumed", [""])[0])
-                self.action_log.append(f"🔔 {self.names[a]} {cn} {TILE_CN.get(pai, pai)}")
             elif t == "hora":
                 hora_evs.append(ev)
                 round_ended = True
@@ -402,11 +390,8 @@ class GameSession:
                         "win_tile": win_tile,
                         "melds": snap["melds"][actor],
                     })
-                    kind_s = "自摸" if is_tsumo else f"荣和 {self.names[target]}"
-                    self.action_log.append(f"🏆 {self.names[actor]} {kind_s} (+{deltas[actor]})")
             elif ryu_ev:
                 total_deltas = list(ryu_ev.get("deltas", [0, 0, 0, 0]))
-                self.action_log.append("🌊 本局流局")
 
             new_scores = [snap["scores"][i] + total_deltas[i] for i in range(4)]
             ratings = self._compute_round_ratings(kyoku_slice, snap, hora_evs, total_deltas, ura_markers)
@@ -434,13 +419,9 @@ class GameSession:
                     self.kyoku_start_idx = abs_idx
                     self._round_flags = {"riichi": False, "call": False}
                     self.human_stats["rounds"] += 1
-                    bk = BAKAZE_MAP.get(ev.get("bakaze", "E"), "东")
-                    self.action_log.append(f"── {bk}{ev.get('kyoku',1)}局 {ev.get('honba',0)}本场 开始 ──")
                     break
 
         self.mjai_cursor = len(log)
-        if len(self.action_log) > 40:
-            self.action_log = self.action_log[-40:]
         return round_ended
 
     def _is_human_auto_riichi_tsumogiri(self) -> bool:
@@ -729,7 +710,6 @@ class GameSession:
             "at_furiten": bool(self.states[0].at_furiten),
             "pending_round_summary": self.pending_round_summary,
             "game_over": game_over_info,
-            "action_log": self.action_log[-12:],
             "hint": self.last_hint,
             "auto_riichi_tsumogiri": self.auto_riichi_tsumogiri,
             "replay": {
