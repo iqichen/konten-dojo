@@ -659,10 +659,6 @@
       <button class="export-btn" id="exportPzBtn" onclick="exportCurrentJson()">📥 导出JSON</button>
       <button class="import-btn" id="importPzBtn" onclick="triggerImportJson()">📂 导入JSON</button>
     </div>
-    <span class="bar-sep"></span>
-    <div class="seat-bar" id="pzHeaderStats" style="border-color:rgba(245,197,66,0.35);">
-      正确率 <b style="color:#4ade80;">—</b> (0/0) ｜ 连胜 <b style="color:#f5c542;">0</b>
-    </div>
   </div>
 </div>
 
@@ -736,7 +732,7 @@
     <div class="side-card collapsible" id="cardUkeire">
       <h3 class="card-toggle" onclick="togglePlayPanel('ukeire')">
         <span>🎯 牌效进张 & 听牌</span>
-        <span class="toggle-meta"><span id="stUkeire">开启</span><span class="chev" id="chevUkeire">▾</span></span>
+        <span class="chev" id="chevUkeire">▾</span>
       </h3>
       <div class="card-body" id="ukeirePanel" style="color:#89aba0;font-size:11.5px;">
         鼠标悬停手牌即可查看切牌后的有效进张与剩余枚数。
@@ -756,7 +752,7 @@
     <div class="side-card collapsible collapsed" id="cardHint">
       <h3 class="card-toggle" onclick="togglePlayPanel('hint')">
         <span>💡 满血 Mortal 建议</span>
-        <span class="toggle-meta"><span id="stHint">已收拢</span><span class="chev" id="chevHint">▸</span></span>
+        <span class="chev" id="chevHint">▸</span>
       </h3>
       <div class="card-body" id="hintPanel" style="color:#89aba0;">
         展开后将自动拉取本巡满血 Mortal Top-5 推荐与 Q 值。
@@ -1004,14 +1000,10 @@ function togglePlayPanel(key) {
   if (chev) chev.textContent = isOpen ? "▾" : "▸";
 
   if (key === "ukeire") {
-    const st = document.getElementById("stUkeire");
-    if (st) st.textContent = isOpen ? "开启" : "已关闭";
     if (isOpen) renderUkeirePanel();
   } else if (key === "eval") {
     if (isOpen) renderLiveEvalPanel();
   } else if (key === "hint") {
-    const st = document.getElementById("stHint");
-    if (st) st.textContent = isOpen ? "开启" : "已收拢";
     if (isOpen) {
       if (
         gState &&
@@ -1549,8 +1541,6 @@ async function loadPuzzle() {
 
 function renderPuzzleStats() {
   const pct = pzStats.total ? Math.round(100 * pzStats.correct / pzStats.total) + "%" : "—";
-  document.getElementById("pzHeaderStats").innerHTML =
-    `正确率 <b style="color:#4ade80;">${pct}</b> (${pzStats.correct}/${pzStats.total}) ｜ 连胜 <b style="color:#f5c542;">${pzStats.streak}</b>`;
   const row = (k, label) => {
     const o = pzStats.byStage[k];
     const p = o.t ? Math.round(100 * o.c / o.t) + "%" : "—";
@@ -1559,7 +1549,10 @@ function renderPuzzleStats() {
   document.getElementById("pzStageStats").innerHTML =
     row("early", "序盘 (1~5巡)") + row("mid", "中盘 (6~10巡)") + row("late", "终盘 (11巡+/押引)") +
     `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;justify-content:space-between;">
-      <span>最高连胜</span><b style="color:#f5c542;">${pzStats.bestStreak} 题</b>
+      <span>总正确率</span><span><b style="color:#4ade80;">${pct}</b> <small style="color:#89aba0;">(${pzStats.correct}/${pzStats.total})</small></span>
+    </div>
+    <div style="display:flex;justify-content:space-between;">
+      <span>连胜 / 最高</span><span><b style="color:#f5c542;">${pzStats.streak}</b> <small style="color:#89aba0;">/ ${pzStats.bestStreak} 题</small></span>
     </div>`;
 }
 
