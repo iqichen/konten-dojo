@@ -305,6 +305,58 @@ class MortalModel:
             "top": candidates[:5],
         }
 
+    def evaluate_batch(self, items: List[tuple]) -> List[dict]:
+        """Fast batched inference for rollout simulations.
+
+        Each item is (state, actor, difficulty). Returns list of chosen MJAI action dicts.
+        """
+        if not items:
+            return []
+        obs_list = []
+        mask_list = []
+        meta = []
+        for state, actor, difficulty in items:
+            obs, mask = state.encode_obs(self.version, False)
+            obs_list.append(obs)
+            mask_list.append(mask)
+            meta.append((state, actor, difficulty))
+
+        obs_np = np.stack(obs_list, axis=0)
+        mask_np = np.stack(mask_list, axis=0)
+
+        with torch.inference_mode():
+            obs_t = torch.as_tensor(obs_np, dtype=torch.float32, device=self.device)
+            mask_t = torch.as_tensor(mask_np, dtype=torch.bool, device=self.device)
+            phi = self.brain(obs_t)
+            q_out = self.dqn(phi, mask_t)
+            greedy_all = q_out.argmax(dim=-1).tolist()
+
+            results = []
+            for i, (state, actor, difficulty) in enumerate(meta):
+                preset = DIFFICULTY_PRESETS.get(difficulty, DIFFICULTY_PRESETS["konten"])
+                eps = preset["epsilon"]
+                greedy_idx = int(greedy_all[i])
+                num_legal = int(mask_np[i].sum())
+                if eps > 0 and greedy_idx != 43 and num_legal > 1 and torch.rand(1).item() < eps:
+                    logits = (q_out[i] / preset["temp"]).masked_fill(~mask_t[i], -torch.inf)
+                    chosen_idx = int(sample_top_p(logits.unsqueeze(0), preset["top_p"]).item())
+                else:
+                    chosen_idx = greedy_idx
+
+                kan_tile_idx = None
+                if chosen_idx == 42:
+                    cans = state.last_cans
+                    if (cans.can_ankan or cans.can_kakan) and (
+                        len(state.ankan_candidates()) + len(state.kakan_candidates()) > 1
+                    ):
+                        kf, km = state.encode_obs(self.version, True)
+                        k_obs = torch.as_tensor(np.expand_dims(kf, axis=0), device=self.device)
+                        k_mask = torch.as_tensor(np.expand_dims(km, axis=0), device=self.device)
+                        k_q = self.dqn(self.brain(k_obs), k_mask)[0]
+                        kan_tile_idx = int(k_q.argmax(-1).item())
+                results.append(action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx))
+        return results
+
 
 def riichienv_action_to_mortal_idx(act) -> int:
     """Convert a riichienv.Action into Mortal's 0..45 action index."""

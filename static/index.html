@@ -90,7 +90,7 @@
     min-height: 0;
     height: calc(100vh - 48px);
     display: grid;
-    grid-template-columns: 1fr 272px;
+    grid-template-columns: 1fr 312px;
     gap: 8px;
     padding: 8px;
     width: 100%;
@@ -506,6 +506,42 @@
     background: rgba(245, 197, 66, 0.14); border: 1px solid rgba(245, 197, 66, 0.35);
     color: #fde68a; padding: 6px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5;
   }
+  .intent-box {
+    margin-top: 5px; padding-top: 5px;
+    border-top: 1px dashed rgba(255,255,255,0.1);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .intent-metrics {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    font-size: 11px; color: #b5d1c7;
+  }
+  .m-win { color: #4ade80; font-weight: 700; }
+  .m-deal { color: #f87171; font-weight: 700; }
+  .m-deal.low { color: #94a3b8; font-weight: 600; }
+  .m-pts { color: #f5c542; font-weight: 700; }
+  .uke-tag {
+    color: #7dd3fc; background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    padding: 0 5px; border-radius: 4px; font-size: 10.5px; font-weight: 600;
+  }
+  .yaku-row { display: flex; flex-wrap: wrap; gap: 4px; }
+  .yaku-chip {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 99px;
+    background: rgba(245, 197, 66, 0.14); border: 1px solid rgba(245, 197, 66, 0.32);
+    color: #fde68a; white-space: nowrap;
+  }
+  .yaku-chip.fold {
+    background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45);
+    color: #bae6fd; font-weight: 700;
+  }
+  .yaku-chip.call {
+    background: rgba(167, 139, 250, 0.16); border-color: rgba(167, 139, 250, 0.4);
+    color: #ddd6fe;
+  }
+  .intent-loading {
+    font-size: 11px; color: #93c5fd; margin-top: 4px;
+    display: flex; align-items: center; gap: 5px;
+  }
   .toast {
     position: fixed; top: 58px; left: 50%; transform: translateX(-50%) translateY(-10px);
     background: rgba(15, 36, 30, 0.96); border: 1px solid var(--gold); color: #fef3c7;
@@ -750,9 +786,9 @@
       <div class="pz-ctx-pill" id="pzContextDesc">正在由满血 Mortal 生成高质量实战局面...</div>
     </div>
 
-    <div class="side-card">
-      <h3><span>🎯 Mortal v3 答案解析</span></h3>
-      <div id="pzAnswerPanel" style="color:#89aba0;line-height:1.5;">
+    <div class="side-card" style="flex:1;min-height:0;display:flex;flex-direction:column;">
+      <h3><span>🎯 Mortal v3 答案解析</span><span id="pzIntentHint" style="font-size:10.5px;color:#8fb8aa;font-weight:400;"></span></h3>
+      <div id="pzAnswerPanel" style="color:#89aba0;line-height:1.5;overflow-y:auto;flex:1;padding-right:2px;">
         请从选项卡片（或直接点手牌中带 A/B/C/D 标签的牌）选出最优解。<br>
         <small style="color:#6d9487;">支持快捷键：1~4 / A~D 答题，空格或回车下一题</small>
       </div>
@@ -1242,8 +1278,47 @@ function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", 
   return `<div class="${cls}" ${clickAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
 }
 
+let pzPollTimer = null;
+
+function stopPuzzlePoll() {
+  if (pzPollTimer !== null) {
+    clearTimeout(pzPollTimer);
+    pzPollTimer = null;
+  }
+}
+
+function pollPuzzleAnalysis(puzzleId, attempt = 0) {
+  stopPuzzlePoll();
+  if (!puzzleId || !pzData || pzData.puzzle_id !== puzzleId || attempt > 40) return;
+  pzPollTimer = setTimeout(async () => {
+    pzPollTimer = null;
+    if (!pzData || pzData.puzzle_id !== puzzleId) return;
+    try {
+      const res = await fetch(`/api/puzzle_analysis/${encodeURIComponent(puzzleId)}`);
+      if (!res.ok) return;
+      const d = await res.json();
+      if (!pzData || pzData.puzzle_id !== puzzleId) return;
+      if (d.status === "ready" && d.data) {
+        pzData.analysis = d.data;
+        pzData.analysis_status = "ready";
+        if (pzAnsweredLetter !== null) renderPuzzle();
+        return;
+      }
+      if (d.status === "error" || d.status === "not_found") {
+        pzData.analysis_status = d.status;
+        if (pzAnsweredLetter !== null) renderPuzzle();
+        return;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    pollPuzzleAnalysis(puzzleId, attempt + 1);
+  }, 850);
+}
+
 async function loadPuzzle() {
   if (pzLoading) return;
+  stopPuzzlePoll();
   pzLoading = true;
   pzAnsweredLetter = null;
   const btn = document.getElementById("genPuzzleBtn");
@@ -1259,6 +1334,9 @@ async function loadPuzzle() {
     if (!res.ok) throw new Error(await res.text());
     pzData = await res.json();
     renderPuzzle();
+    if (pzData.puzzle_id && pzData.analysis_status === "computing") {
+      pollPuzzleAnalysis(pzData.puzzle_id);
+    }
   } catch (e) {
     console.error(e);
     document.getElementById("pzOptions").innerHTML = `<span style="color:#f87171;">生成失败，请点「下一题」重试</span>`;
@@ -1390,7 +1468,9 @@ function renderPuzzle() {
 
   // Answer panel
   const ansEl = document.getElementById("pzAnswerPanel");
+  const hintLbl = document.getElementById("pzIntentHint");
   if (pzAnsweredLetter === null) {
+    if (hintLbl) hintLbl.textContent = "";
     ansEl.innerHTML = `<div style="color:#89aba0;line-height:1.55;">
       请从选项卡片（或直接点手牌上方带 <b style="color:#f5c542;">A/B/C/D</b> 标牌的牌）选出最优解。<br>
       <small style="color:#6d9487;">快捷键：1~4 或 A~D 选择，空格/回车进入下一题</small>
@@ -1399,6 +1479,11 @@ function renderPuzzle() {
     const picked = pzData.options.find(o => o.letter === pzAnsweredLetter);
     const best = pzData.options.find(o => o.is_best);
     const isOk = picked && picked.is_best;
+    const analysisMap = pzData.analysis || null;
+    if (hintLbl) {
+      const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || 20) : 0;
+      hintLbl.textContent = analysisMap ? `Mortal ${sampleN}盘推演` : (pzData.analysis_status === "computing" ? "推演中..." : "");
+    }
     let html = isOk
       ? `<div class="pz-banner ok">✅ 答对了！与满血 Mortal 一致（${best.letter}: ${best.label}）</div>`
       : `<div class="pz-banner no">❌ 选偏了！你选了 ${picked.letter} (${picked.label})，最优解是 <b>${best.letter} (${best.label})</b></div>`;
@@ -1410,6 +1495,44 @@ function renderPuzzle() {
       const letterObj = pzData.options.find(o => o.action_idx === item.action_idx);
       const lTag = letterObj ? `[${letterObj.letter}] ` : "";
       const diffTxt = i === 0 ? "最优" : `Q差 ${item.q_diff}`;
+      const an = analysisMap ? analysisMap[String(item.action_idx)] : null;
+      const shVal = an && an.shanten !== undefined ? an.shanten : item.shanten;
+      const ukeVal = an && an.ukeire !== undefined ? an.ukeire : item.ukeire;
+
+      let intentHtml = "";
+      const ukeTag = (shVal !== undefined && ukeVal !== undefined)
+        ? `<span class="uke-tag">${shVal === 0 ? "听牌" : shVal + "向听"} · 进张${ukeVal}枚</span>`
+        : "";
+
+      if (an) {
+        const dealCls = an.deal_in_rate >= 15 ? "m-deal" : "m-deal low";
+        const ptsTxt = an.avg_win_pts > 0 ? `<span>均 <b class="m-pts">${an.avg_win_pts}</b></span>` : "";
+        let chips = "";
+        if (an.is_fold) {
+          chips = `<span class="yaku-chip fold">🛡️ 防守 / 弃和路线</span>`;
+        } else {
+          if (an.top_yaku && an.top_yaku.length > 0) {
+            chips += an.top_yaku.map(y => `<span class="yaku-chip">${y.name} ${y.pct}%</span>`).join("");
+          } else if (an.win_rate === 0) {
+            chips += `<span class="yaku-chip fold">低和率 / 过渡手</span>`;
+          }
+          if (an.call_rate >= 25) {
+            chips += `<span class="yaku-chip call">副露倾向 ${Math.round(an.call_rate)}%</span>`;
+          }
+        }
+        intentHtml = `<div class="intent-box">
+          <div class="intent-metrics">
+            <span>和 <b class="m-win">${an.win_rate}%</b></span>
+            <span>铳 <b class="${dealCls}">${an.deal_in_rate}%</b></span>
+            ${ptsTxt}
+            ${ukeTag}
+          </div>
+          ${chips ? `<div class="yaku-row">${chips}</div>` : ""}
+        </div>`;
+      } else if (ukeTag) {
+        intentHtml = `<div class="intent-box"><div class="intent-metrics">${ukeTag}</div></div>`;
+      }
+
       return `<div class="hint-item">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;">
@@ -1417,9 +1540,14 @@ function renderPuzzle() {
             <span style="color:#7dd3fc;">${item.rel_prob}% <small style="color:#94a3b8;">(${diffTxt})</small></span>
           </div>
           <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${i === 0 ? 'background:#4ade80;' : ''}"></div></div>
+          ${intentHtml}
         </div>
       </div>`;
     }).join("");
+
+    if (!analysisMap && pzData.analysis_status === "computing") {
+      html += `<div class="intent-loading">⏳ Mortal 正在推演各选项预期役种与攻守数据，稍候自动显示...</div>`;
+    }
     html += `<div style="display:flex;gap:8px;margin-top:10px;">
       <button class="primary" style="flex:1;padding:8px;font-size:13px;" onclick="loadPuzzle()">下一题 (空格/回车) →</button>
       <button class="export-btn" style="padding:8px 10px;font-size:12px;white-space:nowrap;" onclick="exportCurrentJson()">📥 导出此题</button>
@@ -1517,17 +1645,38 @@ function exportCurrentJson() {
         at_furiten: !!pzData.at_furiten,
       },
       players: _buildPlayersSummary(b),
-      mortal_options: (pzData.ranked || []).map(item => ({
-        letter: letterByAction[item.action_idx] || null,
-        label: item.label,
-        pai: item.pai || (item.mjai && item.mjai.pai) || null,
-        mjai_type: item.mjai_type || (item.mjai && item.mjai.type) || null,
-        rel_prob: item.rel_prob,
-        raw_prob: item.raw_prob,
-        q: item.q,
-        q_diff: item.q_diff,
-        is_best: !!item.is_best,
-      })),
+      mortal_options: (pzData.ranked || []).map(item => {
+        const an = pzData.analysis ? pzData.analysis[String(item.action_idx)] : null;
+        const o = {
+          letter: letterByAction[item.action_idx] || null,
+          label: item.label,
+          pai: item.pai || (item.mjai && item.mjai.pai) || null,
+          mjai_type: item.mjai_type || (item.mjai && item.mjai.type) || null,
+          rel_prob: item.rel_prob,
+          raw_prob: item.raw_prob,
+          q: item.q,
+          q_diff: item.q_diff,
+          is_best: !!item.is_best,
+        };
+        if (an) {
+          o.intent = {
+            n_rollouts: an.n_rollouts,
+            win_rate: an.win_rate,
+            deal_in_rate: an.deal_in_rate,
+            avg_win_pts: an.avg_win_pts,
+            riichi_rate: an.riichi_rate,
+            call_rate: an.call_rate,
+            top_yaku: an.top_yaku,
+            is_fold: an.is_fold,
+            shanten: an.shanten,
+            ukeire: an.ukeire,
+          };
+        } else if (item.ukeire !== undefined) {
+          o.shanten = item.shanten;
+          o.ukeire = item.ukeire;
+        }
+        return o;
+      }),
       user_choice: pickedObj
         ? { letter: pickedObj.letter, label: pickedObj.label, is_best: !!pickedObj.is_best }
         : null,
@@ -1654,28 +1803,40 @@ async function importJsonFile(file) {
     const data = JSON.parse(text);
 
     if (data.mode === "一念之间" || Array.isArray(data.mortal_options)) {
+      stopPuzzlePoll();
       const board = _boardFromImportedJson(data);
       const rawOpts = data.mortal_options || [];
       const letters = ["A", "B", "C", "D"];
-      const ranked = rawOpts.map((o, idx) => ({
-        rank: idx + 1,
-        action_idx: idx,
-        letter: o.letter || letters[idx] || String(idx + 1),
-        label: o.label || "",
-        pai: o.pai || null,
-        mjai_type: o.mjai_type || (o.pai ? "dahai" : "none"),
-        q: o.q,
-        rel_prob: o.rel_prob,
-        raw_prob: o.raw_prob,
-        q_diff: o.q_diff,
-        is_best: o.is_best !== undefined ? !!o.is_best : idx === 0,
-      }));
+      const restoredAnalysis = {};
+      let hasRestoredAnalysis = false;
+      const ranked = rawOpts.map((o, idx) => {
+        if (o.intent) {
+          restoredAnalysis[String(idx)] = { action_idx: idx, ...o.intent };
+          hasRestoredAnalysis = true;
+        }
+        return {
+          rank: idx + 1,
+          action_idx: idx,
+          letter: o.letter || letters[idx] || String(idx + 1),
+          label: o.label || "",
+          pai: o.pai || null,
+          mjai_type: o.mjai_type || (o.pai ? "dahai" : "none"),
+          q: o.q,
+          rel_prob: o.rel_prob,
+          raw_prob: o.raw_prob,
+          q_diff: o.q_diff,
+          is_best: o.is_best !== undefined ? !!o.is_best : idx === 0,
+          shanten: o.shanten !== undefined ? o.shanten : (o.intent ? o.intent.shanten : undefined),
+          ukeire: o.ukeire !== undefined ? o.ukeire : (o.intent ? o.intent.ukeire : undefined),
+        };
+      });
       const options = ranked.slice().sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
       const stageKey = data.stage_key || (String(data.stage || "").includes("前") ? "early" : (String(data.stage || "").includes("后") ? "late" : "mid"));
 
       pzData = {
         _imported: true,
         imported_prev_choice: data.user_choice || null,
+        puzzle_id: null,
         stage: stageKey,
         stage_cn: `📂 复刻 · ${data.stage || "经典题"}`,
         turn: (data.round && data.round.turn) || 0,
@@ -1688,6 +1849,8 @@ async function importJsonFile(file) {
         options,
         ranked,
         model_tag: data.model || modelTagStr,
+        analysis_status: hasRestoredAnalysis ? "ready" : "none",
+        analysis: hasRestoredAnalysis ? restoredAnalysis : null,
       };
       pzAnsweredLetter = null;
       switchTab("puzzle");

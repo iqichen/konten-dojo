@@ -1,12 +1,14 @@
 import random
 import threading
 import time
-from typing import Dict, List, Optional
+import uuid
+from typing import Any, Dict, List, Optional, Tuple
 
 import mjai.mlibriichi as libriichi
 import riichienv
 
 from board_utils import reconstruct_kyoku_state, rotate_kyoku_state
+from intent_analyzer import analyze_puzzle_options, compute_discard_ukeire
 from mortal_engine import (
     MortalModel,
     TILE_NAMES_37,
@@ -35,57 +37,112 @@ def _describe_context(board: dict, shanten: int, top_cands: List[dict], turn: in
 
 
 class PuzzleBank:
-    """Generates & caches real 4xMortal high-signal decision spots for early / mid / late stages."""
+    """Generates high-signal 4xMortal puzzles on demand and prepares ONLY the next 1 puzzle
+    (plus its batched Mortal Monte Carlo intent & yaku analysis) in the background while
+    the user solves the current puzzle.
+    """
 
-    POOL_CAP = 60
+    POOL_CAP = 24
+    ANALYSIS_CACHE_LIMIT = 20
 
     def __init__(self):
         self.lock = threading.Lock()
         self.model = MortalModel.get()
         self.pool: Dict[str, List[dict]] = {"early": [], "mid": [], "late": []}
-        self._prewarm_started = False
-        self._prewarm_event = threading.Event()
 
-    def start_prewarm(self):
-        """Start a lightweight background thread to keep the puzzle pool warm for instant UX."""
-        if self._prewarm_started:
+        # Background worker state: analyzes current puzzle first, then prepares ONLY 1 next puzzle
+        self._worker_cv = threading.Condition()
+        self._worker_started = False
+        self._pending_jobs: List[dict] = []  # priority queue of current-puzzle analysis jobs
+        self._prefetch_target: Optional[Tuple[str, int]] = None
+        self._next_ready: Dict[Tuple[str, int], dict] = {}
+        self._analyses: Dict[str, Dict[str, Any]] = {}  # puzzle_id -> {"status": ..., "data": ...}
+        self._analysis_order: List[str] = []
+
+    def start_worker(self):
+        if self._worker_started:
             return
-        self._prewarm_started = True
-        self._prewarm_event.set()
-        t = threading.Thread(target=self._prewarm_loop, name="puzzle-prewarm", daemon=True)
+        self._worker_started = True
+        t = threading.Thread(target=self._worker_loop, name="puzzle-intent-worker", daemon=True)
         t.start()
 
-    def _needs_prewarm(self) -> bool:
+    def _store_analysis(self, puzzle_id: str, status: str, data: Optional[dict] = None):
         with self.lock:
-            for st in ("early", "mid", "late"):
-                items = self.pool[st]
-                if len(items) < 10:
-                    return True
-                if sum(1 for x in items if self._matches_window(x["valid_cands"], 3)) < 3:
-                    return True
-                if sum(1 for x in items if self._matches_window(x["valid_cands"], 4)) < 1:
-                    return True
-            return False
+            self._analyses[puzzle_id] = {"status": status, "data": data}
+            if puzzle_id not in self._analysis_order:
+                self._analysis_order.append(puzzle_id)
+            while len(self._analysis_order) > self.ANALYSIS_CACHE_LIMIT:
+                old_id = self._analysis_order.pop(0)
+                self._analyses.pop(old_id, None)
 
-    def _prewarm_loop(self):
-        # Give server startup a brief moment before background rollouts begin
-        time.sleep(0.5)
+    def get_analysis(self, puzzle_id: str) -> Dict[str, Any]:
+        with self.lock:
+            rec = self._analyses.get(puzzle_id)
+            if rec is None:
+                return {"status": "not_found", "data": None}
+            return {"status": rec["status"], "data": rec["data"]}
+
+    def _worker_loop(self):
         while True:
-            self._prewarm_event.wait(timeout=5.0)
-            self._prewarm_event.clear()
-            rounds = 0
-            while self._needs_prewarm() and rounds < 8:
+            job = None
+            prefetch_key = None
+
+            with self._worker_cv:
+                while not self._pending_jobs and (
+                    self._prefetch_target is None or self._prefetch_target in self._next_ready
+                ):
+                    self._worker_cv.wait(timeout=3.0)
+
+                if self._pending_jobs:
+                    # Always prioritize analyzing the puzzle the user is currently looking at!
+                    job = self._pending_jobs.pop(0)
+                elif self._prefetch_target is not None and self._prefetch_target not in self._next_ready:
+                    prefetch_key = self._prefetch_target
+
+            if job is not None:
+                pid = job["puzzle_id"]
                 try:
-                    collected = self._rollout_one_round()
-                    if collected:
-                        with self.lock:
-                            for st_key, snap in collected:
-                                if len(self.pool[st_key]) < self.POOL_CAP:
-                                    self.pool[st_key].append(snap)
+                    n_roll = 16 if len(job["ranked"]) >= 4 else 20
+                    res = analyze_puzzle_options(
+                        job["env_snap"],
+                        job["kyoku_events"],
+                        job["pov_seat"],
+                        job["board"],
+                        job["ranked"],
+                        n_rollouts=n_roll,
+                    )
+                    # Convert int keys to str keys for clean JSON
+                    self._store_analysis(pid, "ready", {str(k): v for k, v in res.items()})
+                except Exception as exc:
+                    self._store_analysis(pid, "error", {"error": str(exc)})
+                continue
+
+            if prefetch_key is not None:
+                st, n_ch = prefetch_key
+                try:
+                    # Generate ONLY the next 1 puzzle for the active (stage, num_choices)
+                    pz_obj, job_meta = self._build_one_puzzle(st, n_ch)
+                    # Immediately run its Mortal rollout analysis so next click is 100% instant!
+                    n_roll = 16 if len(job_meta["ranked"]) >= 4 else 20
+                    res = analyze_puzzle_options(
+                        job_meta["env_snap"],
+                        job_meta["kyoku_events"],
+                        job_meta["pov_seat"],
+                        job_meta["board"],
+                        job_meta["ranked"],
+                        n_rollouts=n_roll,
+                    )
+                    str_res = {str(k): v for k, v in res.items()}
+                    pz_obj["analysis"] = str_res
+                    pz_obj["analysis_status"] = "ready"
+                    self._store_analysis(pz_obj["puzzle_id"], "ready", str_res)
+                    with self._worker_cv:
+                        # Keep only the active target cached (don't hoard unrelated combos)
+                        self._next_ready.clear()
+                        if self._prefetch_target == prefetch_key:
+                            self._next_ready[prefetch_key] = pz_obj
                 except Exception:
-                    break
-                rounds += 1
-                time.sleep(0.08)
+                    time.sleep(0.5)
 
     @staticmethod
     def _classify_stage(turn: int, any_opp_riichi: bool) -> str:
@@ -119,7 +176,7 @@ class PuzzleBank:
         target_stage: Optional[str] = None,
         target_n: int = 3,
     ) -> List[tuple]:
-        """Play 1 fast round of 4xMortal and return matching (stage, snapshot) pairs without holding pool lock."""
+        """Play 1 fast round of 4xMortal and return matching (stage, snapshot) pairs with env clones."""
         env = riichienv.RiichiEnv(game_mode="4p-red-half")
         obs_map = env.reset()
         states = [libriichi.state.PlayerState(i) for i in range(4)]
@@ -160,7 +217,7 @@ class PuzzleBank:
                         )
                         if ok_any:
                             turn = int(states[p].at_turn) + 1
-                            kyoku_slice = log[kyoku_start:]
+                            kyoku_slice = list(log[kyoku_start:])
                             any_opp_r = any(
                                 ev.get("type") == "reach" and ev.get("actor") != p
                                 for ev in kyoku_slice
@@ -179,6 +236,9 @@ class PuzzleBank:
                                     "at_furiten": bool(states[p].at_furiten),
                                     "board": board,
                                     "valid_cands": valid,
+                                    "env_snap": env.clone(),
+                                    "kyoku_events": kyoku_slice,
+                                    "pov_seat": p,
                                 },
                             ))
                             if target_stage == st_key and self._matches_window(valid, target_n):
@@ -208,10 +268,7 @@ class PuzzleBank:
             return self.pool[stage].pop(pick_i)
         return None
 
-    def get_puzzle(self, stage: str = "mid", num_choices: int = 3) -> dict:
-        stage = stage if stage in ("early", "mid", "late") else "mid"
-        num_choices = max(2, min(4, int(num_choices)))
-
+    def _build_one_puzzle(self, stage: str, num_choices: int) -> Tuple[dict, dict]:
         picked = None
         for attempt in range(30):
             with self.lock:
@@ -242,27 +299,27 @@ class PuzzleBank:
                     best_i = max(range(len(self.pool[stage])), key=lambda i: _score_fallback(self.pool[stage][i]))
                     picked = self.pool[stage].pop(best_i)
 
-        # Wake up background pre-warmer to replenish consumed cache
-        self._prewarm_event.set()
-
         if picked is None:
             raise RuntimeError("未能生成足够有效选项的题目，请重试")
 
         cands = picked["valid_cands"][:num_choices]
         rel_probs = self._calc_rel_probs(cands)
         max_q = max(c["q"] for c in cands)
+        board = picked["board"]
 
         ranked = []
         for idx_r, (c, rp) in enumerate(zip(cands, rel_probs)):
             m = c["mjai"]
-            pai = m.get("pai") if m.get("type") == "dahai" else (
-                m.get("pai") if m.get("type") in ("pon", "chi", "daiminkan", "kakan") else None
+            mtype = m.get("type")
+            pai = m.get("pai") if mtype == "dahai" else (
+                m.get("pai") if mtype in ("pon", "chi", "daiminkan", "kakan") else None
             )
+            uke = compute_discard_ukeire(board, pai) if (mtype == "dahai" and pai) else {}
             ranked.append({
                 "rank": idx_r + 1,
                 "action_idx": c["idx"],
                 "label": c["label"],
-                "mjai_type": m.get("type"),
+                "mjai_type": mtype,
                 "pai": pai,
                 "consumed": m.get("consumed", []),
                 "q": c["q"],
@@ -270,6 +327,7 @@ class PuzzleBank:
                 "raw_prob": c["prob"],
                 "q_diff": round(c["q"] - max_q, 2),
                 "is_best": idx_r == 0,
+                **uke,
             })
 
         shuffled = list(ranked)
@@ -279,9 +337,11 @@ class PuzzleBank:
             opt["letter"] = letters[i]
 
         stage_cn = {"early": "前期 (1~5巡)", "mid": "中期 (6~10巡)", "late": "后期 (11巡+/立直对攻)"}[picked["stage"]]
-        context_desc = _describe_context(picked["board"], picked["shanten"], cands, picked["turn"])
+        context_desc = _describe_context(board, picked["shanten"], cands, picked["turn"])
+        puzzle_id = uuid.uuid4().hex[:12]
 
-        return {
+        pz_obj = {
+            "puzzle_id": puzzle_id,
             "stage": picked["stage"],
             "stage_cn": stage_cn,
             "turn": picked["turn"],
@@ -290,11 +350,47 @@ class PuzzleBank:
             "shanten": picked["shanten"],
             "waits": picked["waits"],
             "at_furiten": picked["at_furiten"],
-            "board": picked["board"],
+            "board": board,
             "options": shuffled,
             "ranked": ranked,
             "model_tag": self.model.tag,
+            "analysis_status": "computing",
+            "analysis": None,
         }
+        job_meta = {
+            "puzzle_id": puzzle_id,
+            "env_snap": picked["env_snap"],
+            "kyoku_events": picked["kyoku_events"],
+            "pov_seat": picked["pov_seat"],
+            "board": board,
+            "ranked": ranked,
+        }
+        return pz_obj, job_meta
+
+    def get_puzzle(self, stage: str = "mid", num_choices: int = 3) -> dict:
+        stage = stage if stage in ("early", "mid", "late") else "mid"
+        num_choices = max(2, min(4, int(num_choices)))
+        key = (stage, num_choices)
+        self.start_worker()
+
+        # 1) Instant hit from the pre-generated + pre-analyzed next-puzzle slot!
+        with self._worker_cv:
+            ready = self._next_ready.pop(key, None)
+            self._prefetch_target = key
+            if ready is not None:
+                self._worker_cv.notify()
+                return ready
+
+        # 2) Cold start or switched mode: generate 1 puzzle immediately, queue its analysis
+        #    at top priority, and tell the background worker to prepare the next 1 puzzle after!
+        pz_obj, job_meta = self._build_one_puzzle(stage, num_choices)
+        self._store_analysis(pz_obj["puzzle_id"], "computing", None)
+        with self._worker_cv:
+            # Drop stale unstarted jobs from skipped puzzles so current puzzle runs immediately
+            self._pending_jobs = [job_meta]
+            self._prefetch_target = key
+            self._worker_cv.notify()
+        return pz_obj
 
 
 _bank: Optional[PuzzleBank] = None
@@ -305,15 +401,3 @@ def get_puzzle_bank() -> PuzzleBank:
     if _bank is None:
         _bank = PuzzleBank()
     return _bank
-
-
-if __name__ == "__main__":
-    bank = get_puzzle_bank()
-    for st in ("early", "mid", "late"):
-        for n in (2, 3, 4):
-            t0 = time.time()
-            p = bank.get_puzzle(st, n)
-            dt = time.time() - t0
-            rk = p["ranked"]
-            diff = round(rk[0]["rel_prob"] - rk[1]["rel_prob"], 1)
-            print(f"[{st:5s} {n}选1] ({dt:.2f}s) diff={diff}% | {p['context_desc']} -> {rk[0]['label']} ({rk[0]['rel_prob']}%)")

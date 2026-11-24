@@ -729,6 +729,11 @@ def api_puzzle(req: PuzzleReq):
     return get_puzzle_bank().get_puzzle(req.stage, req.num_choices)
 
 
+@app.get("/api/puzzle_analysis/{puzzle_id}")
+def api_puzzle_analysis(puzzle_id: str):
+    return get_puzzle_bank().get_analysis(puzzle_id)
+
+
 @app.post("/api/import_game")
 def api_import_game(req: ImportGameReq):
     global _session
@@ -741,7 +746,7 @@ def api_import_game(req: ImportGameReq):
 
 if __name__ == "__main__":
     import uvicorn
-    # Warm up Mortal weights and pre-fill puzzle cache in background
+    # Warm up Mortal weights and start single-next-puzzle background worker
     MortalModel.get()
-    get_puzzle_bank().start_prewarm()
+    get_puzzle_bank().start_worker()
     uvicorn.run(app, host="127.0.0.1", port=8765)
