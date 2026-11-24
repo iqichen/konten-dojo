@@ -1,7 +1,12 @@
 import json
+import logging
 import os
 import random
+import socket
+import sys
 import threading
+import time
+import webbrowser
 from typing import Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException
@@ -687,6 +692,11 @@ def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
+@app.get("/favicon.ico")
+def favicon():
+    return FileResponse(os.path.join(STATIC_DIR, "tiles", "Chun.svg"), media_type="image/svg+xml")
+
+
 @app.get("/api/state")
 def api_state():
     return get_session().get_ui_state()
@@ -744,9 +754,32 @@ def api_import_game(req: ImportGameReq):
     return state
 
 
+class _QuietPollFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "/api/puzzle_analysis/" not in record.getMessage()
+
+
+def _open_browser_when_ready(host: str, port: int):
+    """Wait until the HTTP server is actually listening, then open the browser."""
+    url = f"http://{host}:{port}"
+    for _ in range(120):
+        try:
+            with socket.create_connection((host, port), timeout=0.3):
+                webbrowser.open(url)
+                return
+        except OSError:
+            time.sleep(0.25)
+
+
 if __name__ == "__main__":
     import uvicorn
-    # Warm up Mortal weights and start single-next-puzzle background worker
+
+    logging.getLogger("uvicorn.access").addFilter(_QuietPollFilter())
+    # Warm up Mortal weights BEFORE binding port and opening browser
+    print("正在加载 Mortal v3 模型权重，请稍候...", flush=True)
     MortalModel.get()
     get_puzzle_bank().start_worker()
+    print("模型加载完成，正在启动本地服务 http://127.0.0.1:8765 ...", flush=True)
+    if "--open" in sys.argv:
+        threading.Thread(target=_open_browser_when_ready, args=("127.0.0.1", 8765), daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=8765)

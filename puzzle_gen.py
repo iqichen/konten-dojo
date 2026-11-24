@@ -101,8 +101,9 @@ class PuzzleBank:
 
             if job is not None:
                 pid = job["puzzle_id"]
+                t0 = time.time()
                 try:
-                    n_roll = 16 if len(job["ranked"]) >= 4 else 20
+                    n_roll = 12 if len(job["ranked"]) >= 4 else 16
                     res = analyze_puzzle_options(
                         job["env_snap"],
                         job["kyoku_events"],
@@ -113,17 +114,20 @@ class PuzzleBank:
                     )
                     # Convert int keys to str keys for clean JSON
                     self._store_analysis(pid, "ready", {str(k): v for k, v in res.items()})
+                    print(f"[Mortal 推演] 当前题 {pid} 完成 ({time.time() - t0:.1f}s, {n_roll}盘/项)", flush=True)
                 except Exception as exc:
+                    print(f"[Mortal 推演] 当前题 {pid} 失败: {exc}", flush=True)
                     self._store_analysis(pid, "error", {"error": str(exc)})
                 continue
 
             if prefetch_key is not None:
                 st, n_ch = prefetch_key
+                t0 = time.time()
                 try:
                     # Generate ONLY the next 1 puzzle for the active (stage, num_choices)
                     pz_obj, job_meta = self._build_one_puzzle(st, n_ch)
                     # Immediately run its Mortal rollout analysis so next click is 100% instant!
-                    n_roll = 16 if len(job_meta["ranked"]) >= 4 else 20
+                    n_roll = 12 if len(job_meta["ranked"]) >= 4 else 16
                     res = analyze_puzzle_options(
                         job_meta["env_snap"],
                         job_meta["kyoku_events"],
@@ -141,7 +145,9 @@ class PuzzleBank:
                         self._next_ready.clear()
                         if self._prefetch_target == prefetch_key:
                             self._next_ready[prefetch_key] = pz_obj
-                except Exception:
+                    print(f"[Mortal 预热] 下一题 ({st}/{n_ch}选1) 已就绪 ({time.time() - t0:.1f}s)", flush=True)
+                except Exception as exc:
+                    print(f"[Mortal 预热] 失败: {exc}", flush=True)
                     time.sleep(0.5)
 
     @staticmethod
@@ -376,17 +382,17 @@ class PuzzleBank:
         # 1) Instant hit from the pre-generated + pre-analyzed next-puzzle slot!
         with self._worker_cv:
             ready = self._next_ready.pop(key, None)
-            self._prefetch_target = key
             if ready is not None:
+                self._prefetch_target = key
                 self._worker_cv.notify()
                 return ready
 
-        # 2) Cold start or switched mode: generate 1 puzzle immediately, queue its analysis
-        #    at top priority, and tell the background worker to prepare the next 1 puzzle after!
+        # 2) Cold start or switched mode: generate 1 puzzle immediately (without waking
+        #    prefetch prematurely so CPU isn't split), then queue its analysis FIRST
+        #    and prepare the next 1 puzzle right after!
         pz_obj, job_meta = self._build_one_puzzle(stage, num_choices)
         self._store_analysis(pz_obj["puzzle_id"], "computing", None)
         with self._worker_cv:
-            # Drop stale unstarted jobs from skipped puzzles so current puzzle runs immediately
             self._pending_jobs = [job_meta]
             self._prefetch_target = key
             self._worker_cv.notify()

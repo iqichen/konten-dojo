@@ -125,7 +125,26 @@ def compute_discard_ukeire(board: dict, discard_pai: str) -> Dict[str, Any]:
     return {"shanten": base_sh, "ukeire": ukeire, "ukeire_kinds": kinds}
 
 
-def _determinize_env_and_states(
+def _build_states_from_events(mod_events: List[dict]) -> List[Any]:
+    states = [libriichi.state.PlayerState(i) for i in range(4)]
+    for p in range(4):
+        for ev in mod_events:
+            t = ev.get("type")
+            if t == "start_kyoku":
+                ev_p = dict(ev)
+                ev_p["tehais"] = [
+                    ev["tehais"][s] if s == p else ["?"] * len(ev["tehais"][s])
+                    for s in range(4)
+                ]
+                states[p].update(json.dumps(ev_p, separators=(",", ":")))
+            elif t == "tsumo" and ev.get("actor") != p:
+                states[p].update(json.dumps({"type": "tsumo", "actor": ev["actor"], "pai": "?"}, separators=(",", ":")))
+            else:
+                states[p].update(json.dumps(ev, separators=(",", ":")))
+    return states
+
+
+def _determinize_env_and_events(
     base_env: riichienv.RiichiEnv,
     kyoku_events: List[dict],
     pov_seat: int,
@@ -236,27 +255,7 @@ def _determinize_env_and_states(
 
     env.wall = wall
     env.hands = hands
-
-    # Build fresh consistent PlayerState for all 4 seats from mod_events
-    states = [libriichi.state.PlayerState(i) for i in range(4)]
-    for p in range(4):
-        for ev in mod_events:
-            t = ev.get("type")
-            if t == "start_kyoku":
-                ev_p = dict(ev)
-                masked = [
-                    ev["tehais"][s] if s == p else ["?"] * len(ev["tehais"][s])
-                    for s in range(4)
-                ]
-                ev_p["tehais"] = masked
-                states[p].update(json.dumps(ev_p, separators=(",", ":")))
-            elif t == "tsumo" and ev.get("actor") != p:
-                ev_p = {"type": "tsumo", "actor": ev["actor"], "pai": "?"}
-                states[p].update(json.dumps(ev_p, separators=(",", ":")))
-            else:
-                states[p].update(json.dumps(ev, separators=(",", ":")))
-
-    return env, states
+    return env, mod_events
 
 
 def _extract_win_yaku(
@@ -329,15 +328,11 @@ def analyze_puzzle_options(
 
     for r in range(n_rollouts):
         rng_r = random.Random(base_seed + r * 7919)
-        det_env, det_states = _determinize_env_and_states(base_env, kyoku_events, pov_seat, rng_r)
-        # Re-seed per-option cloning from the exact same determinized world (CRN!)
+        det_env, mod_events = _determinize_env_and_events(base_env, kyoku_events, pov_seat, rng_r)
+        # Share the exact same determinized world across all candidate options (CRN!)
         for opt_i, opt in enumerate(ranked_options):
-            if opt_i == len(ranked_options) - 1:
-                g_env, g_states = det_env, det_states
-            else:
-                g_env = det_env.clone()
-                # Reconstruct states cheaply by cloning from same RNG seed
-                _, g_states = _determinize_env_and_states(base_env, kyoku_events, pov_seat, random.Random(base_seed + r * 7919))
+            g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
+            g_states = _build_states_from_events(mod_events)
 
             obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
             if pov_seat not in obs_map:
