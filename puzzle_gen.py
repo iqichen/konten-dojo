@@ -7,24 +7,30 @@ from typing import Any, Dict, List, Optional, Tuple
 import mjai.mlibriichi as libriichi
 import riichienv
 
-from board_utils import reconstruct_kyoku_state, rotate_kyoku_state, sort_tile_key
+from board_utils import (
+    extract_hidden_hands,
+    find_legal_idx,
+    reconstruct_kyoku_state,
+    replay_env_to_steps,
+    rotate_kyoku_state,
+)
 from intent_analyzer import analyze_puzzle_options, compute_discard_ukeire
 from mortal_engine import (
     MortalModel,
     TILE_NAMES_37,
     match_mjai_to_legal,
-    tile136_to_mjai,
 )
 
 
 class PuzzleBank:
-    """Generates high-signal 4xMortal puzzles on demand and prepares ONLY the next 1 puzzle
-    (plus its batched Mortal Monte Carlo intent & yaku analysis) in the background while
-    the user solves the current puzzle.
+    """Generates high-signal 4xMortal puzzles on demand (with full replay seeds for cross-mode
+    import into live play) and prepares ONLY the next 1 puzzle + its 50-rollout Mortal intent
+    analysis in the background while the user solves the current puzzle.
     """
 
     POOL_CAP = 24
     ANALYSIS_CACHE_LIMIT = 20
+    N_ROLLOUTS = 50
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -34,10 +40,10 @@ class PuzzleBank:
         # Background worker state: analyzes current puzzle first, then prepares ONLY 1 next puzzle
         self._worker_cv = threading.Condition()
         self._worker_started = False
-        self._pending_jobs: List[dict] = []  # priority queue of current-puzzle analysis jobs
+        self._pending_jobs: List[dict] = []
         self._prefetch_target: Optional[Tuple[str, int]] = None
         self._next_ready: Dict[Tuple[str, int], dict] = {}
-        self._analyses: Dict[str, Dict[str, Any]] = {}  # puzzle_id -> {"status": ..., "data": ...}
+        self._analyses: Dict[str, Dict[str, Any]] = {}
         self._analysis_order: List[str] = []
 
     def start_worker(self):
@@ -63,6 +69,17 @@ class PuzzleBank:
                 return {"status": "not_found", "data": None}
             return {"status": rec["status"], "data": rec["data"]}
 
+    def _run_analysis(self, job_meta: dict) -> Dict[str, Any]:
+        res = analyze_puzzle_options(
+            job_meta["env_snap"],
+            job_meta["kyoku_events"],
+            job_meta["pov_seat"],
+            job_meta["board"],
+            job_meta["ranked"],
+            n_rollouts=self.N_ROLLOUTS,
+        )
+        return {str(k): v for k, v in res.items()}
+
     def _worker_loop(self):
         while True:
             job = None
@@ -75,7 +92,6 @@ class PuzzleBank:
                     self._worker_cv.wait(timeout=3.0)
 
                 if self._pending_jobs:
-                    # Always prioritize analyzing the puzzle the user is currently looking at!
                     job = self._pending_jobs.pop(0)
                 elif self._prefetch_target is not None and self._prefetch_target not in self._next_ready:
                     prefetch_key = self._prefetch_target
@@ -84,18 +100,9 @@ class PuzzleBank:
                 pid = job["puzzle_id"]
                 t0 = time.time()
                 try:
-                    n_roll = 50
-                    res = analyze_puzzle_options(
-                        job["env_snap"],
-                        job["kyoku_events"],
-                        job["pov_seat"],
-                        job["board"],
-                        job["ranked"],
-                        n_rollouts=n_roll,
-                    )
-                    # Convert int keys to str keys for clean JSON
-                    self._store_analysis(pid, "ready", {str(k): v for k, v in res.items()})
-                    print(f"[Mortal 推演] 当前题 {pid} 完成 ({time.time() - t0:.1f}s, {n_roll}盘/项)", flush=True)
+                    str_res = self._run_analysis(job)
+                    self._store_analysis(pid, "ready", str_res)
+                    print(f"[Mortal 推演] 当前题 {pid} 完成 ({time.time() - t0:.1f}s, {self.N_ROLLOUTS}盘/项)", flush=True)
                 except Exception as exc:
                     print(f"[Mortal 推演] 当前题 {pid} 失败: {exc}", flush=True)
                     self._store_analysis(pid, "error", {"error": str(exc)})
@@ -105,24 +112,12 @@ class PuzzleBank:
                 st, n_ch = prefetch_key
                 t0 = time.time()
                 try:
-                    # Generate ONLY the next 1 puzzle for the active (stage, num_choices)
                     pz_obj, job_meta = self._build_one_puzzle(st, n_ch)
-                    # Immediately run its Mortal rollout analysis so next click is 100% instant!
-                    n_roll = 50
-                    res = analyze_puzzle_options(
-                        job_meta["env_snap"],
-                        job_meta["kyoku_events"],
-                        job_meta["pov_seat"],
-                        job_meta["board"],
-                        job_meta["ranked"],
-                        n_rollouts=n_roll,
-                    )
-                    str_res = {str(k): v for k, v in res.items()}
+                    str_res = self._run_analysis(job_meta)
                     pz_obj["analysis"] = str_res
                     pz_obj["analysis_status"] = "ready"
                     self._store_analysis(pz_obj["puzzle_id"], "ready", str_res)
                     with self._worker_cv:
-                        # Keep only the active target cached (don't hoard unrelated combos)
                         self._next_ready.clear()
                         if self._prefetch_target == prefetch_key:
                             self._next_ready[prefetch_key] = pz_obj
@@ -163,13 +158,16 @@ class PuzzleBank:
         target_stage: Optional[str] = None,
         target_n: int = 3,
     ) -> List[tuple]:
-        """Play 1 fast round of 4xMortal and return matching (stage, snapshot) pairs with env clones."""
-        env = riichienv.RiichiEnv(game_mode="4p-red-half")
+        """Play 1 fast round of 4xMortal with explicit seed & step log for full cross-mode replay."""
+        seed = random.randint(1, 2147483647)
+        game_mode = "4p-red-half"
+        env = riichienv.RiichiEnv(game_mode=game_mode, seed=seed)
         obs_map = env.reset()
         states = [libriichi.state.PlayerState(i) for i in range(4)]
         step_id = 0
         synced_step = [-1, -1, -1, -1]
         kyoku_start = 0
+        replay_steps: List[Dict[str, int]] = []
 
         collected: List[tuple] = []
         steps = 0
@@ -226,11 +224,20 @@ class PuzzleBank:
                                     "env_snap": env.clone(),
                                     "kyoku_events": kyoku_slice,
                                     "pov_seat": p,
+                                    "replay": {
+                                        "seed": seed,
+                                        "game_mode": game_mode,
+                                        "difficulties": ["saint", "saint", "saint"],
+                                        "pov_seat": p,
+                                        "steps": list(replay_steps),
+                                    },
                                 },
                             ))
                             if target_stage == st_key and self._matches_window(valid, target_n):
                                 found_target = True
 
+            step_rec = {str(p): find_legal_idx(obs_map[p], act) for p, act in actions.items() if p in obs_map}
+            replay_steps.append(step_rec)
             obs_map = env.step(actions)
             step_id += 1
             if found_target:
@@ -254,6 +261,86 @@ class PuzzleBank:
         if pick_i is not None:
             return self.pool[stage].pop(pick_i)
         return None
+
+    def _finalize_puzzle_obj(
+        self,
+        *,
+        stage: str,
+        turn: int,
+        shanten: int,
+        waits: List[str],
+        at_furiten: bool,
+        board: dict,
+        cands: List[dict],
+        env_snap: riichienv.RiichiEnv,
+        kyoku_events: List[dict],
+        pov_seat: int,
+        replay_info: dict,
+        imported: bool = False,
+    ) -> Tuple[dict, dict]:
+        rel_probs = self._calc_rel_probs(cands)
+        max_q = max(c["q"] for c in cands)
+
+        ranked = []
+        for idx_r, (c, rp) in enumerate(zip(cands, rel_probs)):
+            m = c["mjai"]
+            mtype = m.get("type")
+            pai = m.get("pai") if mtype == "dahai" else (
+                m.get("pai") if mtype in ("pon", "chi", "daiminkan", "kakan") else None
+            )
+            uke = compute_discard_ukeire(board, pai) if (mtype == "dahai" and pai) else {}
+            ranked.append({
+                "rank": idx_r + 1,
+                "action_idx": c["idx"],
+                "label": c["label"],
+                "mjai_type": mtype,
+                "pai": pai,
+                "consumed": m.get("consumed", []),
+                "q": c["q"],
+                "rel_prob": rp,
+                "raw_prob": c["prob"],
+                "q_diff": round(c["q"] - max_q, 2),
+                "is_best": idx_r == 0,
+                **uke,
+            })
+
+        shuffled = list(ranked)
+        random.shuffle(shuffled)
+        letters = ["A", "B", "C", "D"]
+        for i, opt in enumerate(shuffled):
+            opt["letter"] = letters[i]
+
+        stage_cn = {"early": "序盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "终盘 (11巡+/押引)"}[stage]
+        puzzle_id = uuid.uuid4().hex[:12]
+
+        pz_obj = {
+            "puzzle_id": puzzle_id,
+            "_imported": imported,
+            "stage": stage,
+            "stage_cn": stage_cn,
+            "turn": turn,
+            "num_choices": len(shuffled),
+            "shanten": shanten,
+            "waits": waits,
+            "at_furiten": at_furiten,
+            "board": board,
+            "hidden_hands": extract_hidden_hands(env_snap, pov_seat),
+            "replay": replay_info,
+            "options": shuffled,
+            "ranked": ranked,
+            "model_tag": self.model.tag,
+            "analysis_status": "computing",
+            "analysis": None,
+        }
+        job_meta = {
+            "puzzle_id": puzzle_id,
+            "env_snap": env_snap,
+            "kyoku_events": kyoku_events,
+            "pov_seat": pov_seat,
+            "board": board,
+            "ranked": ranked,
+        }
+        return pz_obj, job_meta
 
     def _build_one_puzzle(self, stage: str, num_choices: int) -> Tuple[dict, dict]:
         picked = None
@@ -289,78 +376,81 @@ class PuzzleBank:
         if picked is None:
             raise RuntimeError("未能生成足够有效选项的题目，请重试")
 
-        cands = picked["valid_cands"][:num_choices]
-        rel_probs = self._calc_rel_probs(cands)
-        max_q = max(c["q"] for c in cands)
-        board = picked["board"]
+        return self._finalize_puzzle_obj(
+            stage=picked["stage"],
+            turn=picked["turn"],
+            shanten=picked["shanten"],
+            waits=picked["waits"],
+            at_furiten=picked["at_furiten"],
+            board=picked["board"],
+            cands=picked["valid_cands"][:num_choices],
+            env_snap=picked["env_snap"],
+            kyoku_events=picked["kyoku_events"],
+            pov_seat=picked["pov_seat"],
+            replay_info=picked["replay"],
+        )
 
-        ranked = []
-        for idx_r, (c, rp) in enumerate(zip(cands, rel_probs)):
-            m = c["mjai"]
-            mtype = m.get("type")
-            pai = m.get("pai") if mtype == "dahai" else (
-                m.get("pai") if mtype in ("pon", "chi", "daiminkan", "kakan") else None
-            )
-            uke = compute_discard_ukeire(board, pai) if (mtype == "dahai" and pai) else {}
-            ranked.append({
-                "rank": idx_r + 1,
-                "action_idx": c["idx"],
-                "label": c["label"],
-                "mjai_type": mtype,
-                "pai": pai,
-                "consumed": m.get("consumed", []),
-                "q": c["q"],
-                "rel_prob": rp,
-                "raw_prob": c["prob"],
-                "q_diff": round(c["q"] - max_q, 2),
-                "is_best": idx_r == 0,
-                **uke,
-            })
+    def build_puzzle_from_replay(
+        self,
+        seed: int,
+        game_mode: str,
+        pov_seat: int,
+        steps: List[Dict[str, int]],
+        difficulties: Optional[List[str]] = None,
+        max_choices: int = 3,
+    ) -> dict:
+        """Convert ANY live-game replay snapshot into an interactive 一念之间 puzzle with 50-rollout analysis!"""
+        self.start_worker()
+        env, obs_map, states, kyoku_start = replay_env_to_steps(seed, game_mode, steps)
+        pov = int(pov_seat) % 4
+        if env.done() or pov not in obs_map:
+            raise ValueError("该局面当前不是可操作回合，无法转为一念之间题目")
 
-        shuffled = list(ranked)
-        random.shuffle(shuffled)
-        letters = ["A", "B", "C", "D"]
-        for i, opt in enumerate(shuffled):
-            opt["letter"] = letters[i]
+        res = self.model.evaluate_state(states[pov], pov, "konten")
+        top = res["top"]
+        if len(top) < 2:
+            raise ValueError("该回合仅有 1 个合法动作，无需抉择")
 
-        stage_cn = {"early": "序盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "终盘 (11巡+/押引)"}[picked["stage"]]
-        puzzle_id = uuid.uuid4().hex[:12]
+        # Prefer contenders >= 5% (up to 4 choices), always keeping at least Top-2..3
+        strong = [c for c in top if c["prob"] >= 5.0]
+        if len(strong) >= 2:
+            cands = strong[: max(2, min(4, max_choices))]
+        else:
+            cands = top[: max(2, min(len(top), max_choices))]
 
-        # Record opponents' real hidden hands (god view, for JSON export / deep analysis only; never shown in UI)
-        env_snap = picked["env_snap"]
-        pov = picked["pov_seat"]
-        hidden_hands = {
-            "下家": sorted([tile136_to_mjai(t) for t in env_snap.hands[(pov + 1) % 4]], key=sort_tile_key),
-            "对家": sorted([tile136_to_mjai(t) for t in env_snap.hands[(pov + 2) % 4]], key=sort_tile_key),
-            "上家": sorted([tile136_to_mjai(t) for t in env_snap.hands[(pov + 3) % 4]], key=sort_tile_key),
+        kyoku_slice = list(env.mjai_log[kyoku_start:])
+        turn = int(states[pov].at_turn) + 1
+        any_opp_r = any(ev.get("type") == "reach" and ev.get("actor") != pov for ev in kyoku_slice)
+        stage = self._classify_stage(turn, any_opp_r)
+        board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), pov)
+        waits = [TILE_NAMES_37[i] for i, w in enumerate(list(states[pov].waits)) if w]
+
+        replay_info = {
+            "seed": int(seed),
+            "game_mode": game_mode,
+            "difficulties": difficulties or ["saint", "saint", "saint"],
+            "pov_seat": pov,
+            "steps": list(steps),
         }
-
-        pz_obj = {
-            "puzzle_id": puzzle_id,
-            "stage": picked["stage"],
-            "stage_cn": stage_cn,
-            "turn": picked["turn"],
-            "num_choices": len(shuffled),
-            "shanten": picked["shanten"],
-            "waits": picked["waits"],
-            "at_furiten": picked["at_furiten"],
-            "board": board,
-            "hidden_hands": hidden_hands,
-            "options": shuffled,
-            "ranked": ranked,
-            "model_tag": self.model.tag,
-            "analysis_status": "computing",
-            "analysis": None,
-        }
-        job_meta = {
-            "puzzle_id": puzzle_id,
-            "env_snap": picked["env_snap"],
-            "kyoku_events": picked["kyoku_events"],
-            "pov_seat": picked["pov_seat"],
-            "board": board,
-            "ranked": ranked,
-        }
-        return pz_obj, job_meta
+        pz_obj, job_meta = self._finalize_puzzle_obj(
+            stage=stage,
+            turn=turn,
+            shanten=int(states[pov].shanten),
+            waits=waits,
+            at_furiten=bool(states[pov].at_furiten),
+            board=board,
+            cands=cands,
+            env_snap=env.clone(),
+            kyoku_events=kyoku_slice,
+            pov_seat=pov,
+            replay_info=replay_info,
+            imported=True,
+        )
+        self._store_analysis(pz_obj["puzzle_id"], "computing", None)
+        with self._worker_cv:
+            self._pending_jobs.insert(0, job_meta)
+            self._worker_cv.notify()
+        return pz_obj
 
     def get_puzzle(self, stage: str = "mid", num_choices: int = 3) -> dict:
         stage = stage if stage in ("early", "mid", "late") else "mid"
@@ -368,7 +458,6 @@ class PuzzleBank:
         key = (stage, num_choices)
         self.start_worker()
 
-        # 1) Instant hit from the pre-generated + pre-analyzed next-puzzle slot!
         with self._worker_cv:
             ready = self._next_ready.pop(key, None)
             if ready is not None:
@@ -376,9 +465,6 @@ class PuzzleBank:
                 self._worker_cv.notify()
                 return ready
 
-        # 2) Cold start or switched mode: generate 1 puzzle immediately (without waking
-        #    prefetch prematurely so CPU isn't split), then queue its analysis FIRST
-        #    and prepare the next 1 puzzle right after!
         pz_obj, job_meta = self._build_one_puzzle(stage, num_choices)
         self._store_analysis(pz_obj["puzzle_id"], "computing", None)
         with self._worker_cv:

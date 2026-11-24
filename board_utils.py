@@ -1,9 +1,75 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
-from mortal_engine import mjai_to_deaka
+import mjai.mlibriichi as libriichi
+import riichienv
+
+from mortal_engine import mjai_to_deaka, tile136_to_mjai
 
 WIND_CN = ["东", "南", "西", "北"]
 BAKAZE_MAP = {"E": "东", "S": "南", "W": "西", "N": "北"}
+
+
+def find_legal_idx(obs, chosen_act) -> int:
+    """Return deterministic index of chosen_act within obs.legal_actions()."""
+    key = (chosen_act.action_type, chosen_act.tile, tuple(chosen_act.consume_tiles))
+    for i, la in enumerate(obs.legal_actions()):
+        if (la.action_type, la.tile, tuple(la.consume_tiles)) == key:
+            return i
+    return 0
+
+
+def extract_hidden_hands(env: riichienv.RiichiEnv, pov_seat: int) -> Dict[str, List[str]]:
+    """Extract sorted opponent closed hands relative to pov_seat (god-view, for export only)."""
+    return {
+        "下家": sorted([tile136_to_mjai(t) for t in env.hands[(pov_seat + 1) % 4]], key=sort_tile_key),
+        "对家": sorted([tile136_to_mjai(t) for t in env.hands[(pov_seat + 2) % 4]], key=sort_tile_key),
+        "上家": sorted([tile136_to_mjai(t) for t in env.hands[(pov_seat + 3) % 4]], key=sort_tile_key),
+    }
+
+
+def replay_env_to_steps(
+    seed: int,
+    game_mode: str,
+    steps: List[Dict[str, int]],
+) -> Tuple[riichienv.RiichiEnv, dict, List[Any], int]:
+    """Deterministically recreate a RiichiEnv + 4 synced PlayerStates at the exact step."""
+    mode = game_mode if game_mode in ("4p-red-half", "4p-red-east") else "4p-red-half"
+    env = riichienv.RiichiEnv(game_mode=mode, seed=int(seed))
+    obs_map = env.reset()
+    states = [libriichi.state.PlayerState(i) for i in range(4)]
+    step_id = 0
+    synced = [-1, -1, -1, -1]
+
+    def sync_all():
+        for p, obs in obs_map.items():
+            if synced[p] != step_id:
+                for ev_str in obs.new_events():
+                    states[p].update(ev_str)
+                synced[p] = step_id
+
+    sync_all()
+    for idx_s, sr in enumerate(steps):
+        if env.done():
+            break
+        actions = {}
+        for p_str, act_idx in sr.items():
+            p = int(p_str)
+            if p not in obs_map:
+                raise ValueError(f"回放步骤 {idx_s} 座位 {p} 不匹配")
+            la = obs_map[p].legal_actions()
+            if act_idx < 0 or act_idx >= len(la):
+                raise ValueError(f"回放步骤 {idx_s} 动作序号 {act_idx} 越界")
+            actions[p] = la[act_idx]
+        obs_map = env.step(actions)
+        step_id += 1
+        sync_all()
+
+    kyoku_start_idx = 0
+    for idx_l, ev in enumerate(env.mjai_log):
+        if ev.get("type") == "start_kyoku":
+            kyoku_start_idx = idx_l
+
+    return env, obs_map, states, kyoku_start_idx
 
 
 def dora_from_marker(marker: str) -> str:

@@ -900,11 +900,11 @@ function showToast(msg) {
 
 function deaka(p) { return p && p.endsWith("r") ? p.slice(0, -1) : p; }
 
-function tileHtml(pai, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
+function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
   if (!pai) return "";
   const isRed = pai.endsWith("r");
   const d = deaka(pai);
-  const isDora = !skipDoraGlow && gState && gState.dora_tiles && gState.dora_tiles.includes(d);
+  const isDora = !skipDoraGlow && doraTiles && doraTiles.includes(d);
   let cls = `tile ${size} `;
   if (isRed) cls += "red5 ";
   if (isDora) cls += "dora ";
@@ -913,39 +913,56 @@ function tileHtml(pai, size="sm", extraCls="", onClickJs="", skipDoraGlow=false)
   return `<div class="${cls}" ${clickAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
 }
 
-function renderSeatInfo(s) {
-  const wind = gState.seat_winds[s];
-  const isOya = s === gState.oya;
-  const score = gState.scores[s];
-  const name = gState.names[s];
-  const rTag = gState.riichi_declared[s] ? `<span class="riichi-tag">立直</span>` : "";
-  const activeBorder = gState.last_actor === s ? "border-color:rgba(56,189,248,0.6);" : "";
-  return `<div class="seat-bar" style="${activeBorder}">
-    <span class="wind-badge ${isOya ? 'oya' : ''}">${wind}</span>
-    <span>${name}</span>
-    <span class="score-val">${score}</span>
-    ${rTag}
-  </div>`;
+function tileHtml(pai, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
+  const dt = gState ? gState.dora_tiles : null;
+  return tileHtmlForBoard(pai, dt, size, extraCls, onClickJs, skipDoraGlow);
 }
 
-function renderMelds(s) {
-  const ms = gState.melds[s] || [];
-  return ms.map(m => {
-    const tiles = m.tiles.map(t => tileHtml(t, "sm")).join("");
-    return `<div class="meld-group">${tiles}</div>`;
-  }).join("");
-}
+/** Shared table renderer used by BOTH 实战练习 (prefix="") and 一念之间 (prefix="pz"). */
+function renderSharedTable(prefix, board, shanten, waits, atFuriten) {
+  const id = (base) => prefix ? prefix + base[0].toUpperCase() + base.slice(1) : base;
+  const dt = board.dora_tiles || [];
 
-function renderRiver(s) {
-  const ds = gState.discards[s] || [];
-  return ds.map((d, i) => {
-    let extra = "";
-    if (d.tsumogiri) extra += "tsumogiri ";
-    if (d.riichi) extra += "riichi-tile ";
-    if (d.called) extra += "called-away ";
-    if (s === gState.last_actor && i === ds.length - 1 && !d.called) extra += "latest ";
-    return tileHtml(d.pai, "sm", extra);
-  }).join("");
+  document.getElementById(id("roundTitle")).textContent = `${board.round_label} ${board.honba}本场`;
+  document.getElementById(id("liveLeft")).textContent = board.live_left;
+  document.getElementById(id("kyotaku")).textContent = board.kyotaku;
+  document.getElementById(id("doraMarkers")).innerHTML = (board.dora_markers || []).map(m => tileHtmlForBoard(m, dt, "sm", "", "", true)).join("");
+  document.getElementById(id("doraRealTiles")).innerHTML = dt.map(t => tileHtmlForBoard(t, dt, "sm", "dora", "", true)).join("");
+
+  for (let s = 0; s < 4; s++) {
+    const isOya = s === board.oya;
+    const rTag = board.riichi_declared[s] ? `<span class="riichi-tag">立直</span>` : "";
+    const activeBorder = board.last_actor === s ? "border-color:rgba(56,189,248,0.6);" : "";
+    document.getElementById(id("seatInfo") + s).innerHTML = `<div class="seat-bar" style="${activeBorder}">
+      <span class="wind-badge ${isOya ? 'oya' : ''}">${board.seat_winds[s]}</span>
+      <span>${board.names[s]}</span>
+      <span class="score-val">${board.scores[s]}</span>
+      ${rTag}
+    </div>`;
+    document.getElementById(id("melds") + s).innerHTML = (board.melds[s] || []).map(m =>
+      `<div class="meld-group">${m.tiles.map(t => tileHtmlForBoard(t, dt, "sm")).join("")}</div>`
+    ).join("");
+    document.getElementById(id("river") + s).innerHTML = (board.discards[s] || []).map((d, i, arr) => {
+      let ex = "";
+      if (d.tsumogiri) ex += "tsumogiri ";
+      if (d.riichi) ex += "riichi-tile ";
+      if (d.called) ex += "called-away ";
+      if (s === board.last_actor && i === arr.length - 1 && !d.called) ex += "latest ";
+      return tileHtmlForBoard(d.pai, dt, "sm", ex);
+    }).join("");
+  }
+  const mkBacks = (n) => Array(n).fill(`<div class="tile back"></div>`).join("") + `<span class="hand-cnt-tag">${n}枚</span>`;
+  document.getElementById(id("oppBacks") + "2").innerHTML = mkBacks(board.opp_hand_counts[2]);
+  document.getElementById(id("oppBacks") + "3").innerHTML = mkBacks(board.opp_hand_counts[3]);
+  document.getElementById(id("oppBacks") + "1").innerHTML = mkBacks(board.opp_hand_counts[1]);
+
+  const shEl = document.getElementById(id("shantenBadge"));
+  if (shanten === 0 && waits && waits.length > 0) {
+    shEl.innerHTML = `<span class="tenpai-pill">听牌：${waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
+  } else {
+    shEl.innerHTML = `<span style="color:#9ec4b6;">当前 ${shanten} 向听</span>`;
+  }
+  document.getElementById(id("furitenBadge")).innerHTML = atFuriten ? `<span class="furiten-pill">振听</span>` : "";
 }
 
 function renderLiveEvalPanel() {
@@ -1120,21 +1137,7 @@ function render() {
   document.getElementById("diff2").value = gState.difficulties[1];
   document.getElementById("diff3").value = gState.difficulties[2];
 
-  document.getElementById("roundTitle").textContent = `${gState.round_label} ${gState.honba}本场`;
-  document.getElementById("liveLeft").textContent = gState.live_left;
-  document.getElementById("kyotaku").textContent = gState.kyotaku;
-  document.getElementById("doraMarkers").innerHTML = gState.dora_markers.map(m => tileHtml(m, "sm", "", "", true)).join("");
-  document.getElementById("doraRealTiles").innerHTML = gState.dora_tiles.map(t => tileHtml(t, "sm", "dora", "", true)).join("");
-
-  for (let s = 0; s < 4; s++) {
-    document.getElementById("seatInfo" + s).innerHTML = renderSeatInfo(s);
-    document.getElementById("melds" + s).innerHTML = renderMelds(s);
-    document.getElementById("river" + s).innerHTML = renderRiver(s);
-  }
-  const mkBacks = (n) => Array(n).fill(`<div class="tile back"></div>`).join("") + `<span class="hand-cnt-tag">${n}枚</span>`;
-  document.getElementById("oppBacks2").innerHTML = mkBacks(gState.opp_hand_counts[2]);
-  document.getElementById("oppBacks3").innerHTML = mkBacks(gState.opp_hand_counts[3]);
-  document.getElementById("oppBacks1").innerHTML = mkBacks(gState.opp_hand_counts[1]);
+  renderSharedTable("", gState, gState.shanten, gState.waits, gState.at_furiten);
 
   // Map legal discard actions by tile string (and keep exact idx)
   const legal = gState.legal_actions || [];
@@ -1193,16 +1196,6 @@ function render() {
       return `<button class="${cls}" onclick="doAction(${a.idx})">${label}</button>`;
     }).join("");
   }
-
-  // Shanten & waits
-  const shEl = document.getElementById("shantenBadge");
-  if (gState.shanten === 0 && gState.waits && gState.waits.length > 0) {
-    const wTxt = gState.waits.map(w => Z_CN[w] || w).join(" ");
-    shEl.innerHTML = `<span class="tenpai-pill">听牌：${wTxt}</span>`;
-  } else {
-    shEl.innerHTML = `<span style="color:#9ec4b6;">当前 ${gState.shanten} 向听</span>`;
-  }
-  document.getElementById("furitenBadge").innerHTML = gState.at_furiten ? `<span class="furiten-pill">振听</span>` : "";
 
   // Render right sidebar panels
   renderHintPanel();
@@ -1457,19 +1450,6 @@ function setPuzzleChoices(n) {
   loadPuzzle();
 }
 
-function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
-  if (!pai) return "";
-  const isRed = pai.endsWith("r");
-  const d = deaka(pai);
-  const isDora = !skipDoraGlow && doraTiles && doraTiles.includes(d);
-  let cls = `tile ${size} `;
-  if (isRed) cls += "red5 ";
-  if (isDora) cls += "dora ";
-  cls += extraCls;
-  const clickAttr = onClickJs ? `onclick="${onClickJs}"` : "";
-  return `<div class="${cls}" ${clickAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
-}
-
 let pzPollTimer = null;
 
 function stopPuzzlePoll() {
@@ -1561,38 +1541,7 @@ function renderPuzzle() {
   const b = pzData.board;
   const dt = b.dora_tiles;
 
-  document.getElementById("pzRoundTitle").textContent = `${b.round_label} ${b.honba}本场`;
-  document.getElementById("pzLiveLeft").textContent = b.live_left;
-  document.getElementById("pzKyotaku").textContent = b.kyotaku;
-  document.getElementById("pzDoraMarkers").innerHTML = b.dora_markers.map(m => tileHtmlForBoard(m, dt, "sm", "", "", true)).join("");
-  document.getElementById("pzDoraRealTiles").innerHTML = dt.map(t => tileHtmlForBoard(t, dt, "sm", "dora", "", true)).join("");
-
-  for (let s = 0; s < 4; s++) {
-    const isOya = s === b.oya;
-    const rTag = b.riichi_declared[s] ? `<span class="riichi-tag">立直</span>` : "";
-    const activeBorder = b.last_actor === s ? "border-color:rgba(56,189,248,0.6);" : "";
-    document.getElementById("pzSeatInfo" + s).innerHTML = `<div class="seat-bar" style="${activeBorder}">
-      <span class="wind-badge ${isOya ? 'oya' : ''}">${b.seat_winds[s]}</span>
-      <span>${b.names[s]}</span>
-      <span class="score-val">${b.scores[s]}</span>
-      ${rTag}
-    </div>`;
-    document.getElementById("pzMelds" + s).innerHTML = (b.melds[s] || []).map(m =>
-      `<div class="meld-group">${m.tiles.map(t => tileHtmlForBoard(t, dt, "sm")).join("")}</div>`
-    ).join("");
-    document.getElementById("pzRiver" + s).innerHTML = (b.discards[s] || []).map((d, i, arr) => {
-      let ex = "";
-      if (d.tsumogiri) ex += "tsumogiri ";
-      if (d.riichi) ex += "riichi-tile ";
-      if (d.called) ex += "called-away ";
-      if (s === b.last_actor && i === arr.length - 1 && !d.called) ex += "latest ";
-      return tileHtmlForBoard(d.pai, dt, "sm", ex);
-    }).join("");
-  }
-  const mkPzBacks = (n) => Array(n).fill(`<div class="tile back"></div>`).join("") + `<span class="hand-cnt-tag">${n}枚</span>`;
-  document.getElementById("pzOppBacks2").innerHTML = mkPzBacks(b.opp_hand_counts[2]);
-  document.getElementById("pzOppBacks3").innerHTML = mkPzBacks(b.opp_hand_counts[3]);
-  document.getElementById("pzOppBacks1").innerHTML = mkPzBacks(b.opp_hand_counts[1]);
+  renderSharedTable("pz", b, pzData.shanten, pzData.waits, pzData.at_furiten);
 
   // Map discard option pai -> option object (first matching tile in hand gets the letter tag)
   const discardOptByPai = {};
@@ -1647,15 +1596,6 @@ function renderPuzzle() {
       </div>
     </div>`;
   }).join("");
-
-  // Shanten & waits
-  const shEl = document.getElementById("pzShantenBadge");
-  if (pzData.shanten === 0 && pzData.waits && pzData.waits.length > 0) {
-    shEl.innerHTML = `<span class="tenpai-pill">听牌：${pzData.waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
-  } else {
-    shEl.innerHTML = `<span style="color:#9ec4b6;">当前 ${pzData.shanten} 向听</span>`;
-  }
-  document.getElementById("pzFuritenBadge").innerHTML = pzData.at_furiten ? `<span class="furiten-pill">振听</span>` : "";
 
   // Answer panel
   const ansEl = document.getElementById("pzAnswerPanel");
@@ -1748,9 +1688,13 @@ function renderPuzzle() {
     if (!analysisMap && pzData.analysis_status === "computing") {
       html += `<div class="intent-loading">⏳ Mortal 正在推演各选项预期役种与攻守数据，稍候自动显示...</div>`;
     }
-    html += `<div style="display:flex;gap:8px;margin-top:10px;">
-      <button class="primary" style="flex:1;padding:8px;font-size:13px;" onclick="loadPuzzle()">下一题 (空格/回车) →</button>
-      <button class="export-btn" style="padding:8px 10px;font-size:12px;white-space:nowrap;" onclick="exportCurrentJson()">📥 导出此题</button>
+    const takeOverBtn = pzData.replay
+      ? `<button class="import-btn" style="padding:7px 9px;font-size:12px;white-space:nowrap;" onclick="takeOverPuzzleInPlay()" title="直接带着本局面进入实战练习亲手打完">🀄 亲手打</button>`
+      : "";
+    html += `<div style="display:flex;gap:6px;margin-top:10px;">
+      <button class="primary" style="flex:1;padding:7px;font-size:13px;" onclick="loadPuzzle()">下一题 →</button>
+      ${takeOverBtn}
+      <button class="export-btn" style="padding:7px 9px;font-size:12px;white-space:nowrap;" onclick="exportCurrentJson()">📥 导出</button>
     </div>`;
     ansEl.innerHTML = html;
   }
@@ -1791,6 +1735,45 @@ function _buildPlayersSummary(board) {
 
 function _pad2(n) { return String(n).padStart(2, "0"); }
 
+function _buildUnifiedBaseSnapshot(board, meta) {
+  const rawHand = board.human_hand || [];
+  const hasDrawn = !!board.has_drawn_gap && rawHand.length > 0;
+  const closedHand = hasDrawn ? rawHand.slice(0, -1) : rawHand.slice();
+  const drawnTile = hasDrawn ? rawHand[rawHand.length - 1] : null;
+  return {
+    schema: "mortal-snapshot-v2",
+    source: meta.source,
+    exported_at: meta.exported_at,
+    model: meta.model,
+    round: {
+      label: board.round_label,
+      honba: board.honba,
+      kyotaku: board.kyotaku,
+      turn: meta.turn,
+      live_left: board.live_left,
+      dora_markers: board.dora_markers,
+      dora_tiles: board.dora_tiles,
+      last_actor: board.last_actor >= 0 ? ["自家", "下家", "对家", "上家"][board.last_actor] : null,
+      last_tile: board.last_tile,
+    },
+    self: {
+      wind: board.seat_winds[0],
+      is_oya: board.oya === 0,
+      score: board.scores[0],
+      riichi: !!board.riichi_declared[0],
+      hand: closedHand,
+      drawn_tile: drawnTile,
+      melds: _formatMeldsCompact(board.melds[0]),
+      shanten: meta.shanten,
+      waits: meta.waits || [],
+      at_furiten: !!meta.at_furiten,
+    },
+    players: _buildPlayersSummary(board),
+    hidden_hands: meta.hidden_hands || null,
+    replay: meta.replay || null,
+  };
+}
+
 function exportCurrentJson() {
   const now = new Date();
   const tsDisplay = `${now.getFullYear()}-${_pad2(now.getMonth()+1)}-${_pad2(now.getDate())} ${_pad2(now.getHours())}:${_pad2(now.getMinutes())}:${_pad2(now.getSeconds())}`;
@@ -1805,126 +1788,80 @@ function exportCurrentJson() {
       return;
     }
     const b = pzData.board;
-    const rawHand = b.human_hand || [];
-    const hasDrawn = !!b.has_drawn_gap && rawHand.length > 0;
-    const closedHand = hasDrawn ? rawHand.slice(0, -1) : rawHand.slice();
-    const drawnTile = hasDrawn ? rawHand[rawHand.length - 1] : null;
-
     const letterByAction = {};
     for (const o of pzData.options || []) letterByAction[o.action_idx] = o.letter;
     const pickedObj = pzAnsweredLetter ? (pzData.options || []).find(o => o.letter === pzAnsweredLetter) : null;
 
-    payload = {
-      mode: "一念之间",
+    payload = _buildUnifiedBaseSnapshot(b, {
+      source: "一念之间",
       exported_at: tsDisplay,
       model: pzData.model_tag || modelTagStr,
-      stage: pzData.stage_cn,
-      stage_key: pzData.stage,
-      round: {
-        label: b.round_label,
-        honba: b.honba,
-        kyotaku: b.kyotaku,
-        turn: pzData.turn,
-        live_left: b.live_left,
-        dora_markers: b.dora_markers,
-        dora_tiles: b.dora_tiles,
-        last_actor: b.last_actor >= 0 ? ["自家", "下家", "对家", "上家"][b.last_actor] : null,
-        last_tile: b.last_tile,
-      },
-      self: {
-        wind: b.seat_winds[0],
-        is_oya: b.oya === 0,
-        score: b.scores[0],
-        riichi: !!b.riichi_declared[0],
-        hand: closedHand,
-        drawn_tile: drawnTile,
-        melds: _formatMeldsCompact(b.melds[0]),
-        shanten: pzData.shanten,
-        waits: pzData.waits || [],
-        at_furiten: !!pzData.at_furiten,
-      },
-      players: _buildPlayersSummary(b),
-      mortal_options: (pzData.ranked || []).map(item => {
-        const an = pzData.analysis ? pzData.analysis[String(item.action_idx)] : null;
-        const o = {
-          letter: letterByAction[item.action_idx] || null,
-          label: item.label,
-          pai: item.pai || (item.mjai && item.mjai.pai) || null,
-          mjai_type: item.mjai_type || (item.mjai && item.mjai.type) || null,
-          rel_prob: item.rel_prob,
-          raw_prob: item.raw_prob,
-          q: item.q,
-          q_diff: item.q_diff,
-          is_best: !!item.is_best,
+      turn: pzData.turn,
+      shanten: pzData.shanten,
+      waits: pzData.waits,
+      at_furiten: pzData.at_furiten,
+      hidden_hands: pzData.hidden_hands,
+      replay: pzData.replay,
+    });
+    payload.stage = pzData.stage_cn;
+    payload.stage_key = pzData.stage;
+    payload.mortal_options = (pzData.ranked || []).map(item => {
+      const an = pzData.analysis ? pzData.analysis[String(item.action_idx)] : null;
+      const o = {
+        letter: letterByAction[item.action_idx] || null,
+        label: item.label,
+        pai: item.pai || (item.mjai && item.mjai.pai) || null,
+        mjai_type: item.mjai_type || (item.mjai && item.mjai.type) || null,
+        rel_prob: item.rel_prob,
+        raw_prob: item.raw_prob,
+        q: item.q,
+        q_diff: item.q_diff,
+        is_best: !!item.is_best,
+      };
+      if (an) {
+        o.intent = {
+          n_rollouts: an.n_rollouts,
+          win_rate: an.win_rate,
+          deal_in_rate: an.deal_in_rate,
+          robust_win_pts: an.robust_win_pts,
+          robust_ev: an.robust_ev,
+          riichi_rate: an.riichi_rate,
+          call_rate: an.call_rate,
+          top_yaku: an.top_yaku,
+          is_fold: an.is_fold,
+          shanten: an.shanten,
+          ukeire: an.ukeire,
         };
-        if (an) {
-          o.intent = {
-            n_rollouts: an.n_rollouts,
-            win_rate: an.win_rate,
-            deal_in_rate: an.deal_in_rate,
-            robust_win_pts: an.robust_win_pts,
-            robust_ev: an.robust_ev,
-            riichi_rate: an.riichi_rate,
-            call_rate: an.call_rate,
-            top_yaku: an.top_yaku,
-            is_fold: an.is_fold,
-            shanten: an.shanten,
-            ukeire: an.ukeire,
-          };
-        } else if (item.ukeire !== undefined) {
-          o.shanten = item.shanten;
-          o.ukeire = item.ukeire;
-        }
-        return o;
-      }),
-      user_choice: pickedObj
-        ? { letter: pickedObj.letter, label: pickedObj.label, is_best: !!pickedObj.is_best }
-        : null,
-      hidden_hands: pzData.hidden_hands || null,
-    };
-    filename = `mortal_一念之间_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
+      } else if (item.ukeire !== undefined) {
+        o.shanten = item.shanten;
+        o.ukeire = item.ukeire;
+      }
+      return o;
+    });
+    payload.user_choice = pickedObj
+      ? { letter: pickedObj.letter, label: pickedObj.label, is_best: !!pickedObj.is_best }
+      : null;
+    filename = `mortal_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
   } else {
     if (!gState) {
       alert("牌局尚未加载完成，请稍候再导出。");
       return;
     }
-    const rawHand = gState.human_hand || [];
-    const hasDrawn = !!gState.has_drawn_gap && rawHand.length > 0;
-    const closedHand = hasDrawn ? rawHand.slice(0, -1) : rawHand.slice();
-    const drawnTile = hasDrawn ? rawHand[rawHand.length - 1] : null;
-
-    payload = {
-      mode: "实战练习",
+    const turnNum = gState.turn || ((gState.discards && gState.discards[0] ? gState.discards[0].length : 0) + 1);
+    payload = _buildUnifiedBaseSnapshot(gState, {
+      source: "实战练习",
       exported_at: tsDisplay,
-      model: gState.model_tag,
-      game_mode: gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场",
-      round: {
-        label: gState.round_label,
-        honba: gState.honba,
-        kyotaku: gState.kyotaku,
-        live_left: gState.live_left,
-        dora_markers: gState.dora_markers,
-        dora_tiles: gState.dora_tiles,
-        last_actor: gState.last_actor >= 0 ? ["自家", "下家", "对家", "上家"][gState.last_actor] : null,
-        last_tile: gState.last_tile,
-      },
-      self: {
-        wind: gState.seat_winds[0],
-        is_oya: gState.oya === 0,
-        score: gState.scores[0],
-        riichi: !!gState.riichi_declared[0],
-        hand: closedHand,
-        drawn_tile: drawnTile,
-        melds: _formatMeldsCompact(gState.melds[0]),
-        shanten: gState.shanten,
-        waits: gState.waits || [],
-        at_furiten: !!gState.at_furiten,
-      },
-      players: _buildPlayersSummary(gState),
-      mortal_hint: gState.hint && gState.hint.available ? gState.hint.top : null,
-      replay: gState.replay || null,
-    };
-    filename = `mortal_实战_${gState.round_label}_${tsFile}.json`;
+      model: gState.model_tag || modelTagStr,
+      turn: turnNum,
+      shanten: gState.shanten,
+      waits: gState.waits,
+      at_furiten: gState.at_furiten,
+      hidden_hands: gState.hidden_hands,
+      replay: gState.replay,
+    });
+    payload.game_mode = gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场";
+    payload.mortal_hint = gState.hint && gState.hint.available ? gState.hint.top : null;
+    filename = `mortal_${gState.round_label}_第${turnNum}巡_${tsFile}.json`;
   }
 
   const jsonStr = JSON.stringify(payload, null, 2);
@@ -1937,64 +1874,92 @@ function exportCurrentJson() {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-  showToast(`📥 已导出：${filename}`);
+  showToast(`📥 已导出统一 JSON：${filename}`);
 }
 
 function triggerImportJson() {
-  const inp = document.getElementById("jsonFileInput");
-  inp.value = "";
-  inp.click();
+  document.getElementById("importJsonInput").click();
 }
 
 function _parseRiverCompact(arr) {
   return (arr || []).map(item => {
-    if (item && typeof item === "object") {
-      return { pai: item.pai, tsumogiri: !!item.tsumogiri, riichi: !!item.riichi, called: !!item.called };
-    }
-    const s = String(item || "").trim();
-    const m = s.match(/^([^\(]+?)(?:\(([^)]+)\))?$/);
-    const pai = m ? m[1].trim() : s;
-    const tags = m && m[2] ? m[2].split(",").map(x => x.trim()) : [];
+    if (item && typeof item === "object") return item;
+    const str = String(item || "");
+    const m = str.match(/^([^\(]+)(?:\((.*)\))?$/);
+    const pai = m ? m[1] : str;
+    const tagStr = m && m[2] ? m[2] : "";
     return {
       pai,
-      tsumogiri: tags.includes("摸切"),
-      riichi: tags.includes("立直"),
-      called: tags.includes("被鸣"),
+      tsumogiri: tagStr.includes("摸切"),
+      riichi: tagStr.includes("立直"),
+      called: tagStr.includes("被鸣"),
     };
   });
 }
 
 function _boardFromImportedJson(data) {
   const r = data.round || {};
-  const sf = data.self || {};
-  const ps = data.players || [];
-  const posNames = ["自家", "下家", "对家", "上家"];
-  const oyaIdx = Math.max(0, ps.findIndex(p => p && p.is_oya));
-  const lastActorIdx = posNames.indexOf(r.last_actor);
-  const hand = Array.isArray(sf.hand) ? sf.hand.slice() : [];
-  const hasDrawn = !!sf.drawn_tile;
-  if (hasDrawn) hand.push(sf.drawn_tile);
-
+  const s = data.self || {};
+  const ps = Array.isArray(data.players) && data.players.length === 4
+    ? data.players
+    : [0, 1, 2, 3].map(i => ({ pos: ["自家","下家","对家","上家"][i], name: "", wind: ["东","南","西","北"][i], is_oya: i === 0, score: 25000, riichi: false, hand_count: 13, melds: [], discards: [] }));
+  const posMap = { "自家": 0, "下家": 1, "对家": 2, "上家": 3 };
+  const lastActor = (typeof r.last_actor === "string" && r.last_actor in posMap) ? posMap[r.last_actor] : -1;
+  const oyaIdx = ps.findIndex(p => p.is_oya);
+  const hand = Array.isArray(s.hand) ? s.hand.slice() : [];
+  const hasDrawn = !!s.drawn_tile;
+  if (hasDrawn) hand.push(s.drawn_tile);
   return {
     round_label: r.label || "东1局",
     honba: r.honba || 0,
     kyotaku: r.kyotaku || 0,
-    oya: oyaIdx,
-    seat_winds: [0, 1, 2, 3].map(i => (ps[i] && ps[i].wind) || "东"),
-    scores: [0, 1, 2, 3].map(i => (ps[i] && ps[i].score !== undefined) ? ps[i].score : 25000),
+    live_left: r.live_left !== undefined ? r.live_left : 0,
     dora_markers: r.dora_markers || [],
     dora_tiles: r.dora_tiles || [],
-    live_left: r.live_left !== undefined ? r.live_left : 0,
+    last_actor: lastActor,
+    last_tile: r.last_tile || null,
+    names: ps.map((p, i) => p.name || (i === 0 ? "你 (自家)" : `对手 ${i}`)),
+    seat_winds: ps.map((p, i) => p.wind || ["东","南","西","北"][i]),
+    scores: ps.map(p => p.score !== undefined ? p.score : 25000),
+    oya: oyaIdx >= 0 ? oyaIdx : 0,
+    riichi_declared: ps.map(p => !!p.riichi),
+    opp_hand_counts: ps.map(p => p.hand_count !== undefined ? p.hand_count : 13),
+    melds: ps.map(p => (p.melds || []).map(m => ({ type: m.type, tiles: m.tiles || [], called: m.called || null }))),
+    discards: ps.map(p => _parseRiverCompact(p.discards)),
     human_hand: hand,
     has_drawn_gap: hasDrawn,
-    opp_hand_counts: [0, 1, 2, 3].map(i => (ps[i] && ps[i].hand_count !== undefined) ? ps[i].hand_count : 13),
-    melds: [0, 1, 2, 3].map(i => (ps[i] && ps[i].melds) || []),
-    discards: [0, 1, 2, 3].map(i => _parseRiverCompact(ps[i] && ps[i].discards)),
-    riichi_declared: [0, 1, 2, 3].map(i => !!(ps[i] && ps[i].riichi)),
-    last_actor: lastActorIdx,
-    last_tile: r.last_tile || null,
-    names: [0, 1, 2, 3].map(i => (ps[i] && (ps[i].name || ps[i].pos)) || posNames[i]),
   };
+}
+
+async function loadReplayIntoPlay(replayObj, toastMsg) {
+  if (!replayObj || replayObj.seed === undefined) {
+    alert("该 JSON 缺少 replay 读档种子，无法切入实战。");
+    return;
+  }
+  clearBotTimer();
+  const res = await fetch("/api/import_game", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(replayObj),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  gState = await res.json();
+  switchTab("play");
+  await afterStateUpdate();
+  showToast(toastMsg || `🀄 已进入实战：${gState.round_label}（可亲手继续打完）`);
+}
+
+async function takeOverPuzzleInPlay() {
+  if (!pzData || !pzData.replay) {
+    alert("当前题目缺少回放种子，无法接管实战。");
+    return;
+  }
+  try {
+    await loadReplayIntoPlay(pzData.replay, `🀄 已接管本局实战：${pzData.board.round_label} 第 ${pzData.turn} 巡`);
+  } catch (e) {
+    console.error(e);
+    alert("切入实战失败：" + (e.message || e));
+  }
 }
 
 async function importJsonFile(file) {
@@ -2003,10 +1968,21 @@ async function importJsonFile(file) {
     const text = await file.text();
     const data = JSON.parse(text);
 
-    if (data.mode === "一念之间" || Array.isArray(data.mortal_options)) {
-      stopPuzzlePoll();
+    // Import target follows the currently active tab so BOTH tabs interoperate seamlessly!
+    if (activeTab === "play") {
+      if (data.replay && data.replay.seed !== undefined) {
+        await loadReplayIntoPlay(data.replay);
+        return;
+      }
+      alert("该旧版 JSON 缺少 replay 读档种子，无法在「实战练习」中接管打牌（可切到「一念之间」导入复刻）。");
+      return;
+    }
+
+    // Active tab is "puzzle" (一念之间)
+    stopPuzzlePoll();
+    if (Array.isArray(data.mortal_options) && data.mortal_options.length > 0) {
       const board = _boardFromImportedJson(data);
-      const rawOpts = data.mortal_options || [];
+      const rawOpts = data.mortal_options;
       const letters = ["A", "B", "C", "D"];
       const restoredAnalysis = {};
       let hasRestoredAnalysis = false;
@@ -2032,14 +2008,14 @@ async function importJsonFile(file) {
         };
       });
       const options = ranked.slice().sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
-      const stageKey = data.stage_key || (String(data.stage || "").includes("前") ? "early" : (String(data.stage || "").includes("后") ? "late" : "mid"));
+      const stageKey = data.stage_key || (String(data.stage || "").includes("序") || String(data.stage || "").includes("前") ? "early" : (String(data.stage || "").includes("终") || String(data.stage || "").includes("后") ? "late" : "mid"));
 
       pzData = {
         _imported: true,
         imported_prev_choice: data.user_choice || null,
         puzzle_id: null,
         stage: stageKey,
-        stage_cn: `📂 复刻 · ${data.stage || "经典题"}`,
+        stage_cn: data.stage || "复刻题",
         turn: (data.round && data.round.turn) || 0,
         num_choices: options.length,
         shanten: (data.self && data.self.shanten !== undefined) ? data.self.shanten : 0,
@@ -2047,6 +2023,7 @@ async function importJsonFile(file) {
         at_furiten: !!(data.self && data.self.at_furiten),
         board,
         hidden_hands: data.hidden_hands || null,
+        replay: data.replay || null,
         options,
         ranked,
         model_tag: data.model || modelTagStr,
@@ -2054,30 +2031,31 @@ async function importJsonFile(file) {
         analysis: hasRestoredAnalysis ? restoredAnalysis : null,
       };
       pzAnsweredLetter = null;
-      switchTab("puzzle");
       renderPuzzle();
-      showToast(`📂 已复刻题目：${board.round_label} 第 ${pzData.turn} 巡`);
-    } else if (data.mode === "实战练习") {
-      if (!data.replay || data.replay.seed === undefined) {
-        alert("该实战 JSON 缺少 replay 回放种子，请使用最新版导出的实战 JSON。");
-        return;
-      }
-      clearBotTimer();
-      const res = await fetch("/api/import_game", {
+      showToast(`📂 已导入考题：${board.round_label} 第 ${pzData.turn} 巡`);
+      return;
+    }
+
+    // No mortal_options yet (e.g. exported from 实战练习) -> convert via /api/import_as_puzzle + 50-rollout!
+    if (data.replay && data.replay.seed !== undefined) {
+      showToast("⏳ 正在将实战局面转为一念之间考题并启动 50 盘推演...");
+      const res = await fetch("/api/import_as_puzzle", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data.replay),
+        body: JSON.stringify({ ...data.replay, max_choices: pzNumChoices }),
       });
-      if (!res.ok) {
-        throw new Error(await res.text());
+      if (!res.ok) throw new Error(await res.text());
+      pzData = await res.json();
+      pzAnsweredLetter = null;
+      renderPuzzle();
+      if (pzData.puzzle_id && pzData.analysis_status === "computing") {
+        pollPuzzleAnalysis(pzData.puzzle_id);
       }
-      gState = await res.json();
-      switchTab("play");
-      await afterStateUpdate();
-      showToast(`📂 已读档恢复实战：${gState.round_label}（可继续打牌）`);
-    } else {
-      alert("无法识别的 JSON 格式，请选择本网页导出的题目或实战 JSON。");
+      showToast(`⚡ 已转为考题：${pzData.board.round_label} 第 ${pzData.turn} 巡`);
+      return;
     }
+
+    alert("无法识别的 JSON 格式，请选择本网页导出的统一 JSON 文件。");
   } catch (e) {
     console.error(e);
     alert("导入 JSON 失败：" + (e.message || e));

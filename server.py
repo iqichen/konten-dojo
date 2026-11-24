@@ -19,7 +19,10 @@ import riichienv
 from board_utils import (
     WIND_CN,
     dora_from_marker,
+    extract_hidden_hands,
+    find_legal_idx,
     reconstruct_kyoku_state,
+    rotate_kyoku_state,
     sort_tile_key,
 )
 from intent_analyzer import compute_discard_ukeire, count_visible_tiles
@@ -72,19 +75,16 @@ class GameSession:
         difficulties: Optional[List[str]] = None,
         auto_riichi_tsumogiri: bool = True,
         seed: Optional[int] = None,
+        human_seat: int = 0,
     ):
         self.lock = threading.Lock()
         self.model = MortalModel.get()
         self.game_mode = game_mode if game_mode in ("4p-red-half", "4p-red-east") else "4p-red-half"
-        # seat 0 is human; seats 1,2,3 are Mortal bots
+        self.human_seat = int(human_seat) % 4
         diffs = difficulties or ["saint", "saint", "saint"]
-        self.difficulties = ["human", diffs[0], diffs[1], diffs[2]]
-        self.names = [
-            "你 (自家)",
-            f"Mortal·{DIFFICULTY_PRESETS[diffs[0]]['short']} (下家)",
-            f"Mortal·{DIFFICULTY_PRESETS[diffs[1]]['short']} (对家)",
-            f"Mortal·{DIFFICULTY_PRESETS[diffs[2]]['short']} (上家)",
-        ]
+        self.difficulties = ["saint"] * 4
+        self.names = [""] * 4
+        self._apply_difficulties_unlocked(diffs)
         self.auto_riichi_tsumogiri = auto_riichi_tsumogiri
         self.seed = int(seed) if seed is not None else random.randint(1, 2147483647)
         self.replay_steps: List[Dict[str, int]] = []
@@ -106,6 +106,23 @@ class GameSession:
         # Sync initial events (bots will step at 1s interval from frontend if not human's turn)
         self._sync_all_present()
         self._process_new_log_events()
+
+    def _ui_order(self) -> List[int]:
+        return [(self.human_seat + i) % 4 for i in range(4)]
+
+    def _ui_diffs(self) -> List[str]:
+        return [self.difficulties[(self.human_seat + i) % 4] for i in (1, 2, 3)]
+
+    def _apply_difficulties_unlocked(self, diffs: List[str]):
+        h = self.human_seat
+        self.difficulties[h] = "human"
+        self.names[h] = "你 (自家)"
+        pos_names = ["下家", "对家", "上家"]
+        for i in range(3):
+            seat = (h + i + 1) % 4
+            d = diffs[i] if i < len(diffs) and diffs[i] in DIFFICULTY_PRESETS else "saint"
+            self.difficulties[seat] = d
+            self.names[seat] = f"Mortal·{DIFFICULTY_PRESETS[d]['short']} ({pos_names[i]})"
 
     @staticmethod
     def _make_empty_round_eval():
@@ -132,10 +149,11 @@ class GameSession:
         if chosen_idx == res["greedy_idx"] or q_loss < 1e-4:
             ev["top1_hits"][seat] += 1
         ev["q_loss_sum"][seat] += min(q_loss, 4.0)
-        if seat == 0:
-            turn_num = int(self.states[0].at_turn) + 1
-            you_lbl = action_idx_to_label(chosen_idx, self.states[0])
-            mortal_lbl = action_idx_to_label(res["greedy_idx"], self.states[0])
+        if seat == self.human_seat:
+            h = self.human_seat
+            turn_num = int(self.states[h].at_turn) + 1
+            you_lbl = action_idx_to_label(chosen_idx, self.states[h])
+            mortal_lbl = action_idx_to_label(res["greedy_idx"], self.states[h])
             self.last_human_review = {
                 "turn": turn_num,
                 "you": you_lbl,
@@ -252,29 +270,22 @@ class GameSession:
             self._match_eval[s]["play"].append(play_scores[s])
             self._match_eval[s]["luck"].append(sc_int)
 
+        order = self._ui_order()
         return {
-            "play_scores": play_scores,
-            "match_rates": match_rates,
-            "decisions": decisions,
-            "luck_scores": luck_scores,
-            "luck_tags": luck_tags,
-            "init_shantens": init_shantens,
+            "play_scores": [play_scores[s] for s in order],
+            "match_rates": [match_rates[s] for s in order],
+            "decisions": [decisions[s] for s in order],
+            "luck_scores": [luck_scores[s] for s in order],
+            "luck_tags": [luck_tags[s] for s in order],
+            "init_shantens": [init_shantens[s] for s in order],
             "human_worst_mistake": ev["human_worst"],
         }
-
-    @staticmethod
-    def _find_legal_idx(obs, chosen_act) -> int:
-        key = (chosen_act.action_type, chosen_act.tile, tuple(chosen_act.consume_tiles))
-        for i, la in enumerate(obs.legal_actions()):
-            if (la.action_type, la.tile, tuple(la.consume_tiles)) == key:
-                return i
-        return 0
 
     def _step_env(self, actions: dict):
         step_rec = {}
         for p, act in actions.items():
             if p in self.obs_map:
-                step_rec[str(p)] = self._find_legal_idx(self.obs_map[p], act)
+                step_rec[str(p)] = find_legal_idx(self.obs_map[p], act)
         self.replay_steps.append(step_rec)
         self.obs_map = self.env.step(actions)
         self._step_id += 1
@@ -334,10 +345,10 @@ class GameSession:
                     self._round_flags = {"riichi": False, "call": False}
                     self.human_stats["rounds"] += 1
             elif t == "reach":
-                if ev["actor"] == 0:
+                if ev["actor"] == self.human_seat:
                     self._round_flags["riichi"] = True
             elif t in ("pon", "chi", "daiminkan", "ankan", "kakan"):
-                if ev["actor"] == 0:
+                if ev["actor"] == self.human_seat:
                     self._round_flags["call"] = True
             elif t == "hora":
                 hora_evs.append(ev)
@@ -371,18 +382,18 @@ class GameSession:
                     if he.get("ura_markers"):
                         ura_markers = list(he["ura_markers"])
                     is_tsumo = (actor == target)
-                    if actor == 0:
+                    if actor == self.human_seat:
                         self.human_stats["wins"] += 1
                         if is_tsumo:
                             self.human_stats["tsumos"] += 1
-                    elif target == 0 and not is_tsumo:
+                    elif target == self.human_seat and not is_tsumo:
                         self.human_stats["deal_ins"] += 1
                     win_hand = sorted(list(snap["hands"][actor]), key=sort_tile_key)
                     win_tile = snap["last_tile"]
                     winners_info.append({
-                        "actor": actor,
+                        "actor": (actor - self.human_seat) % 4,
                         "actor_name": self.names[actor],
-                        "target": target,
+                        "target": (target - self.human_seat) % 4,
                         "target_name": self.names[target],
                         "is_tsumo": is_tsumo,
                         "delta": deltas[actor],
@@ -395,19 +406,20 @@ class GameSession:
 
             new_scores = [snap["scores"][i] + total_deltas[i] for i in range(4)]
             ratings = self._compute_round_ratings(kyoku_slice, snap, hora_evs, total_deltas, ura_markers)
+            order = self._ui_order()
             self._round_eval = self._make_empty_round_eval()
             self.last_human_review = None
             self.pending_round_summary = {
                 "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局 {snap['honba']}本场",
                 "is_ryukyoku": len(hora_evs) == 0,
                 "winners": winners_info,
-                "deltas": total_deltas,
-                "scores": new_scores,
+                "deltas": [total_deltas[s] for s in order],
+                "scores": [new_scores[s] for s in order],
                 "dora_markers": snap["dora_markers"],
                 "ura_markers": ura_markers,
                 "ura_tiles": [dora_from_marker(m) for m in ura_markers],
-                "all_hands": [sorted(h, key=sort_tile_key) for h in snap["hands"]],
-                "all_melds": snap["melds"],
+                "all_hands": [sorted(snap["hands"][s], key=sort_tile_key) for s in order],
+                "all_melds": [snap["melds"][s] for s in order],
                 "ratings": ratings,
                 "game_over": self.env.done(),
             }
@@ -425,34 +437,36 @@ class GameSession:
         return round_ended
 
     def _is_human_auto_riichi_tsumogiri(self) -> bool:
-        if 0 not in self.obs_map or not self.auto_riichi_tsumogiri:
+        h = self.human_seat
+        if h not in self.obs_map or not self.auto_riichi_tsumogiri:
             return False
-        if not self.states[0].self_riichi_accepted:
+        if not self.states[h].self_riichi_accepted:
             return False
-        legal0 = self.obs_map[0].legal_actions()
-        return len(legal0) == 1 and legal0[0].action_type == riichienv.ActionType.DISCARD
+        legal_h = self.obs_map[h].legal_actions()
+        return len(legal_h) == 1 and legal_h[0].action_type == riichienv.ActionType.DISCARD
 
     def _needs_bot_step(self) -> bool:
         if self.env.done() or self.pending_round_summary is not None:
             return False
         self._sync_all_present()
-        if 0 not in self.obs_map:
+        if self.human_seat not in self.obs_map:
             return True
         return self._is_human_auto_riichi_tsumogiri()
 
     def _step_one_bot_unlocked(self):
         """Advance exactly ONE visible move (discard/call/win/draw), skipping invisible PASS/reach-only ticks."""
         self.last_hint = None
+        h = self.human_seat
         visible_types = {"dahai", "pon", "chi", "daiminkan", "ankan", "kakan", "hora", "ryukyoku"}
         safety = 0
         while self._needs_bot_step() and safety < 16:
             safety += 1
             log_before = len(self.env.mjai_log)
             actions = {}
-            if 0 in self.obs_map and self._is_human_auto_riichi_tsumogiri():
-                actions[0] = self.obs_map[0].legal_actions()[0]
+            if h in self.obs_map and self._is_human_auto_riichi_tsumogiri():
+                actions[h] = self.obs_map[h].legal_actions()[0]
             for p, obs in self.obs_map.items():
-                if p == 0:
+                if p == h:
                     continue
                 res = self.model.evaluate_state(self.states[p], p, self.difficulties[p])
                 self._record_eval(p, res, res["chosen_idx"])
@@ -473,31 +487,32 @@ class GameSession:
 
     def apply_human_action(self, action_idx: int):
         with self.lock:
+            h = self.human_seat
             if self.pending_round_summary is not None:
                 raise HTTPException(status_code=400, detail="请先点击继续下一局")
             if self.env.done():
                 raise HTTPException(status_code=400, detail="对局已结束")
-            if 0 not in self.obs_map:
+            if h not in self.obs_map:
                 return self.get_ui_state()
 
             self._sync_all_present()
-            obs0 = self.obs_map[0]
-            legal0 = obs0.legal_actions()
-            if action_idx < 0 or action_idx >= len(legal0):
+            obs_h = self.obs_map[h]
+            legal_h = obs_h.legal_actions()
+            if action_idx < 0 or action_idx >= len(legal_h):
                 raise HTTPException(status_code=400, detail="非法动作序号")
 
             self.last_hint = None
-            chosen_act = legal0[action_idx]
+            chosen_act = legal_h[action_idx]
             try:
-                human_res = self.model.evaluate_state(self.states[0], 0, "konten")
+                human_res = self.model.evaluate_state(self.states[h], h, "konten")
                 human_idx = riichienv_action_to_mortal_idx(chosen_act)
-                self._record_eval(0, human_res, human_idx)
+                self._record_eval(h, human_res, human_idx)
             except Exception:
                 pass
-            actions = {0: chosen_act}
+            actions = {h: chosen_act}
             # Also get actions for any bots reacting simultaneously (e.g. concurrent Ron/Pon/Chi)
             for p, obs in self.obs_map.items():
-                if p == 0:
+                if p == h:
                     continue
                 res = self.model.evaluate_state(self.states[p], p, self.difficulties[p])
                 self._record_eval(p, res, res["chosen_idx"])
@@ -506,8 +521,6 @@ class GameSession:
             self._step_env(actions)
             self._sync_all_present()
             ended = self._process_new_log_events()
-            # Immediately let the next player (下家) play right after human's discard;
-            # subsequent opponents (对家, 上家) will step every 1s via /api/step_bot.
             if not ended and self._needs_bot_step():
                 self._step_one_bot_unlocked()
             return self.get_ui_state()
@@ -521,91 +534,67 @@ class GameSession:
 
     def get_mortal_hint(self):
         with self.lock:
-            if self.env.done() or 0 not in self.obs_map:
+            h = self.human_seat
+            if self.env.done() or h not in self.obs_map:
                 return {"available": False, "top": []}
-            self._sync_player(0, self.obs_map[0])
-            res = self.model.evaluate_state(self.states[0], 0, "konten")
+            self._sync_player(h, self.obs_map[h])
+            res = self.model.evaluate_state(self.states[h], h, "konten")
             self.last_hint = {
                 "available": True,
                 "model_tag": self.model.tag,
-                "shanten": int(self.states[0].shanten),
+                "shanten": int(self.states[h].shanten),
                 "top": res["top"],
             }
             return self.last_hint
 
     def set_difficulties(self, diffs: List[str]):
         with self.lock:
-            for i in range(3):
-                d = diffs[i] if diffs[i] in DIFFICULTY_PRESETS else "konten"
-                self.difficulties[i + 1] = d
-                pos_name = ["下家", "对家", "上家"][i]
-                self.names[i + 1] = f"Mortal·{DIFFICULTY_PRESETS[d]['short']} ({pos_name})"
+            self._apply_difficulties_unlocked(diffs)
             return self.get_ui_state()
 
     def get_ui_state(self) -> dict:
+        h = self.human_seat
+        order = self._ui_order()
         log = self.env.mjai_log
         kyoku_evs = log[self.kyoku_start_idx:]
         snap = reconstruct_kyoku_state(kyoku_evs)
+        rot = rotate_kyoku_state(snap, h)
 
-        # Human hand sorted with newly drawn tile placed at far right
-        human_hand = list(snap["hands"][0])
-        drawn = snap["last_drawn"][0]
-        if drawn and drawn in human_hand:
-            human_hand.remove(drawn)
-            human_hand.sort(key=sort_tile_key)
-            human_hand.append(drawn)
-            has_drawn_gap = True
-        else:
-            human_hand.sort(key=sort_tile_key)
-            has_drawn_gap = False
-
+        human_hand = rot["human_hand"]
         legal_ui = []
-        if not self.env.done() and self.pending_round_summary is None and 0 in self.obs_map:
-            for idx, act in enumerate(self.obs_map[0].legal_actions()):
+        if not self.env.done() and self.pending_round_summary is None and h in self.obs_map:
+            for idx, act in enumerate(self.obs_map[h].legal_actions()):
                 legal_ui.append(action_to_ui(idx, act))
 
-        # Seat winds
-        seat_winds = [WIND_CN[(s - snap["oya"]) % 4] for s in range(4)]
-
-        # Human shanten & waits from libriichi
-        shanten = int(self.states[0].shanten)
-        waits_bool = list(self.states[0].waits)
+        shanten = int(self.states[h].shanten)
+        waits_bool = list(self.states[h].waits)
         waits = [TILE_NAMES_37[i] for i, w in enumerate(waits_bool) if w]
 
-        # Opponent hand counts (hidden tiles!)
-        opp_hand_counts = [len(snap["hands"][s]) for s in range(4)]
-
         # 1) Live Mortal rating & stats for right sidebar
-        d0 = self._round_eval["decisions"][0]
-        if d0 > 0:
-            avg_l0 = self._round_eval["q_loss_sum"][0] / d0
-            mr0 = self._round_eval["top1_hits"][0] / d0
-            cur_play_score = int(round(max(25.0, min(100.0, 100.0 - avg_l0 * 16.0 - (1.0 - mr0) * 18.0))))
-            cur_match_rate = int(round(100.0 * mr0))
+        d_h = self._round_eval["decisions"][h]
+        if d_h > 0:
+            avg_lh = self._round_eval["q_loss_sum"][h] / d_h
+            mr_h = self._round_eval["top1_hits"][h] / d_h
+            cur_play_score = int(round(max(25.0, min(100.0, 100.0 - avg_lh * 16.0 - (1.0 - mr_h) * 18.0))))
+            cur_match_rate = int(round(100.0 * mr_h))
         else:
             cur_play_score = None
             cur_match_rate = None
-        my_score = snap["scores"][0]
-        cur_rank = 1 + sum(1 for s in range(1, 4) if snap["scores"][s] > my_score)
-        hist_play = self._match_eval[0]["play"]
+        my_score = snap["scores"][h]
+        cur_rank = 1 + sum(1 for s in range(4) if s != h and snap["scores"][s] > my_score)
+        hist_play = self._match_eval[h]["play"]
         live_eval = {
             "round_play_score": cur_play_score,
             "round_match_rate": cur_match_rate,
-            "round_decisions": d0,
+            "round_decisions": d_h,
             "last_review": self.last_human_review,
             "current_rank": cur_rank,
             "match_avg_play": round(sum(hist_play) / len(hist_play), 1) if hist_play else None,
             "human_stats": dict(self.human_stats),
         }
 
-        # 2) 0ms exact ukeire map (per discardable tile) & wait remaining counts
-        board_for_uke = {
-            "human_hand": human_hand,
-            "discards": snap["discards"],
-            "melds": snap["melds"],
-            "dora_markers": snap["dora_markers"],
-        }
-        vis_counts = count_visible_tiles(board_for_uke)
+        # 2) 0ms exact ukeire map & wait remaining counts (uses rotated board!)
+        vis_counts = count_visible_tiles(rot)
         wait_counts = []
         if shanten == 0 and waits:
             for w in waits:
@@ -620,21 +609,21 @@ class GameSession:
                 if a["kind"] == "discard" and a["tile"] and a["tile"] not in seen_disc:
                     seen_disc.add(a["tile"])
                     try:
-                        ukeire_map[a["tile"]] = compute_discard_ukeire(board_for_uke, a["tile"], include_tiles=True)
+                        ukeire_map[a["tile"]] = compute_discard_ukeire(rot, a["tile"], include_tiles=True)
                     except Exception:
                         pass
 
         # 3) Exact genbutsu (现物) against any riichi opponents
         riichi_safe = []
-        for s in (1, 2, 3):
-            if not snap["riichi_declared"][s]:
+        for ui_s in (1, 2, 3):
+            eng_s = order[ui_s]
+            if not snap["riichi_declared"][eng_s]:
                 continue
-            gen_set = {mjai_to_deaka(d["pai"]) for d in snap["discards"][s]}
-            # Also include all tiles discarded by any player AFTER s declared reach
+            gen_set = {mjai_to_deaka(d["pai"]) for d in snap["discards"][eng_s]}
             seen_r = False
             for ev in kyoku_evs:
                 et = ev.get("type")
-                if et == "reach" and ev.get("actor") == s:
+                if et == "reach" and ev.get("actor") == eng_s:
                     seen_r = True
                 elif seen_r and et == "dahai":
                     gen_set.add(mjai_to_deaka(ev["pai"]))
@@ -646,9 +635,9 @@ class GameSession:
                     safe_in_hand.append(p)
                     added_d.add(dp)
             riichi_safe.append({
-                "seat": s,
-                "label": ["自家", "下家", "对家", "上家"][s],
-                "wind": seat_winds[s],
+                "seat": ui_s,
+                "label": ["自家", "下家", "对家", "上家"][ui_s],
+                "wind": rot["seat_winds"][ui_s],
                 "safe_tiles": safe_in_hand,
             })
 
@@ -659,7 +648,7 @@ class GameSession:
             standings = sorted(
                 [
                     {
-                        "seat": s,
+                        "seat": (s - h) % 4,
                         "name": self.names[s],
                         "difficulty": self.difficulties[s],
                         "score": sc[s],
@@ -676,29 +665,31 @@ class GameSession:
                 "human_stats": self.human_stats,
             }
 
+        ui_diffs = self._ui_diffs()
         return {
             "game_mode": self.game_mode,
             "model_tag": self.model.tag,
-            "difficulties": self.difficulties[1:],
+            "difficulties": ui_diffs,
             "presets": DIFFICULTY_PRESETS,
-            "names": self.names,
-            "seat_winds": seat_winds,
-            "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局",
-            "honba": snap["honba"],
-            "kyotaku": snap["kyotaku"],
-            "oya": snap["oya"],
-            "live_left": snap["live_left"],
-            "scores": snap["scores"],
-            "dora_markers": snap["dora_markers"],
-            "dora_tiles": snap["dora_tiles"],
-            "riichi_declared": snap["riichi_declared"],
+            "names": [self.names[s] for s in order],
+            "seat_winds": rot["seat_winds"],
+            "round_label": rot["round_label"],
+            "honba": rot["honba"],
+            "kyotaku": rot["kyotaku"],
+            "oya": rot["oya"],
+            "live_left": rot["live_left"],
+            "scores": rot["scores"],
+            "dora_markers": rot["dora_markers"],
+            "dora_tiles": rot["dora_tiles"],
+            "riichi_declared": rot["riichi_declared"],
             "human_hand": human_hand,
-            "has_drawn_gap": has_drawn_gap,
-            "opp_hand_counts": opp_hand_counts,
-            "melds": snap["melds"],
-            "discards": snap["discards"],
-            "last_actor": snap["last_actor"],
-            "last_tile": snap["last_tile"],
+            "has_drawn_gap": rot["has_drawn_gap"],
+            "opp_hand_counts": rot["opp_hand_counts"],
+            "melds": rot["melds"],
+            "discards": rot["discards"],
+            "last_actor": rot["last_actor"],
+            "last_tile": rot["last_tile"],
+            "turn": int(self.states[h].at_turn) + 1,
             "legal_actions": [] if waiting_bots else legal_ui,
             "waiting_for_bots": waiting_bots,
             "shanten": shanten,
@@ -707,15 +698,17 @@ class GameSession:
             "ukeire_map": ukeire_map,
             "riichi_safe": riichi_safe,
             "live_eval": live_eval,
-            "at_furiten": bool(self.states[0].at_furiten),
+            "at_furiten": bool(self.states[h].at_furiten),
             "pending_round_summary": self.pending_round_summary,
             "game_over": game_over_info,
             "hint": self.last_hint,
+            "hidden_hands": extract_hidden_hands(self.env, h),
             "auto_riichi_tsumogiri": self.auto_riichi_tsumogiri,
             "replay": {
                 "seed": self.seed,
                 "game_mode": self.game_mode,
-                "difficulties": self.difficulties[1:],
+                "difficulties": ui_diffs,
+                "pov_seat": h,
                 "steps": self.replay_steps,
             },
         }
@@ -758,7 +751,9 @@ class ImportGameReq(BaseModel):
     game_mode: str = "4p-red-half"
     difficulties: List[str] = ["saint", "saint", "saint"]
     auto_riichi_tsumogiri: bool = True
+    pov_seat: int = 0
     steps: List[Dict[str, int]] = []
+    max_choices: int = 3
 
 
 @app.get("/")
@@ -822,10 +817,26 @@ def api_puzzle_analysis(puzzle_id: str):
 def api_import_game(req: ImportGameReq):
     global _session
     diffs = [d if d in DIFFICULTY_PRESETS else "saint" for d in (req.difficulties + ["saint", "saint", "saint"])[:3]]
-    sess = GameSession(req.game_mode, diffs, req.auto_riichi_tsumogiri, seed=req.seed)
+    sess = GameSession(req.game_mode, diffs, req.auto_riichi_tsumogiri, seed=req.seed, human_seat=req.pov_seat)
     state = sess.replay_from_steps(req.steps)
     _session = sess
     return state
+
+
+@app.post("/api/import_as_puzzle")
+def api_import_as_puzzle(req: ImportGameReq):
+    diffs = [d if d in DIFFICULTY_PRESETS else "saint" for d in (req.difficulties + ["saint", "saint", "saint"])[:3]]
+    try:
+        return get_puzzle_bank().build_puzzle_from_replay(
+            seed=req.seed,
+            game_mode=req.game_mode,
+            pov_seat=req.pov_seat,
+            steps=req.steps,
+            difficulties=diffs,
+            max_choices=req.max_choices,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 class _QuietPollFilter(logging.Filter):
