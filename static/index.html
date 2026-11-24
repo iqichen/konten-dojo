@@ -654,6 +654,7 @@
       <button class="seg-btn" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
     </div>
     <button class="primary" id="genPuzzleBtn" onclick="loadPuzzle()">🎲 下一题</button>
+    <button class="import-btn" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="直接带着本局面进入实战练习亲手打完">🀄 亲手打</button>
     <div class="spacer"></div>
     <div class="io-group">
       <button class="export-btn" id="exportPzBtn" onclick="exportCurrentJson()">📥 导出JSON</button>
@@ -1688,16 +1689,10 @@ function renderPuzzle() {
     if (!analysisMap && pzData.analysis_status === "computing") {
       html += `<div class="intent-loading">⏳ Mortal 正在推演各选项预期役种与攻守数据，稍候自动显示...</div>`;
     }
-    const takeOverBtn = pzData.replay
-      ? `<button class="import-btn" style="padding:7px 9px;font-size:12px;white-space:nowrap;" onclick="takeOverPuzzleInPlay()" title="直接带着本局面进入实战练习亲手打完">🀄 亲手打</button>`
-      : "";
-    html += `<div style="display:flex;gap:6px;margin-top:10px;">
-      <button class="primary" style="flex:1;padding:7px;font-size:13px;" onclick="loadPuzzle()">下一题 →</button>
-      ${takeOverBtn}
-      <button class="export-btn" style="padding:7px 9px;font-size:12px;white-space:nowrap;" onclick="exportCurrentJson()">📥 导出</button>
-    </div>`;
     ansEl.innerHTML = html;
   }
+  const takeOverBtn = document.getElementById("takeOverPzBtn");
+  if (takeOverBtn) takeOverBtn.disabled = !(pzData && pzData.replay);
 }
 
 function _formatRiverCompact(discards) {
@@ -1878,7 +1873,7 @@ function exportCurrentJson() {
 }
 
 function triggerImportJson() {
-  document.getElementById("importJsonInput").click();
+  document.getElementById("jsonFileInput").click();
 }
 
 function _parseRiverCompact(arr) {
