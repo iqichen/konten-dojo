@@ -104,7 +104,7 @@ class PuzzleBank:
                 pid = job["puzzle_id"]
                 t0 = time.time()
                 try:
-                    n_roll = 12 if len(job["ranked"]) >= 4 else 16
+                    n_roll = 50
                     res = analyze_puzzle_options(
                         job["env_snap"],
                         job["kyoku_events"],
@@ -128,7 +128,7 @@ class PuzzleBank:
                     # Generate ONLY the next 1 puzzle for the active (stage, num_choices)
                     pz_obj, job_meta = self._build_one_puzzle(st, n_ch)
                     # Immediately run its Mortal rollout analysis so next click is 100% instant!
-                    n_roll = 12 if len(job_meta["ranked"]) >= 4 else 16
+                    n_roll = 50
                     res = analyze_puzzle_options(
                         job_meta["env_snap"],
                         job_meta["kyoku_events"],

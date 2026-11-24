@@ -1289,7 +1289,7 @@ function stopPuzzlePoll() {
 
 function pollPuzzleAnalysis(puzzleId, attempt = 0) {
   stopPuzzlePoll();
-  if (!puzzleId || !pzData || pzData.puzzle_id !== puzzleId || attempt > 40) return;
+  if (!puzzleId || !pzData || pzData.puzzle_id !== puzzleId || attempt > 90) return;
   pzPollTimer = setTimeout(async () => {
     pzPollTimer = null;
     if (!pzData || pzData.puzzle_id !== puzzleId) return;
@@ -1481,8 +1481,8 @@ function renderPuzzle() {
     const isOk = picked && picked.is_best;
     const analysisMap = pzData.analysis || null;
     if (hintLbl) {
-      const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || 20) : 0;
-      hintLbl.textContent = analysisMap ? `Mortal ${sampleN}盘推演` : (pzData.analysis_status === "computing" ? "推演中..." : "");
+      const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || 50) : 0;
+      hintLbl.textContent = analysisMap ? `Mortal ${sampleN}盘推演` : (pzData.analysis_status === "computing" ? "50盘推演中..." : "");
     }
     let html = isOk
       ? `<div class="pz-banner ok">✅ 答对了！与满血 Mortal 一致（${best.letter}: ${best.label}）</div>`
@@ -1506,7 +1506,14 @@ function renderPuzzle() {
 
       if (an) {
         const dealCls = an.deal_in_rate >= 15 ? "m-deal" : "m-deal low";
-        const ptsTxt = an.avg_win_pts > 0 ? `<span>均 <b class="m-pts">${an.avg_win_pts}</b></span>` : "";
+        const ptsVal = an.robust_win_pts !== undefined ? an.robust_win_pts : (an.avg_win_pts || 0);
+        const ptsTxt = ptsVal > 0 ? `<span title="去里宝/一发 + 满贯折算后的稳健胡牌打点">稳健点 <b class="m-pts">${ptsVal}</b></span>` : "";
+        let evTxt = "";
+        if (an.robust_ev !== undefined && an.robust_ev !== null) {
+          const evSign = an.robust_ev > 0 ? "+" : "";
+          const evColor = an.robust_ev > 0 ? "#4ade80" : (an.robust_ev < 0 ? "#f87171" : "#cbd5e1");
+          evTxt = `<span title="去里宝/一发 + 满贯软封顶折算后的综合净期望">EV <b style="color:${evColor};">${evSign}${an.robust_ev}</b></span>`;
+        }
         let chips = "";
         if (an.is_fold) {
           chips = `<span class="yaku-chip fold">🛡️ 防守 / 弃和路线</span>`;
@@ -1525,6 +1532,7 @@ function renderPuzzle() {
             <span>和 <b class="m-win">${an.win_rate}%</b></span>
             <span>铳 <b class="${dealCls}">${an.deal_in_rate}%</b></span>
             ${ptsTxt}
+            ${evTxt}
             ${ukeTag}
           </div>
           ${chips ? `<div class="yaku-row">${chips}</div>` : ""}
@@ -1663,7 +1671,8 @@ function exportCurrentJson() {
             n_rollouts: an.n_rollouts,
             win_rate: an.win_rate,
             deal_in_rate: an.deal_in_rate,
-            avg_win_pts: an.avg_win_pts,
+            robust_win_pts: an.robust_win_pts,
+            robust_ev: an.robust_ev,
             riichi_rate: an.riichi_rate,
             call_rate: an.call_rate,
             top_yaku: an.top_yaku,

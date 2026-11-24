@@ -1,7 +1,7 @@
 import json
 import random
 from collections import Counter
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import mjai.mlibriichi as libriichi
 import riichienv
@@ -158,7 +158,7 @@ def _shuffle_remaining_wall(base_env: riichienv.RiichiEnv, rng: random.Random) -
     return env
 
 
-def _extract_win_yaku(
+def _extract_win_yaku_and_bare_pts(
     pre_hand: List[int],
     pre_melds: list,
     win_tile: int,
@@ -167,21 +167,46 @@ def _extract_win_yaku(
     is_riichi: bool,
     player_wind: int,
     round_wind: int,
-) -> List[int]:
+    fallback_pts: int,
+) -> Tuple[List[int], int]:
+    """Return (yaku_ids, bare_hand_points) stripping random ura-dora & ippatsu noise."""
     try:
         he = riichienv.HandEvaluator(pre_hand, pre_melds)
         cond = riichienv.Conditions(
             tsumo=is_tsumo,
             riichi=is_riichi,
+            ippatsu=False,
             player_wind=player_wind,
             round_wind=round_wind,
         )
-        res = he.calc(win_tile, dora_indicators=dora_indicators, conditions=cond)
+        res = he.calc(win_tile, dora_indicators=dora_indicators, conditions=cond, ura_indicators=[])
         if res.is_win:
-            return list(res.yaku)
+            if is_tsumo:
+                pts = res.tsumo_agari_ko * 3 if player_wind == 0 else (res.tsumo_agari_oya + res.tsumo_agari_ko * 2)
+            else:
+                pts = res.ron_agari
+            return list(res.yaku), (int(pts) if pts and pts > 0 else fallback_pts)
     except Exception:
         pass
-    return []
+    return [], fallback_pts
+
+
+def _soft_winsorized_mean(values: List[int], is_oya: bool) -> int:
+    """Scheme 2: Soft-Winsorized mean compressing extreme swings beyond Mangan
+    (±12000 oya, ±8000 ko) by 0.3x so rare Baiman/Yakuman flukes don't skew estimates.
+    """
+    if not values:
+        return 0
+    cap = 12000.0 if is_oya else 8000.0
+    total = 0.0
+    for d in values:
+        if d > cap:
+            total += cap + (d - cap) * 0.3
+        elif d < -cap:
+            total += -cap + (d + cap) * 0.3
+        else:
+            total += float(d)
+    return int(round(total / len(values)))
 
 
 def analyze_puzzle_options(
@@ -190,14 +215,15 @@ def analyze_puzzle_options(
     pov_seat: int,
     board: dict,
     ranked_options: List[dict],
-    n_rollouts: int = 20,
+    n_rollouts: int = 50,
 ) -> Dict[int, Dict[str, Any]]:
     """Run batched Mortal v3 Monte Carlo rollouts with Common Random Numbers for each option.
 
-    Returns dict keyed by action_idx with win_rate, deal_in_rate, avg_win_pts, riichi_rate,
-    call_rate, top_yaku, is_fold, plus exact 0ms shanten/ukeire for discard options.
+    Returns dict keyed by action_idx with win_rate, deal_in_rate, median_win_pts, robust_ev,
+    riichi_rate, call_rate, top_yaku, is_fold, plus exact 0ms shanten/ukeire for discard options.
     """
     model = MortalModel.get()
+    is_oya = int(base_env.oya) == pov_seat
 
     # 1) Exact 0ms static ukeire for discard options
     static_info: Dict[int, dict] = {}
@@ -208,163 +234,172 @@ def analyze_puzzle_options(
         else:
             static_info[aidx] = {}
 
-    # 2) Build N_rollouts x N_options determinized games using Common Random Numbers (CRN)
-    # Seed each rollout index deterministically so option A/B/C share identical unseen worlds!
+    # 2) Run N_rollouts x N_options in memory-friendly chunks (keeping optimal CPU batch size)
     base_seed = random.randint(1, 2_000_000_000)
-    games = []
     stats: Dict[int, dict] = {}
-
     for opt in ranked_options:
         aidx = opt["action_idx"]
         stats[aidx] = {
             "n": 0,
             "wins": 0,
             "deal_ins": 0,
-            "win_pts_sum": 0,
+            "win_pts_list": [],
+            "round_deltas": [],
             "riichis": 0,
             "calls": 0,
             "yaku_cnt": Counter(),
         }
 
-    for r in range(n_rollouts):
-        rng_r = random.Random(base_seed + r * 7919)
-        det_env = _shuffle_remaining_wall(base_env, rng_r)
-        # Keep real opponent hands intact and share the exact same shuffled wall across all options (CRN!)
-        for opt_i, opt in enumerate(ranked_options):
-            g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
-            g_states = _build_states_from_events(kyoku_events)
-
-            obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
-            if pov_seat not in obs_map:
-                continue
-
-            # Build forced MJAI action for pov_seat on step 0
-            forced_mjai = _opt_to_mjai(opt, g_states[pov_seat], pov_seat)
-            games.append({
-                "opt_idx": opt["action_idx"],
-                "env": g_env,
-                "obs_map": obs_map,
-                "states": g_states,
-                "log_cursor": len(g_env.mjai_log),
-                "forced_mjai": forced_mjai,
-                "done": False,
-                "pov_riichi": bool(g_env.riichi_declared[pov_seat]),
-                "pov_called": len(g_env.melds[pov_seat]) > 0,
-                "init_calls": len(g_env.melds[pov_seat]),
-                "init_riichi": bool(g_env.riichi_declared[pov_seat]),
-            })
-
-    # 3) Step all games together using batched Mortal v3 CPU inference!
+    chunk_size = 25
     max_ticks = 95
-    for tick in range(max_ticks):
-        active = [g for g in games if not g["done"]]
-        if not active:
-            break
 
-        batch_items = []
-        batch_refs = []  # (game_idx_in_active, seat, obs)
-        step_actions = [{} for _ in active]
+    for start_r in range(0, n_rollouts, chunk_size):
+        end_r = min(n_rollouts, start_r + chunk_size)
+        games = []
+        for r in range(start_r, end_r):
+            rng_r = random.Random(base_seed + r * 7919)
+            det_env = _shuffle_remaining_wall(base_env, rng_r)
+            # Keep real opponent hands intact and share the exact same shuffled wall across all options (CRN!)
+            for opt_i, opt in enumerate(ranked_options):
+                g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
+                g_states = _build_states_from_events(kyoku_events)
 
-        for gi, g in enumerate(active):
-            obs_map = g["obs_map"]
-            for p, obs in obs_map.items():
-                if tick > 0:
-                    for ev_str in obs.new_events():
-                        g["states"][p].update(ev_str)
-
-                # Step 0 forced choice for pov_seat
-                if tick == 0 and p == pov_seat and g["forced_mjai"] is not None:
-                    step_actions[gi][p] = match_mjai_to_legal(obs, g["forced_mjai"])
+                obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
+                if pov_seat not in obs_map:
                     continue
 
-                legal = obs.legal_actions()
-                if not legal:
-                    continue
-                if len(legal) == 1:
-                    step_actions[gi][p] = legal[0]
-                    continue
+                forced_mjai = _opt_to_mjai(opt, g_states[pov_seat], pov_seat)
+                games.append({
+                    "opt_idx": opt["action_idx"],
+                    "env": g_env,
+                    "obs_map": obs_map,
+                    "states": g_states,
+                    "log_cursor": len(g_env.mjai_log),
+                    "forced_mjai": forced_mjai,
+                    "done": False,
+                    "init_score": int(g_env.scores()[pov_seat]),
+                    "pov_riichi": bool(g_env.riichi_declared[pov_seat]),
+                    "pov_called": len(g_env.melds[pov_seat]) > 0,
+                    "init_calls": len(g_env.melds[pov_seat]),
+                    "init_riichi": bool(g_env.riichi_declared[pov_seat]),
+                })
 
-                # Non-trivial decision -> queue for batched Mortal v3 inference!
-                diff = "konten" if p == pov_seat else "saint"
-                batch_items.append((g["states"][p], p, diff))
-                batch_refs.append((gi, p, obs))
+        # 3) Step all games in this chunk together using batched Mortal v3 CPU inference!
+        for tick in range(max_ticks):
+            active = [g for g in games if not g["done"]]
+            if not active:
+                break
 
-        if batch_items:
-            mjai_results = model.evaluate_batch(batch_items)
-            for (gi, p, obs), mjai_act in zip(batch_refs, mjai_results):
-                step_actions[gi][p] = match_mjai_to_legal(obs, mjai_act)
+            batch_items = []
+            batch_refs = []  # (game_idx_in_active, seat, obs)
+            step_actions = [{} for _ in active]
 
-        # Advance every active game by 1 step and inspect round-end / events
-        for gi, g in enumerate(active):
-            env = g["env"]
-            # Snapshot pre-step state for exact HandEvaluator yaku extraction if hora occurs
-            pre_hand = list(env.hands[pov_seat])
-            pre_melds = list(env.melds[pov_seat])
-            pre_dora = list(env.dora_indicators)
-            pre_riichi = bool(env.riichi_declared[pov_seat])
-            pre_oya = int(env.oya)
-            pre_round_wind = int(env.round_wind)
-            pre_last_tile = env.last_discard
-            pre_drawn = env.drawn_tile
+            for gi, g in enumerate(active):
+                obs_map = g["obs_map"]
+                for p, obs in obs_map.items():
+                    if tick > 0:
+                        for ev_str in obs.new_events():
+                            g["states"][p].update(ev_str)
 
-            g["obs_map"] = env.step(step_actions[gi])
-            new_evs = env.mjai_log[g["log_cursor"]:]
-            g["log_cursor"] = len(env.mjai_log)
+                    if tick == 0 and p == pov_seat and g["forced_mjai"] is not None:
+                        step_actions[gi][p] = match_mjai_to_legal(obs, g["forced_mjai"])
+                        continue
 
-            st = stats[g["opt_idx"]]
-            round_ended = False
-            for ev in new_evs:
-                et = ev.get("type")
-                if et == "reach" and ev.get("actor") == pov_seat:
-                    g["pov_riichi"] = True
-                elif et in ("pon", "chi", "daiminkan") and ev.get("actor") == pov_seat:
-                    g["pov_called"] = True
-                elif et == "hora":
-                    round_ended = True
-                    actor = ev["actor"]
-                    target = ev["target"]
-                    deltas = ev.get("deltas", [0, 0, 0, 0])
-                    if actor == pov_seat:
-                        st["wins"] += 1
-                        st["win_pts_sum"] += max(0, int(deltas[pov_seat]))
-                        is_tsumo = (actor == target)
-                        raw_last = pre_last_tile[1] if isinstance(pre_last_tile, (tuple, list)) else pre_last_tile
-                        raw_drawn = pre_drawn[1] if isinstance(pre_drawn, (tuple, list)) else pre_drawn
-                        win_tid = raw_drawn if (is_tsumo and raw_drawn is not None) else raw_last
-                        if win_tid is not None:
-                            p_wind = (pov_seat - pre_oya) % 4
-                            yakus = _extract_win_yaku(
-                                pre_hand,
-                                pre_melds,
-                                int(win_tid),
-                                pre_dora,
-                                is_tsumo,
-                                pre_riichi,
-                                p_wind,
-                                pre_round_wind,
-                            )
-                            for yid in yakus:
-                                if yid in YAKU_CN:
-                                    st["yaku_cnt"][yid] += 1
-                    elif target == pov_seat and actor != pov_seat:
-                        st["deal_ins"] += 1
-                elif et in ("ryukyoku", "end_kyoku"):
-                    round_ended = True
+                    legal = obs.legal_actions()
+                    if not legal:
+                        continue
+                    if len(legal) == 1:
+                        step_actions[gi][p] = legal[0]
+                        continue
 
-            if round_ended or env.done():
-                g["done"] = True
+                    diff = "konten" if p == pov_seat else "saint"
+                    batch_items.append((g["states"][p], p, diff))
+                    batch_refs.append((gi, p, obs))
+
+            if batch_items:
+                mjai_results = model.evaluate_batch(batch_items)
+                for (gi, p, obs), mjai_act in zip(batch_refs, mjai_results):
+                    step_actions[gi][p] = match_mjai_to_legal(obs, mjai_act)
+
+            for gi, g in enumerate(active):
+                env = g["env"]
+                pre_hand = list(env.hands[pov_seat])
+                pre_melds = list(env.melds[pov_seat])
+                pre_dora = list(env.dora_indicators)
+                pre_riichi = bool(env.riichi_declared[pov_seat])
+                pre_oya = int(env.oya)
+                pre_round_wind = int(env.round_wind)
+                pre_last_tile = env.last_discard
+                pre_drawn = env.drawn_tile
+
+                g["obs_map"] = env.step(step_actions[gi])
+                new_evs = env.mjai_log[g["log_cursor"]:]
+                g["log_cursor"] = len(env.mjai_log)
+
+                st = stats[g["opt_idx"]]
+                round_ended = False
+                ura_noise_excess = 0
+                for ev in new_evs:
+                    et = ev.get("type")
+                    if et == "reach" and ev.get("actor") == pov_seat:
+                        g["pov_riichi"] = True
+                    elif et in ("pon", "chi", "daiminkan") and ev.get("actor") == pov_seat:
+                        g["pov_called"] = True
+                    elif et == "hora":
+                        round_ended = True
+                        actor = ev["actor"]
+                        target = ev["target"]
+                        deltas = ev.get("deltas", [0, 0, 0, 0])
+                        if actor == pov_seat:
+                            st["wins"] += 1
+                            raw_pts = max(0, int(deltas[pov_seat]))
+                            bare_pts = raw_pts
+                            is_tsumo = (actor == target)
+                            raw_last = pre_last_tile[1] if isinstance(pre_last_tile, (tuple, list)) else pre_last_tile
+                            raw_drawn = pre_drawn[1] if isinstance(pre_drawn, (tuple, list)) else pre_drawn
+                            win_tid = raw_drawn if (is_tsumo and raw_drawn is not None) else raw_last
+                            if win_tid is not None:
+                                p_wind = (pov_seat - pre_oya) % 4
+                                yakus, bare_pts = _extract_win_yaku_and_bare_pts(
+                                    pre_hand,
+                                    pre_melds,
+                                    int(win_tid),
+                                    pre_dora,
+                                    is_tsumo,
+                                    pre_riichi,
+                                    p_wind,
+                                    pre_round_wind,
+                                    raw_pts,
+                                )
+                                for yid in yakus:
+                                    if yid in YAKU_CN:
+                                        st["yaku_cnt"][yid] += 1
+                            st["win_pts_list"].append(bare_pts)
+                            if raw_pts > bare_pts:
+                                ura_noise_excess += (raw_pts - bare_pts)
+                        elif target == pov_seat and actor != pov_seat:
+                            st["deal_ins"] += 1
+                    elif et in ("ryukyoku", "end_kyoku"):
+                        round_ended = True
+
+                if round_ended or env.done():
+                    g["done"] = True
+                    st["n"] += 1
+                    true_delta = int(env.scores()[pov_seat]) - g["init_score"] - ura_noise_excess
+                    st["round_deltas"].append(true_delta)
+                    if g["pov_riichi"] and not g["init_riichi"]:
+                        st["riichis"] += 1
+                    if g["pov_called"] and g["init_calls"] == 0:
+                        st["calls"] += 1
+
+        # Count any rare unfinished games cleanly
+        for g in games:
+            if not g["done"]:
+                st = stats[g["opt_idx"]]
                 st["n"] += 1
-                if g["pov_riichi"] and not g["init_riichi"]:
-                    st["riichis"] += 1
-                if g["pov_called"] and g["init_calls"] == 0:
-                    st["calls"] += 1
+                st["round_deltas"].append(int(g["env"].scores()[pov_seat]) - g["init_score"])
 
-    # Count any rare unfinished games cleanly
-    for g in games:
-        if not g["done"]:
-            stats[g["opt_idx"]]["n"] += 1
-
-    # 4) Format clean results per option
+    # 4) Format clean outlier-resistant results per option
     out: Dict[int, Dict[str, Any]] = {}
     for opt in ranked_options:
         aidx = opt["action_idx"]
@@ -373,11 +408,12 @@ def analyze_puzzle_options(
         wins = st["wins"]
         win_rate = round(100.0 * wins / n, 1)
         deal_in_rate = round(100.0 * st["deal_ins"] / n, 1)
-        avg_win_pts = int(round(st["win_pts_sum"] / wins)) if wins > 0 else 0
+        # Combined Scheme 3 (no ura/ippatsu) + Scheme 2 (Mangan soft-winsorized)
+        robust_win_pts = _soft_winsorized_mean(st["win_pts_list"], is_oya) if st["win_pts_list"] else 0
+        robust_ev = _soft_winsorized_mean(st["round_deltas"], is_oya)
         riichi_rate = round(100.0 * st["riichis"] / n, 1)
         call_rate = round(100.0 * st["calls"] / n, 1)
 
-        # Rank yaku: prioritize major defining yaku slightly over 门前自摸/一发 when close
         top_yaku = []
         if wins > 0 and st["yaku_cnt"]:
             ranked_yaku = sorted(
@@ -395,7 +431,8 @@ def analyze_puzzle_options(
             "n_rollouts": n,
             "win_rate": win_rate,
             "deal_in_rate": deal_in_rate,
-            "avg_win_pts": avg_win_pts,
+            "robust_win_pts": robust_win_pts,
+            "robust_ev": robust_ev,
             "riichi_rate": riichi_rate,
             "call_rate": call_rate,
             "top_yaku": top_yaku,
