@@ -1,8 +1,7 @@
-import copy
 import json
 import random
 from collections import Counter
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import mjai.mlibriichi as libriichi
 import riichienv
@@ -12,7 +11,6 @@ from mortal_engine import (
     TILE_NAMES_37,
     match_mjai_to_legal,
     mjai_to_deaka,
-    tile136_to_mjai,
 )
 
 # Concise Simplified Chinese yaku names (excluding raw dora/aka/ura so strategic yaku stand out)
@@ -125,10 +123,10 @@ def compute_discard_ukeire(board: dict, discard_pai: str) -> Dict[str, Any]:
     return {"shanten": base_sh, "ukeire": ukeire, "ukeire_kinds": kinds}
 
 
-def _build_states_from_events(mod_events: List[dict]) -> List[Any]:
+def _build_states_from_events(kyoku_events: List[dict]) -> List[Any]:
     states = [libriichi.state.PlayerState(i) for i in range(4)]
     for p in range(4):
-        for ev in mod_events:
+        for ev in kyoku_events:
             t = ev.get("type")
             if t == "start_kyoku":
                 ev_p = dict(ev)
@@ -144,118 +142,20 @@ def _build_states_from_events(mod_events: List[dict]) -> List[Any]:
     return states
 
 
-def _determinize_env_and_events(
-    base_env: riichienv.RiichiEnv,
-    kyoku_events: List[dict],
-    pov_seat: int,
-    rng: random.Random,
-):
-    """Clone base_env and freshly shuffle unseen wall + non-riichi opponent hidden tiles.
-
-    Preserves all revealed tiles (pov hand, all past discards/melds, revealed dora indicators,
-    and riichi opponents' hands) so every past event in kyoku_events replays 100% legally.
+def _shuffle_remaining_wall(base_env: riichienv.RiichiEnv, rng: random.Random) -> riichienv.RiichiEnv:
+    """Clone base_env, keep all 4 players' REAL current hands intact, and shuffle ONLY
+    the remaining unseen wall & hidden dead-wall tiles (excluding revealed dora indicators).
     """
     env = base_env.clone()
     dora_set = set(env.dora_indicators)
-
-    # Identify mutable indices in wall (everything except revealed dora indicators)
     wall = list(env.wall)
-    mutable_wall_idxs = [i for i, tid in enumerate(wall) if tid not in dora_set]
-
-    # Track exact event slots for each still-in-hand tile of non-riichi opponents
-    hands = [list(h) for h in env.hands]
-    mod_events = copy.deepcopy(kyoku_events)
-
-    # Map each opponent's remaining hand tiles to their originating slots in mod_events
-    opp_slots: List[tuple] = []  # (seat, hand_idx, ev_idx, slot_kind, sub_idx, old_tid)
-    riichi_flags = list(env.riichi_declared)
-
-    for opp in range(4):
-        if opp == pov_seat or riichi_flags[opp]:
-            continue
-        # Replay opp's hand slot origins through mod_events
-        active_slots: List[tuple] = []  # (mjai_str, ev_idx, slot_kind, sub_idx)
-        for ev_idx, ev in enumerate(mod_events):
-            t = ev.get("type")
-            if t == "start_kyoku":
-                active_slots = [
-                    (pai, ev_idx, "tehai", si)
-                    for si, pai in enumerate(ev.get("tehais", [[], [], [], []])[opp])
-                ]
-            elif t == "tsumo" and ev.get("actor") == opp:
-                active_slots.append((ev["pai"], ev_idx, "tsumo", -1))
-            elif t == "dahai" and ev.get("actor") == opp:
-                pai = ev["pai"]
-                # Remove matching slot (tsumogiri prefers last slot)
-                removed = False
-                if ev.get("tsumogiri") and active_slots and active_slots[-1][0] == pai:
-                    active_slots.pop()
-                    removed = True
-                if not removed:
-                    for k, item in enumerate(active_slots):
-                        if item[0] == pai:
-                            active_slots.pop(k)
-                            removed = True
-                            break
-                if not removed:
-                    d = mjai_to_deaka(pai)
-                    for k, item in enumerate(active_slots):
-                        if mjai_to_deaka(item[0]) == d:
-                            active_slots.pop(k)
-                            break
-            elif t in ("pon", "chi", "daiminkan", "ankan") and ev.get("actor") == opp:
-                for c in ev.get("consumed", []):
-                    for k, item in enumerate(active_slots):
-                        if item[0] == c:
-                            active_slots.pop(k)
-                            break
-            elif t == "kakan" and ev.get("actor") == opp:
-                c = ev["pai"]
-                for k, item in enumerate(active_slots):
-                    if item[0] == c:
-                        active_slots.pop(k)
-                        break
-
-        # Match active_slots 1-to-1 with env.hands[opp]
-        if len(active_slots) == len(hands[opp]):
-            used_h = [False] * len(hands[opp])
-            matched = []
-            ok = True
-            for pai, ev_idx, skind, sidx in active_slots:
-                found_hi = -1
-                for hi, tid in enumerate(hands[opp]):
-                    if not used_h[hi] and tile136_to_mjai(tid) == pai:
-                        found_hi = hi
-                        break
-                if found_hi < 0:
-                    ok = False
-                    break
-                used_h[found_hi] = True
-                matched.append((opp, found_hi, ev_idx, skind, sidx, hands[opp][found_hi]))
-            if ok:
-                opp_slots.extend(matched)
-
-    # Pool all unseen 136-tile IDs: mutable wall + tracked opponent hidden tiles
-    pool_tids = [wall[i] for i in mutable_wall_idxs] + [x[5] for x in opp_slots]
+    mutable_idxs = [i for i, tid in enumerate(wall) if tid not in dora_set]
+    pool_tids = [wall[i] for i in mutable_idxs]
     rng.shuffle(pool_tids)
-
-    pos = 0
-    for wi in mutable_wall_idxs:
-        wall[wi] = pool_tids[pos]
-        pos += 1
-    for opp, hi, ev_idx, skind, sidx, _old_tid in opp_slots:
-        new_tid = pool_tids[pos]
-        pos += 1
-        hands[opp][hi] = new_tid
-        new_pai = tile136_to_mjai(new_tid)
-        if skind == "tehai":
-            mod_events[ev_idx]["tehais"][opp][sidx] = new_pai
-        else:
-            mod_events[ev_idx]["pai"] = new_pai
-
+    for wi, tid in zip(mutable_idxs, pool_tids):
+        wall[wi] = tid
     env.wall = wall
-    env.hands = hands
-    return env, mod_events
+    return env
 
 
 def _extract_win_yaku(
@@ -328,11 +228,11 @@ def analyze_puzzle_options(
 
     for r in range(n_rollouts):
         rng_r = random.Random(base_seed + r * 7919)
-        det_env, mod_events = _determinize_env_and_events(base_env, kyoku_events, pov_seat, rng_r)
-        # Share the exact same determinized world across all candidate options (CRN!)
+        det_env = _shuffle_remaining_wall(base_env, rng_r)
+        # Keep real opponent hands intact and share the exact same shuffled wall across all options (CRN!)
         for opt_i, opt in enumerate(ranked_options):
             g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
-            g_states = _build_states_from_events(mod_events)
+            g_states = _build_states_from_events(kyoku_events)
 
             obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
             if pov_seat not in obs_map:

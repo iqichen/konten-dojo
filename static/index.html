@@ -1680,6 +1680,7 @@ function exportCurrentJson() {
       user_choice: pickedObj
         ? { letter: pickedObj.letter, label: pickedObj.label, is_best: !!pickedObj.is_best }
         : null,
+      hidden_hands: pzData.hidden_hands || null,
     };
     filename = `mortal_一念之间_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
   } else {
@@ -1846,6 +1847,7 @@ async function importJsonFile(file) {
         waits: (data.self && data.self.waits) || [],
         at_furiten: !!(data.self && data.self.at_furiten),
         board,
+        hidden_hands: data.hidden_hands || null,
         options,
         ranked,
         model_tag: data.model || modelTagStr,

@@ -7,12 +7,13 @@ from typing import Any, Dict, List, Optional, Tuple
 import mjai.mlibriichi as libriichi
 import riichienv
 
-from board_utils import reconstruct_kyoku_state, rotate_kyoku_state
+from board_utils import reconstruct_kyoku_state, rotate_kyoku_state, sort_tile_key
 from intent_analyzer import analyze_puzzle_options, compute_discard_ukeire
 from mortal_engine import (
     MortalModel,
     TILE_NAMES_37,
     match_mjai_to_legal,
+    tile136_to_mjai,
 )
 
 
@@ -346,6 +347,15 @@ class PuzzleBank:
         context_desc = _describe_context(board, picked["shanten"], cands, picked["turn"])
         puzzle_id = uuid.uuid4().hex[:12]
 
+        # Record opponents' real hidden hands (god view, for JSON export / deep analysis only; never shown in UI)
+        env_snap = picked["env_snap"]
+        pov = picked["pov_seat"]
+        hidden_hands = {
+            "下家": sorted([tile136_to_mjai(t) for t in env_snap.hands[(pov + 1) % 4]], key=sort_tile_key),
+            "对家": sorted([tile136_to_mjai(t) for t in env_snap.hands[(pov + 2) % 4]], key=sort_tile_key),
+            "上家": sorted([tile136_to_mjai(t) for t in env_snap.hands[(pov + 3) % 4]], key=sort_tile_key),
+        }
+
         pz_obj = {
             "puzzle_id": puzzle_id,
             "stage": picked["stage"],
@@ -357,6 +367,7 @@ class PuzzleBank:
             "waits": picked["waits"],
             "at_furiten": picked["at_furiten"],
             "board": board,
+            "hidden_hands": hidden_hands,
             "options": shuffled,
             "ranked": ranked,
             "model_tag": self.model.tag,
