@@ -1,0 +1,18 @@
+# Python virtual environment & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# External upstream repo & large model weights
+upstream/
+weights/*.pth
+weights/*.pt
+weights/*.onnx
+
+# Temporary / local files
+_tmp*
+*.log
+.DS_Store
+Thumbs.db

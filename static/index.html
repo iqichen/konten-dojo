@@ -1,0 +1,1793 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mortal v3 本地 1v3 日麻对战台</title>
+<style>
+  :root {
+    --bg: #0b1915;
+    --felt-1: #144a3a;
+    --felt-2: #0c2e24;
+    --panel: rgba(12, 24, 20, 0.9);
+    --border: rgba(255, 255, 255, 0.12);
+    --gold: #f5c542;
+    --red: #e5484d;
+    --cyan: #38bdf8;
+    --green: #34d399;
+    --tile-bg: #faf6eb;
+    --tile-edge: #d8cdb8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+  }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    background: var(--bg);
+    color: #eef5f2;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Top toolbar */
+  .topbar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 14px;
+    padding: 0 18px;
+    height: 48px;
+    flex-shrink: 0;
+    background: #0d1f1a;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .brand {
+    font-weight: 700;
+    color: var(--gold);
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+  }
+  .bar-sep {
+    width: 1px;
+    height: 22px;
+    background: rgba(255,255,255,0.14);
+    flex-shrink: 0;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .ctrl-group label { color: #9ec4b6; font-size: 12px; }
+  .io-group { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  select, button {
+    font-family: inherit;
+    font-size: 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.18);
+    background: #17332b;
+    color: #eef5f2;
+    padding: 5px 11px;
+    cursor: pointer;
+    transition: all 0.15s;
+    white-space: nowrap;
+  }
+  select { padding: 4px 8px; }
+  button:hover { background: #214a3e; border-color: rgba(255,255,255,0.35); }
+  button.primary { background: #1e7a56; border-color: #34d399; font-weight: 600; }
+  button.primary:hover { background: #25966a; }
+  button.hint-btn { background: #154d6e; border-color: var(--cyan); color: #e0f6ff; font-weight: 600; }
+  button.hint-btn:hover { background: #1c658f; }
+  button.export-btn { background: #2b274f; border-color: #a78bfa; color: #ede9fe; font-weight: 600; }
+  button.export-btn:hover { background: #3b356e; }
+  button.import-btn { background: #1f334a; border-color: #60a5fa; color: #dbeafe; font-weight: 600; }
+  button.import-btn:hover { background: #294566; }
+  .spacer { flex: 1; }
+
+  /* Main layout */
+  .main {
+    flex: 1;
+    min-height: 0;
+    height: calc(100vh - 48px);
+    display: grid;
+    grid-template-columns: 1fr 272px;
+    gap: 8px;
+    padding: 8px;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  /* Table felt */
+  .table-wrap {
+    background: radial-gradient(circle at center, var(--felt-1) 0%, var(--felt-2) 100%);
+    border: 2px solid #235344;
+    border-radius: 14px;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 4px;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    position: relative;
+    box-shadow: inset 0 0 60px rgba(0,0,0,0.45);
+  }
+
+  /* Seat info pill */
+  .seat-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(0,0,0,0.44);
+    padding: 3px 9px;
+    border-radius: 8px;
+    font-size: 12px;
+    white-space: nowrap;
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+  .wind-badge {
+    width: 22px; height: 22px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 5px;
+    font-weight: 700;
+    background: #24483c;
+    color: #fff;
+    flex-shrink: 0;
+  }
+  .wind-badge.oya { background: #c53030; color: #fff; }
+  .score-val { font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; }
+  .riichi-tag {
+    background: #e53e3e; color: #fff; font-size: 10px; font-weight: 700;
+    padding: 1px 6px; border-radius: 99px; letter-spacing: 1px;
+  }
+
+  /* Top Seat (对家) */
+  .top-zone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .opp-backs-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-wrap: nowrap;
+  }
+  .opp-info-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .hand-cnt-tag {
+    font-size: 11px;
+    color: #9ec4b6;
+    background: rgba(0,0,0,0.35);
+    padding: 1px 6px;
+    border-radius: 5px;
+    margin: 0 3px;
+    white-space: nowrap;
+  }
+
+  /* Middle row: Full-width Center Pond */
+  .mid-zone {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+  }
+
+  /* Center Pond: Left Seat (上家) | Center Compass + 自家牌河 | Right Seat (下家) */
+  .pond-grid {
+    display: grid;
+    grid-template-columns: auto auto auto;
+    grid-template-rows: auto auto;
+    gap: 10px 20px;
+    align-items: center;
+    justify-items: center;
+    margin: 0 auto;
+  }
+  .pond-left   { grid-column: 1; grid-row: 1; justify-self: end; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+  .pond-center { grid-column: 2; grid-row: 1; }
+  .pond-right  { grid-column: 3; grid-row: 1; justify-self: start; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+  .pond-bottom { grid-column: 2; grid-row: 2; }
+
+  .compass {
+    background: rgba(7, 20, 16, 0.9);
+    border: 1px solid rgba(245, 197, 66, 0.45);
+    border-radius: 12px;
+    padding: 9px 14px;
+    text-align: center;
+    min-width: 230px;
+    box-shadow: 0 6px 22px rgba(0,0,0,0.45);
+  }
+  .round-title { font-size: 17px; font-weight: 700; color: var(--gold); }
+  .round-meta { font-size: 12px; color: #a7c9bd; margin-top: 2px; display: flex; justify-content: center; gap: 14px; }
+  .dora-row {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    margin-top: 7px; font-size: 12px; color: #d1e8df;
+  }
+  .dora-lbl {
+    font-weight: 700; font-size: 12px; padding: 2px 6px; border-radius: 5px;
+    background: rgba(255,255,255,0.12); color: #cde6dd;
+  }
+  .dora-lbl.gold { background: rgba(245, 197, 66, 0.24); color: var(--gold); }
+
+  /* Extra-wide discard rivers (8 tiles per row) */
+  .river {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    width: 400px;
+    min-height: 70px;
+    padding: 4px 5px;
+    background: rgba(0,0,0,0.2);
+    border-radius: 8px;
+    align-content: flex-start;
+  }
+  .river.river-top { align-content: flex-end; }
+  .river.river-left { justify-content: flex-start; }
+
+  /* Mahjong Tiles (+10% scaled up from previous) */
+  .tile {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(180deg, #ffffff 0%, #f5efe0 100%);
+    border: 1px solid #d2c6ae;
+    border-bottom: 4px solid #b5a68a;
+    border-right: 1px solid #c5b89e;
+    border-radius: 6px;
+    padding: 2px;
+    position: relative;
+    transition: transform 0.1s, box-shadow 0.1s;
+    flex-shrink: 0;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.38);
+    overflow: hidden;
+  }
+  .tile img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block; }
+  .tile.sm { width: 46px; height: 62px; border-bottom-width: 4px; border-radius: 5px; padding: 2px; }
+  .tile.md { width: 51px; height: 68px; border-bottom-width: 5px; border-radius: 6px; padding: 2px; }
+  .tile.lg { width: 73px; height: 99px; border-bottom-width: 7px; border-radius: 8px; padding: 3px; }
+  .tile.red5 {
+    border-color: #f43f5e;
+    box-shadow: 0 2px 8px rgba(244, 63, 94, 0.45);
+  }
+  .tile.dora {
+    background: linear-gradient(180deg, #fffdf0 0%, #fef0c7 100%);
+    box-shadow: inset 0 0 0 2px #eab308, 0 0 12px rgba(234, 179, 8, 0.72);
+  }
+  .tile.tsumogiri { filter: brightness(0.84) saturate(0.85); }
+  .tile.riichi-tile {
+    transform: rotate(90deg);
+    margin: 0 8px;
+    border-color: #ef4444;
+  }
+  .tile.latest { outline: 2px solid var(--cyan); z-index: 2; }
+  .tile.called-away { opacity: 0.35; }
+  .tile.back {
+    width: 22px; height: 32px;
+    background: linear-gradient(135deg, #328c68, #19543d);
+    border: 1px solid #52b890; border-bottom: 3px solid #0d3223;
+    border-radius: 4px;
+    padding: 0;
+  }
+
+  @media (max-height: 900px), (max-width: 1580px) {
+    .tile.sm { width: 41px; height: 55px; }
+    .tile.lg { width: 65px; height: 89px; }
+    .tile.back { width: 19px; height: 28px; }
+    .river { width: 360px; min-height: 62px; }
+    .compass { min-width: 210px; padding: 8px 10px; }
+    .pond-grid { gap: 7px 14px; }
+  }
+
+  @media (max-height: 740px), (max-width: 1320px) {
+    .tile.sm { width: 36px; height: 49px; }
+    .tile.lg { width: 57px; height: 79px; }
+    .tile.back { width: 17px; height: 24px; }
+    .river { width: 320px; min-height: 55px; }
+    .compass { min-width: 192px; padding: 6px 8px; }
+    .pond-grid { gap: 5px 10px; }
+  }
+
+  /* Human Hand Zone */
+  .bottom-zone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding-top: 4px;
+  }
+  .status-strip {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center;
+    font-size: 12px;
+  }
+  .tenpai-pill {
+    background: rgba(245, 197, 66, 0.2);
+    border: 1px solid var(--gold);
+    color: var(--gold);
+    padding: 2px 10px; border-radius: 99px; font-weight: 700;
+  }
+  .furiten-pill {
+    background: rgba(229, 72, 77, 0.25);
+    border: 1px solid var(--red);
+    color: #fca5a5;
+    padding: 2px 8px; border-radius: 99px; font-weight: 700;
+  }
+  .action-bar {
+    display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; min-height: 36px; align-items: center;
+  }
+  .act-btn {
+    padding: 7px 16px; font-size: 14px; font-weight: 700; border-radius: 8px; border: 2px solid transparent;
+  }
+  .act-btn.win { background: #dc2626; border-color: #fca5a5; color: #fff; animation: pulse 1.2s infinite; }
+  .act-btn.riichi { background: #d97706; border-color: #fde68a; color: #fff; }
+  .act-btn.call { background: #2563eb; border-color: #93c5fd; color: #fff; }
+  .act-btn.pass { background: #334155; border-color: #94a3b8; color: #e2e8f0; }
+
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.6); }
+    50% { box-shadow: 0 0 14px 4px rgba(239,68,68,0.8); }
+  }
+
+  .hand-wrap {
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .hand-tiles {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+  }
+  .tile.lg.playable { cursor: pointer; }
+  .tile.lg.playable:hover {
+    transform: translateY(-10px);
+    box-shadow: 0 8px 16px rgba(0,0,0,0.45), 0 0 0 2px var(--gold);
+  }
+  .tile.lg.disabled { opacity: 0.42; cursor: not-allowed; }
+  .tile.lg.drawn-gap { margin-left: 14px; }
+  .tile.lg.hint-pick {
+    box-shadow: 0 0 0 3px var(--cyan), 0 0 14px rgba(56, 189, 248, 0.85);
+    transform: translateY(-6px);
+  }
+
+  .melds-wrap { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .meld-group {
+    display: inline-flex; gap: 1px;
+    background: rgba(0,0,0,0.28); padding: 2px 3px; border-radius: 5px;
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+
+  /* Sidebar */
+  .sidebar {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 12px;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .side-card {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+  }
+  .side-card h3 {
+    font-size: 13px; color: var(--gold); margin-bottom: 8px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .hint-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 5px 6px; border-radius: 5px; margin-bottom: 4px;
+    background: rgba(255,255,255,0.04);
+  }
+  .hint-item:first-child { background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.4); }
+  .hint-bar-bg { height: 4px; background: rgba(255,255,255,0.08); border-radius: 2px; margin-top: 3px; overflow: hidden; }
+  .hint-bar-fill { height: 100%; background: var(--cyan); }
+  .log-list {
+    max-height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+    color: #b5d1c7; line-height: 1.4;
+  }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.72);
+    display: none; align-items: center; justify-content: center;
+    z-index: 100; padding: 16px;
+  }
+  .modal-backdrop.show { display: flex; }
+  .modal {
+    background: #102620;
+    border: 2px solid var(--gold);
+    border-radius: 14px;
+    padding: 20px 24px;
+    max-width: 680px; width: 100%;
+    max-height: 90vh; overflow-y: auto;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.65);
+  }
+  .modal h2 { color: var(--gold); margin-bottom: 12px; font-size: 20px; }
+  .win-box {
+    background: rgba(0,0,0,0.3); border-radius: 10px; padding: 12px; margin-bottom: 12px;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .delta-pos { color: #4ade80; font-weight: 700; }
+  .delta-neg { color: #f87171; font-weight: 700; }
+  .score-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+  .score-table th, .score-table td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.1); text-align: left; }
+  .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+
+  /* Mode Tabs & Puzzle Mode */
+  .nav-tabs {
+    display: inline-flex; background: #0a1713; padding: 3px; border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.12); gap: 4px; flex-shrink: 0;
+  }
+  .tab-btn {
+    padding: 5px 13px; border: none; background: transparent; color: #95bdb0;
+    font-weight: 700; font-size: 13px; border-radius: 6px;
+  }
+  .tab-btn:hover { color: #fff; background: rgba(255,255,255,0.06); }
+  .tab-btn.active { background: #1e7a56; color: #fff; box-shadow: 0 2px 8px rgba(30,122,86,0.45); }
+  .tab-btn.active.pz { background: #b45309; color: #fff; box-shadow: 0 2px 8px rgba(217,119,6,0.45); }
+
+  .seg-group {
+    display: inline-flex; background: #0a1713; padding: 3px; border-radius: 7px;
+    border: 1px solid rgba(255,255,255,0.12); gap: 3px; flex-shrink: 0;
+  }
+  .seg-btn {
+    padding: 4px 11px; border: none; background: transparent; color: #9ec4b6;
+    font-size: 12px; font-weight: 600; border-radius: 5px;
+  }
+  .seg-btn.active { background: #225c49; color: #fff; }
+  .seg-btn.active.amber { background: #b45309; color: #fff; }
+
+  .pz-options {
+    display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; min-height: 50px; align-items: center;
+  }
+  .pz-card {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 12px; border-radius: 9px;
+    background: rgba(15, 36, 30, 0.92);
+    border: 2px solid rgba(245, 197, 66, 0.35);
+    color: #eef5f2; font-size: 13px; font-weight: 700;
+    cursor: pointer; transition: all 0.14s;
+    min-width: 132px;
+  }
+  .pz-card .tile.sm { width: 34px; height: 46px; }
+  .pz-card:hover:not(.locked) {
+    transform: translateY(-3px);
+    border-color: var(--gold);
+    background: rgba(26, 66, 54, 0.96);
+    box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+  }
+  .pz-card.locked { cursor: default; }
+  .pz-card.correct { border-color: #4ade80; background: rgba(22, 101, 52, 0.65); box-shadow: 0 0 16px rgba(74, 222, 128, 0.45); }
+  .pz-card.wrong { border-color: #f87171; background: rgba(153, 27, 27, 0.55); }
+  .pz-card.best-reveal { border-color: #4ade80; box-shadow: 0 0 12px rgba(74, 222, 128, 0.4); }
+  .pz-letter {
+    width: 24px; height: 24px; border-radius: 6px;
+    background: rgba(245, 197, 66, 0.2); color: var(--gold);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 800; flex-shrink: 0;
+  }
+  .hand-slot {
+    position: relative; display: inline-flex; flex-direction: column; align-items: center;
+  }
+  .tile-opt-tag {
+    position: absolute; top: -20px; left: 50%; transform: translateX(-50%);
+    background: #d97706; color: #fff; font-size: 11px; font-weight: 800;
+    padding: 1px 6px; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+    pointer-events: none; z-index: 4;
+  }
+  .tile-opt-tag.best { background: #16a34a; }
+  .tile-opt-tag.wrong { background: #dc2626; }
+  .pz-banner {
+    padding: 10px 12px; border-radius: 8px; font-weight: 700; font-size: 14px; margin-bottom: 10px;
+  }
+  .pz-banner.ok { background: rgba(22, 101, 52, 0.45); border: 1px solid #4ade80; color: #86efac; }
+  .pz-banner.no { background: rgba(153, 27, 27, 0.4); border: 1px solid #f87171; color: #fca5a5; }
+  .pz-ctx-pill {
+    background: rgba(245, 197, 66, 0.14); border: 1px solid rgba(245, 197, 66, 0.35);
+    color: #fde68a; padding: 6px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5;
+  }
+  .toast {
+    position: fixed; top: 58px; left: 50%; transform: translateX(-50%) translateY(-10px);
+    background: rgba(15, 36, 30, 0.96); border: 1px solid var(--gold); color: #fef3c7;
+    padding: 8px 18px; border-radius: 99px; font-size: 13px; font-weight: 600;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.55); opacity: 0; pointer-events: none;
+    transition: opacity 0.18s, transform 0.18s; z-index: 200;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .drop-overlay {
+    position: fixed; inset: 0; background: rgba(11, 25, 21, 0.82);
+    border: 3px dashed #60a5fa; display: none; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 700; color: #dbeafe; z-index: 250; pointer-events: none;
+  }
+  .drop-overlay.show { display: flex; }
+</style>
+</head>
+<body>
+
+<input type="file" id="jsonFileInput" accept=".json,application/json" style="display:none;" onchange="handleImportJson(event)" />
+<div id="toastMsg" class="toast"></div>
+<div id="dropOverlay" class="drop-overlay">📂 松开鼠标即可导入 JSON 复刻局面</div>
+
+<div class="topbar">
+  <div class="brand">🀄 Mortal v3</div>
+  <div class="nav-tabs">
+    <button class="tab-btn active pz" id="tabPuzzle" onclick="switchTab('puzzle')">⚡ 一念之间</button>
+    <button class="tab-btn" id="tabPlay" onclick="switchTab('play')">🀄 实战练习</button>
+  </div>
+  <span class="bar-sep"></span>
+
+  <!-- Live Play Controls -->
+  <div id="playControls" style="display:contents;">
+    <div class="ctrl-group">
+      <label>场次</label>
+      <select id="modeSel">
+        <option value="4p-red-half">南风场 (半庄)</option>
+        <option value="4p-red-east">东风场</option>
+      </select>
+    </div>
+    <span class="bar-sep"></span>
+    <div class="ctrl-group">
+      <label>下家</label><select id="diff1"></select>
+      <label>对家</label><select id="diff2"></select>
+      <label>上家</label><select id="diff3"></select>
+    </div>
+    <button class="primary" onclick="startNewGame()">开新局</button>
+    <div class="spacer"></div>
+    <div class="io-group">
+      <button class="export-btn" onclick="exportCurrentJson()">📥 导出JSON</button>
+      <button class="import-btn" onclick="triggerImportJson()">📂 导入JSON</button>
+    </div>
+    <span class="bar-sep"></span>
+    <button class="hint-btn" onclick="askHint()">💡 问满血 Mortal</button>
+  </div>
+
+  <!-- Puzzle Mode Controls -->
+  <div id="puzzleControls" style="display:none;align-items:center;gap:14px;flex-wrap:nowrap;flex:1;">
+    <div class="seg-group" id="stageGroup">
+      <button class="seg-btn" data-stage="early" onclick="setPuzzleStage('early')">前期 (1~5巡)</button>
+      <button class="seg-btn active amber" data-stage="mid" onclick="setPuzzleStage('mid')">中期 (6~10巡)</button>
+      <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">后期 (11巡+/押引)</button>
+    </div>
+    <div class="seg-group" id="choiceGroup">
+      <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
+      <button class="seg-btn active" data-n="3" onclick="setPuzzleChoices(3)">3 选 1</button>
+      <button class="seg-btn" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
+    </div>
+    <button class="primary" id="genPuzzleBtn" onclick="loadPuzzle()">🎲 下一题</button>
+    <div class="spacer"></div>
+    <div class="io-group">
+      <button class="export-btn" id="exportPzBtn" onclick="exportCurrentJson()">📥 导出JSON</button>
+      <button class="import-btn" id="importPzBtn" onclick="triggerImportJson()">📂 导入JSON</button>
+    </div>
+    <span class="bar-sep"></span>
+    <div class="seat-bar" id="pzHeaderStats" style="border-color:rgba(245,197,66,0.35);">
+      正确率 <b style="color:#4ade80;">—</b> (0/0) ｜ 连胜 <b style="color:#f5c542;">0</b>
+    </div>
+  </div>
+</div>
+
+<div class="main" id="playView">
+  <div class="table-wrap">
+    <!-- Top Seat (对家: 手牌 -> 名字 -> 牌河) -->
+    <div class="top-zone">
+      <div id="oppBacks2" class="opp-backs-row"></div>
+      <div class="opp-info-row">
+        <div id="seatInfo2"></div>
+        <div id="melds2" class="melds-wrap"></div>
+      </div>
+      <div id="river2" class="river"></div>
+    </div>
+
+    <!-- Full-Width Center Pond (上家/下家名字留在左右中间，手牌在各自名字上方，牌河紧接下方) -->
+    <div class="mid-zone">
+      <div class="pond-grid">
+        <div class="pond-left">
+          <div id="oppBacks3" class="opp-backs-row"></div>
+          <div class="opp-info-row" style="justify-content:flex-start;">
+            <div id="seatInfo3"></div>
+            <div id="melds3" class="melds-wrap"></div>
+          </div>
+          <div id="river3" class="river river-left"></div>
+        </div>
+        <div class="pond-center">
+          <div class="compass">
+            <div class="round-title" id="roundTitle">东1局 0本场</div>
+            <div class="round-meta">
+              <span>余 <b id="liveLeft">70</b> 枚</span>
+              <span>供托 <b id="kyotaku">0</b></span>
+            </div>
+            <div class="dora-row">
+              <span class="dora-lbl">指</span>
+              <span id="doraMarkers" style="display:inline-flex;gap:3px;"></span>
+              <span class="dora-lbl gold" style="margin-left:6px;">宝</span>
+              <span id="doraRealTiles" style="display:inline-flex;gap:3px;"></span>
+            </div>
+          </div>
+        </div>
+        <div class="pond-right">
+          <div id="oppBacks1" class="opp-backs-row"></div>
+          <div class="opp-info-row" style="justify-content:flex-end;">
+            <div id="melds1" class="melds-wrap"></div>
+            <div id="seatInfo1"></div>
+          </div>
+          <div id="river1" class="river"></div>
+        </div>
+        <div class="pond-bottom"><div id="river0" class="river"></div></div>
+      </div>
+    </div>
+
+    <!-- Bottom Human Zone (Seat 0) -->
+    <div class="bottom-zone">
+      <div class="action-bar" id="actionBar"></div>
+      <div class="hand-wrap">
+        <div class="hand-tiles" id="humanHand"></div>
+        <div id="melds0" class="melds-wrap"></div>
+      </div>
+      <div class="status-strip">
+        <div id="seatInfo0"></div>
+        <div id="shantenBadge"></div>
+        <div id="furitenBadge"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div class="side-card">
+      <h3>
+        <span>💡 满血 Mortal 建议</span>
+        <label style="font-size:11px;color:#9cc2b5;font-weight:400;cursor:pointer;">
+          <input type="checkbox" id="autoHintChk" /> 自动提示
+        </label>
+      </h3>
+      <div id="hintPanel" style="color:#89aba0;">点击上方「问满血 Mortal」查看本巡 Top-5 推荐与 Q 值。</div>
+    </div>
+
+    <div class="side-card">
+      <h3><span>📜 牌局动态</span></h3>
+      <div class="log-list" id="actionLog"></div>
+    </div>
+
+    <div class="side-card" style="font-size:11px;color:#8cb3a6;line-height:1.55;">
+      <b style="color:#d4ede4;">操作说明：</b><br>
+      • 直接点击高亮手牌即可切牌；<br>
+      • 点击「立直」后，再点要宣言切出的牌；<br>
+      • 随时可在顶部切换任意对手难度（立即生效）或点「开新局」。
+    </div>
+  </div>
+</div>
+
+<!-- 一念之间 (Decision Training View) -->
+<div class="main" id="puzzleView" style="display:none;">
+  <div class="table-wrap">
+    <!-- Top Seat (对家: 手牌 -> 名字 -> 牌河) -->
+    <div class="top-zone">
+      <div id="pzOppBacks2" class="opp-backs-row"></div>
+      <div class="opp-info-row">
+        <div id="pzSeatInfo2"></div>
+        <div id="pzMelds2" class="melds-wrap"></div>
+      </div>
+      <div id="pzRiver2" class="river"></div>
+    </div>
+
+    <!-- Full-Width Center Pond (上家/下家名字留在左右中间，手牌在各自名字上方) -->
+    <div class="mid-zone">
+      <div class="pond-grid">
+        <div class="pond-left">
+          <div id="pzOppBacks3" class="opp-backs-row"></div>
+          <div class="opp-info-row" style="justify-content:flex-start;">
+            <div id="pzSeatInfo3"></div>
+            <div id="pzMelds3" class="melds-wrap"></div>
+          </div>
+          <div id="pzRiver3" class="river river-left"></div>
+        </div>
+        <div class="pond-center">
+          <div class="compass">
+            <div class="round-title" id="pzRoundTitle">加载题目中...</div>
+            <div class="round-meta">
+              <span>余 <b id="pzLiveLeft">--</b> 枚</span>
+              <span>供托 <b id="pzKyotaku">0</b></span>
+            </div>
+            <div class="dora-row">
+              <span class="dora-lbl">指</span>
+              <span id="pzDoraMarkers" style="display:inline-flex;gap:3px;"></span>
+              <span class="dora-lbl gold" style="margin-left:6px;">宝</span>
+              <span id="pzDoraRealTiles" style="display:inline-flex;gap:3px;"></span>
+            </div>
+          </div>
+        </div>
+        <div class="pond-right">
+          <div id="pzOppBacks1" class="opp-backs-row"></div>
+          <div class="opp-info-row" style="justify-content:flex-end;">
+            <div id="pzMelds1" class="melds-wrap"></div>
+            <div id="pzSeatInfo1"></div>
+          </div>
+          <div id="pzRiver1" class="river"></div>
+        </div>
+        <div class="pond-bottom"><div id="pzRiver0" class="river"></div></div>
+      </div>
+    </div>
+
+    <!-- Bottom Hand + Choices -->
+    <div class="bottom-zone">
+      <div class="pz-options" id="pzOptions"></div>
+      <div class="hand-wrap" style="margin-top:16px;">
+        <div class="hand-tiles" id="pzHumanHand"></div>
+        <div id="pzMelds0" class="melds-wrap"></div>
+      </div>
+      <div class="status-strip">
+        <div id="pzSeatInfo0"></div>
+        <div id="pzShantenBadge"></div>
+        <div id="pzFuritenBadge"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Puzzle Sidebar -->
+  <div class="sidebar">
+    <div class="side-card">
+      <h3><span>⚡ 当前局面</span><span id="pzStageTag" style="font-size:11px;color:#9ec4b6;"></span></h3>
+      <div class="pz-ctx-pill" id="pzContextDesc">正在由满血 Mortal 生成高质量实战局面...</div>
+    </div>
+
+    <div class="side-card">
+      <h3><span>🎯 Mortal v3 答案解析</span></h3>
+      <div id="pzAnswerPanel" style="color:#89aba0;line-height:1.5;">
+        请从选项卡片（或直接点手牌中带 A/B/C/D 标签的牌）选出最优解。<br>
+        <small style="color:#6d9487;">支持快捷键：1~4 / A~D 答题，空格或回车下一题</small>
+      </div>
+    </div>
+
+    <div class="side-card">
+      <h3><span>📊 各阶段判断力战绩</span></h3>
+      <div id="pzStageStats" style="font-size:12px;color:#b5d1c7;line-height:1.8;"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Round / Game Summary Modal -->
+<div class="modal-backdrop" id="summaryModal">
+  <div class="modal" id="modalContent"></div>
+</div>
+
+<script>
+const Z_CN = { E:"东", S:"南", W:"西", N:"北", P:"白", F:"发", C:"中" };
+const DIFF_OPTS = [
+  ["konten", "魂天 (满血)"],
+  ["saint",  "雀圣"],
+  ["master", "雀豪"],
+  ["expert", "雀杰"],
+];
+
+let gState = null;
+let modelTagStr = "mortal3-b40c192-t23032505";
+let busy = false;
+let botTimer = null;
+
+function clearBotTimer() {
+  if (botTimer !== null) {
+    clearTimeout(botTimer);
+    botTimer = null;
+  }
+}
+
+function tileSvgName(pai) {
+  const zMap = { E: "Ton", S: "Nan", W: "Shaa", N: "Pei", P: "Haku", F: "Hatsu", C: "Chun" };
+  if (zMap[pai]) return zMap[pai] + ".svg";
+  const isRed = pai.endsWith("r");
+  const d = deaka(pai);
+  const suitMap = { m: "Man", p: "Pin", s: "Sou" };
+  return isRed ? `${suitMap[d[1]]}${d[0]}-Dora.svg` : `${suitMap[d[1]]}${d[0]}.svg`;
+}
+
+function initSelectors() {
+  for (const id of ["diff1", "diff2", "diff3"]) {
+    const sel = document.getElementById(id);
+    sel.innerHTML = DIFF_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+    sel.addEventListener("change", updateDifficultiesLive);
+  }
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = document.getElementById("toastMsg");
+  el.textContent = msg;
+  el.classList.add("show");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+function deaka(p) { return p && p.endsWith("r") ? p.slice(0, -1) : p; }
+
+function tileHtml(pai, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
+  if (!pai) return "";
+  const isRed = pai.endsWith("r");
+  const d = deaka(pai);
+  const isDora = !skipDoraGlow && gState && gState.dora_tiles && gState.dora_tiles.includes(d);
+  let cls = `tile ${size} `;
+  if (isRed) cls += "red5 ";
+  if (isDora) cls += "dora ";
+  cls += extraCls;
+  const clickAttr = onClickJs ? `onclick="${onClickJs}"` : "";
+  return `<div class="${cls}" ${clickAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
+}
+
+function renderSeatInfo(s) {
+  const wind = gState.seat_winds[s];
+  const isOya = s === gState.oya;
+  const score = gState.scores[s];
+  const name = gState.names[s];
+  const rTag = gState.riichi_declared[s] ? `<span class="riichi-tag">立直</span>` : "";
+  const activeBorder = gState.last_actor === s ? "border-color:rgba(56,189,248,0.6);" : "";
+  return `<div class="seat-bar" style="${activeBorder}">
+    <span class="wind-badge ${isOya ? 'oya' : ''}">${wind}</span>
+    <span>${name}</span>
+    <span class="score-val">${score}</span>
+    ${rTag}
+  </div>`;
+}
+
+function renderMelds(s) {
+  const ms = gState.melds[s] || [];
+  return ms.map(m => {
+    const tiles = m.tiles.map(t => tileHtml(t, "sm")).join("");
+    return `<div class="meld-group">${tiles}</div>`;
+  }).join("");
+}
+
+function renderRiver(s) {
+  const ds = gState.discards[s] || [];
+  return ds.map((d, i) => {
+    let extra = "";
+    if (d.tsumogiri) extra += "tsumogiri ";
+    if (d.riichi) extra += "riichi-tile ";
+    if (d.called) extra += "called-away ";
+    if (s === gState.last_actor && i === ds.length - 1 && !d.called) extra += "latest ";
+    return tileHtml(d.pai, "sm", extra);
+  }).join("");
+}
+
+function renderHintPanel() {
+  const el = document.getElementById("hintPanel");
+  const h = gState && gState.hint;
+  if (!h || !h.available || !h.top || h.top.length === 0) {
+    el.innerHTML = `<span style="color:#89aba0;">点击上方「问满血 Mortal」查看本巡 Top-5 推荐与 Q 值。</span>`;
+    return;
+  }
+  el.innerHTML = h.top.map((item, i) => `
+    <div class="hint-item">
+      <div style="flex:1;">
+        <div style="display:flex;justify-content:space-between;">
+          <b>${i === 0 ? "★ " : ""}${item.label}</b>
+          <span style="color:#7dd3fc;">${item.prob}% <small style="color:#94a3b8;">(Q=${item.q})</small></span>
+        </div>
+        <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.prob)}%"></div></div>
+      </div>
+    </div>
+  `).join("");
+}
+
+function render() {
+  if (!gState) return;
+  if (gState.model_tag) modelTagStr = gState.model_tag;
+  document.getElementById("modeSel").value = gState.game_mode;
+  document.getElementById("diff1").value = gState.difficulties[0];
+  document.getElementById("diff2").value = gState.difficulties[1];
+  document.getElementById("diff3").value = gState.difficulties[2];
+
+  document.getElementById("roundTitle").textContent = `${gState.round_label} ${gState.honba}本场`;
+  document.getElementById("liveLeft").textContent = gState.live_left;
+  document.getElementById("kyotaku").textContent = gState.kyotaku;
+  document.getElementById("doraMarkers").innerHTML = gState.dora_markers.map(m => tileHtml(m, "sm", "", "", true)).join("");
+  document.getElementById("doraRealTiles").innerHTML = gState.dora_tiles.map(t => tileHtml(t, "sm", "dora", "", true)).join("");
+
+  for (let s = 0; s < 4; s++) {
+    document.getElementById("seatInfo" + s).innerHTML = renderSeatInfo(s);
+    document.getElementById("melds" + s).innerHTML = renderMelds(s);
+    document.getElementById("river" + s).innerHTML = renderRiver(s);
+  }
+  const mkBacks = (n) => Array(n).fill(`<div class="tile back"></div>`).join("") + `<span class="hand-cnt-tag">${n}枚</span>`;
+  document.getElementById("oppBacks2").innerHTML = mkBacks(gState.opp_hand_counts[2]);
+  document.getElementById("oppBacks3").innerHTML = mkBacks(gState.opp_hand_counts[3]);
+  document.getElementById("oppBacks1").innerHTML = mkBacks(gState.opp_hand_counts[1]);
+
+  // Map legal discard actions by tile string (and keep exact idx)
+  const legal = gState.legal_actions || [];
+  const discardMap = {};
+  const nonDiscard = [];
+  for (const a of legal) {
+    if (a.kind === "discard") {
+      if (!(a.tile in discardMap)) discardMap[a.tile] = a.idx;
+    } else {
+      nonDiscard.push(a);
+    }
+  }
+
+  // Highlight hint #1 discard tile if hint active
+  let hintPai = null;
+  if (gState.hint && gState.hint.available && gState.hint.top && gState.hint.top[0]) {
+    const m = gState.hint.top[0].mjai;
+    if (m && m.type === "dahai") hintPai = m.pai;
+  }
+
+  // Render human hand
+  const hand = gState.human_hand || [];
+  document.getElementById("humanHand").innerHTML = hand.map((pai, i) => {
+    const isLastDrawn = gState.has_drawn_gap && i === hand.length - 1;
+    const actIdx = discardMap[pai];
+    const canPlay = actIdx !== undefined && !busy;
+    let extra = isLastDrawn ? "drawn-gap " : "";
+    extra += canPlay ? "playable " : "disabled ";
+    if (hintPai && pai === hintPai && canPlay) extra += "hint-pick ";
+    return tileHtml(pai, "lg", extra, canPlay ? `doAction(${actIdx})` : "");
+  }).join("");
+
+  // Render action buttons (win / riichi / call / pass)
+  const bar = document.getElementById("actionBar");
+  if (gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
+    bar.innerHTML = `<span style="font-size:12px;color:#7dd3fc;">⏳ 对手出牌中...</span>`;
+  } else if (nonDiscard.length === 0) {
+    bar.innerHTML = Object.keys(discardMap).length > 0
+      ? `<span style="font-size:12px;color:#99c7b7;">轮到你出牌 —— 点击下方手牌切出</span>`
+      : "";
+  } else {
+    bar.innerHTML = nonDiscard.map(a => {
+      let cls = "act-btn ", label = a.kind;
+      if (a.kind === "tsumo") { cls += "win"; label = "🎉 自摸和了"; }
+      else if (a.kind === "ron") { cls += "win"; label = "🔥 荣和！"; }
+      else if (a.kind === "riichi") { cls += "riichi"; label = "⚡ 立直"; }
+      else if (a.kind === "pon") { cls += "call"; label = `碰 ${a.tile}`; }
+      else if (a.kind === "chi") { cls += "call"; label = `吃 (${a.consume.join("+")})`; }
+      else if (a.kind === "ankan") { cls += "call"; label = `暗杠 ${a.consume[0] || ""}`; }
+      else if (a.kind === "kakan") { cls += "call"; label = `加杠 ${a.tile || ""}`; }
+      else if (a.kind === "daiminkan") { cls += "call"; label = `大明杠 ${a.tile || ""}`; }
+      else if (a.kind === "kyushu") { cls += "pass"; label = "九种九牌流局"; }
+      else if (a.kind === "pass") { cls += "pass"; label = "跳过"; }
+      return `<button class="${cls}" onclick="doAction(${a.idx})">${label}</button>`;
+    }).join("");
+  }
+
+  // Shanten & waits
+  const shEl = document.getElementById("shantenBadge");
+  if (gState.shanten === 0 && gState.waits && gState.waits.length > 0) {
+    const wTxt = gState.waits.map(w => Z_CN[w] || w).join(" ");
+    shEl.innerHTML = `<span class="tenpai-pill">听牌：${wTxt}</span>`;
+  } else {
+    shEl.innerHTML = `<span style="color:#9ec4b6;">当前 ${gState.shanten} 向听</span>`;
+  }
+  document.getElementById("furitenBadge").innerHTML = gState.at_furiten ? `<span class="furiten-pill">振听</span>` : "";
+
+  // Log & hint
+  document.getElementById("actionLog").innerHTML = (gState.action_log || []).slice().reverse().map(l => `<div>${l}</div>`).join("");
+  renderHintPanel();
+
+  // Modals
+  const modalBg = document.getElementById("summaryModal");
+  const modalEl = document.getElementById("modalContent");
+  if (gState.pending_round_summary) {
+    const r = gState.pending_round_summary;
+    let body = `<h2>${r.round_label} — ${r.is_ryukyoku ? "流局" : "和了结算"}</h2>`;
+    if (!r.is_ryukyoku) {
+      for (const w of r.winners) {
+        const who = w.is_tsumo ? `${w.actor_name} 自摸` : `${w.actor_name} 荣和 ${w.target_name}`;
+        const hHtml = w.hand.map(t => tileHtml(t, "md")).join("");
+        const mHtml = w.melds.map(m => `<div class="meld-group">${m.tiles.map(t => tileHtml(t, "sm")).join("")}</div>`).join("");
+        body += `<div class="win-box">
+          <div style="margin-bottom:8px;font-size:15px;"><b>${who}</b> <span class="delta-pos">+${w.delta}</span></div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <div style="display:flex;gap:2px;">${hHtml}</div>
+            ${w.win_tile ? `<span style="color:#f5c542;font-size:12px;">和牌:</span>${tileHtml(w.win_tile, "md", "latest")}` : ""}
+            <div class="melds-wrap">${mHtml}</div>
+          </div>
+        </div>`;
+      }
+      if (r.ura_markers && r.ura_markers.length > 0) {
+        body += `<div style="margin-bottom:10px;font-size:12px;display:flex;align-items:center;gap:6px;">
+          <span class="dora-lbl">里指</span>${r.ura_markers.map(t => tileHtml(t, "sm", "", "", true)).join("")}
+          <span class="dora-lbl gold" style="margin-left:6px;">里宝</span>${(r.ura_tiles || []).map(t => tileHtml(t, "sm", "dora", "", true)).join("")}
+        </div>`;
+      }
+    }
+    const rt = r.ratings;
+    body += `<table class="score-table"><tr><th>玩家</th><th>本局变动</th><th>最新点数</th><th>操作分 (Mortal)</th><th>运气分</th></tr>`;
+    for (let s = 0; s < 4; s++) {
+      const d = r.deltas[s];
+      const dCls = d > 0 ? "delta-pos" : (d < 0 ? "delta-neg" : "");
+      const hl = s === 0 ? "background:rgba(245,197,66,0.09);" : "";
+      let playCell = "—", luckCell = "—";
+      if (rt) {
+        const ps = rt.play_scores[s];
+        const mr = rt.match_rates[s];
+        const pColor = ps >= 85 ? "#4ade80" : (ps >= 68 ? "#f5c542" : "#f87171");
+        playCell = `<b style="color:${pColor};">${ps}</b>` + (mr !== null && mr !== undefined ? ` <small style="color:#94a3b8;">(${mr}%)</small>` : "");
+        const ls = rt.luck_scores[s];
+        const lt = rt.luck_tags[s] || "";
+        const lColor = ls >= 72 ? "#c084fc" : (ls >= 55 ? "#38bdf8" : (ls >= 38 ? "#cbd5e1" : "#f87171"));
+        luckCell = `<b style="color:${lColor};">${ls}</b> <small style="color:#94a3b8;">${lt}</small>`;
+      }
+      body += `<tr style="${hl}"><td>${gState.names[s]}</td><td class="${dCls}">${d > 0 ? "+" + d : d}</td><td><b>${r.scores[s]}</b></td><td>${playCell}</td><td>${luckCell}</td></tr>`;
+    }
+    body += `</table>`;
+    if (rt && rt.decisions && rt.decisions[0] > 0) {
+      const wm = rt.human_worst_mistake;
+      if (wm) {
+        body += `<div class="win-box" style="font-size:12px;border-color:rgba(56,189,248,0.35);">
+          <b style="color:#7dd3fc;">🔍 本局 Mortal 复盘（最大差异手 · 第 ${wm.turn} 巡）：</b>
+          你选了 <b style="color:#fca5a5;">${wm.you}</b> → 满血 Mortal 推荐 <b style="color:#4ade80;">${wm.mortal}</b>
+          <span style="color:#94a3b8;">(Q值差 -${wm.q_loss}，本局配牌 ${rt.init_shantens[0]} 向听)</span>
+        </div>`;
+      } else {
+        body += `<div class="win-box" style="font-size:12px;border-color:rgba(74,222,128,0.35);">
+          <b style="color:#4ade80;">✨ 本局 Mortal 复盘：</b> 全程无明显失误，操作拉满！
+          <span style="color:#94a3b8;">(本局配牌 ${rt.init_shantens[0]} 向听)</span>
+        </div>`;
+      }
+    }
+    body += `<div class="modal-footer">
+      <button class="primary" style="padding:8px 20px;font-size:14px;" onclick="nextRound()">${r.game_over ? "查看终局排名" : "继续下一局 →"}</button>
+    </div>`;
+    modalEl.innerHTML = body;
+    modalBg.classList.add("show");
+  } else if (gState.game_over) {
+    const go = gState.game_over;
+    const st = go.human_stats;
+    let body = `<h2>🏆 终局结算 (${gState.game_mode === "4p-red-half" ? "南风场" : "东风场"})</h2>`;
+    body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>场均操作分</th><th>场均运气分</th></tr>`;
+    for (const row of go.standings) {
+      const hl = row.seat === 0 ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
+      body += `<tr style="${hl}"><td>第 ${row.rank} 位</td><td>${row.name}</td><td>${row.score}</td><td><b>${row.avg_play ?? "—"}</b></td><td><b>${row.avg_luck ?? "—"}</b></td></tr>`;
+    }
+    body += `</table>`;
+    body += `<div class="win-box" style="font-size:13px;">
+      你的本场战绩：共 <b>${st.rounds}</b> 局 ｜ 和了 <b>${st.wins}</b> (自摸 ${st.tsumos}) ｜ 放铳 <b>${st.deal_ins}</b> ｜ 立直 <b>${st.riichis}</b> ｜ 副露 <b>${st.calls}</b>
+    </div>`;
+    body += `<div class="modal-footer"><button class="primary" style="padding:8px 20px;font-size:14px;" onclick="startNewGame()">再来一盘</button></div>`;
+    modalEl.innerHTML = body;
+    modalBg.classList.add("show");
+  } else {
+    modalBg.classList.remove("show");
+  }
+}
+
+async function afterStateUpdate() {
+  render();
+  clearBotTimer();
+  if (gState && gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
+    botTimer = setTimeout(stepBotOnce, 1000);
+    return;
+  }
+  if (
+    gState &&
+    document.getElementById("autoHintChk").checked &&
+    !gState.pending_round_summary &&
+    !gState.game_over &&
+    gState.legal_actions &&
+    gState.legal_actions.length > 0
+  ) {
+    await askHint();
+  }
+}
+
+async function stepBotOnce() {
+  botTimer = null;
+  if (busy || !gState || !gState.waiting_for_bots || gState.pending_round_summary || gState.game_over) return;
+  busy = true;
+  try {
+    const res = await fetch("/api/step_bot", { method: "POST" });
+    if (res.ok) {
+      gState = await res.json();
+    }
+  } finally {
+    busy = false;
+  }
+  await afterStateUpdate();
+}
+
+async function fetchState() {
+  clearBotTimer();
+  const res = await fetch("/api/state");
+  gState = await res.json();
+  await afterStateUpdate();
+}
+
+async function doAction(idx) {
+  if (busy) return;
+  clearBotTimer();
+  busy = true;
+  try {
+    const res = await fetch("/api/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action_idx: idx }),
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      console.error("Action failed:", err);
+      alert("操作失败，正在同步最新牌面...");
+      busy = false;
+      await fetchState();
+      return;
+    }
+    gState = await res.json();
+    busy = false;
+    await afterStateUpdate();
+  } catch (e) {
+    console.error(e);
+    busy = false;
+    render();
+  }
+}
+
+async function nextRound() {
+  clearBotTimer();
+  const res = await fetch("/api/next_round", { method: "POST" });
+  gState = await res.json();
+  await afterStateUpdate();
+}
+
+async function startNewGame() {
+  clearBotTimer();
+  const mode = document.getElementById("modeSel").value;
+  const diffs = [
+    document.getElementById("diff1").value,
+    document.getElementById("diff2").value,
+    document.getElementById("diff3").value,
+  ];
+  const res = await fetch("/api/new_game", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ game_mode: mode, difficulties: diffs, auto_riichi_tsumogiri: true }),
+  });
+  gState = await res.json();
+  await afterStateUpdate();
+}
+
+async function updateDifficultiesLive() {
+  const diffs = [
+    document.getElementById("diff1").value,
+    document.getElementById("diff2").value,
+    document.getElementById("diff3").value,
+  ];
+  const res = await fetch("/api/set_difficulty", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ difficulties: diffs }),
+  });
+  gState = await res.json();
+  render();
+}
+
+async function askHint() {
+  const res = await fetch("/api/hint", { method: "POST" });
+  const h = await res.json();
+  if (gState) {
+    gState.hint = h;
+    render();
+  }
+}
+
+/* ==================== 一念之间 (Puzzle Mode) ==================== */
+let activeTab = "play";
+let pzStage = "mid";
+let pzNumChoices = 3;
+let pzData = null;
+let pzAnsweredLetter = null;
+let pzLoading = false;
+const pzStats = {
+  total: 0, correct: 0, streak: 0, bestStreak: 0,
+  byStage: { early: { t: 0, c: 0 }, mid: { t: 0, c: 0 }, late: { t: 0, c: 0 } },
+};
+
+function switchTab(tab) {
+  activeTab = tab;
+  const isPlay = tab === "play";
+  document.getElementById("playView").style.display = isPlay ? "grid" : "none";
+  document.getElementById("puzzleView").style.display = isPlay ? "none" : "grid";
+  document.getElementById("playControls").style.display = isPlay ? "contents" : "none";
+  document.getElementById("puzzleControls").style.display = isPlay ? "none" : "flex";
+  document.getElementById("tabPlay").className = "tab-btn" + (isPlay ? " active" : "");
+  document.getElementById("tabPuzzle").className = "tab-btn" + (!isPlay ? " active pz" : "");
+  if (!isPlay) {
+    renderPuzzleStats();
+    if (!pzData && !pzLoading) loadPuzzle();
+  }
+}
+
+function setPuzzleStage(st) {
+  pzStage = st;
+  document.querySelectorAll("#stageGroup .seg-btn").forEach(b => {
+    b.className = "seg-btn" + (b.dataset.stage === st ? " active amber" : "");
+  });
+  loadPuzzle();
+}
+
+function setPuzzleChoices(n) {
+  pzNumChoices = n;
+  document.querySelectorAll("#choiceGroup .seg-btn").forEach(b => {
+    b.className = "seg-btn" + (parseInt(b.dataset.n, 10) === n ? " active" : "");
+  });
+  loadPuzzle();
+}
+
+function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
+  if (!pai) return "";
+  const isRed = pai.endsWith("r");
+  const d = deaka(pai);
+  const isDora = !skipDoraGlow && doraTiles && doraTiles.includes(d);
+  let cls = `tile ${size} `;
+  if (isRed) cls += "red5 ";
+  if (isDora) cls += "dora ";
+  cls += extraCls;
+  const clickAttr = onClickJs ? `onclick="${onClickJs}"` : "";
+  return `<div class="${cls}" ${clickAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
+}
+
+async function loadPuzzle() {
+  if (pzLoading) return;
+  pzLoading = true;
+  pzAnsweredLetter = null;
+  const btn = document.getElementById("genPuzzleBtn");
+  btn.textContent = "⏳ 生成中...";
+  btn.disabled = true;
+  document.getElementById("pzOptions").innerHTML = `<span style="color:#fde68a;font-size:13px;">⏳ 正在从满血 Mortal 实战中抽取高质量抉择局面...</span>`;
+  try {
+    const res = await fetch("/api/puzzle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stage: pzStage, num_choices: pzNumChoices }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    pzData = await res.json();
+    renderPuzzle();
+  } catch (e) {
+    console.error(e);
+    document.getElementById("pzOptions").innerHTML = `<span style="color:#f87171;">生成失败，请点「下一题」重试</span>`;
+  } finally {
+    pzLoading = false;
+    btn.textContent = "🎲 下一题";
+    btn.disabled = false;
+  }
+}
+
+function renderPuzzleStats() {
+  const pct = pzStats.total ? Math.round(100 * pzStats.correct / pzStats.total) + "%" : "—";
+  document.getElementById("pzHeaderStats").innerHTML =
+    `正确率 <b style="color:#4ade80;">${pct}</b> (${pzStats.correct}/${pzStats.total}) ｜ 连胜 <b style="color:#f5c542;">${pzStats.streak}</b>`;
+  const row = (k, label) => {
+    const o = pzStats.byStage[k];
+    const p = o.t ? Math.round(100 * o.c / o.t) + "%" : "—";
+    return `<div style="display:flex;justify-content:space-between;"><span>${label}</span><span><b>${p}</b> <small style="color:#89aba0;">(${o.c}/${o.t})</small></span></div>`;
+  };
+  document.getElementById("pzStageStats").innerHTML =
+    row("early", "前期 (1~5巡)") + row("mid", "中期 (6~10巡)") + row("late", "后期 (11巡+/押引)") +
+    `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;justify-content:space-between;">
+      <span>最高连胜</span><b style="color:#f5c542;">${pzStats.bestStreak} 题</b>
+    </div>`;
+}
+
+function renderPuzzle() {
+  if (!pzData) return;
+  const b = pzData.board;
+  const dt = b.dora_tiles;
+
+  document.getElementById("pzRoundTitle").textContent = `${b.round_label} ${b.honba}本场`;
+  document.getElementById("pzLiveLeft").textContent = b.live_left;
+  document.getElementById("pzKyotaku").textContent = b.kyotaku;
+  document.getElementById("pzDoraMarkers").innerHTML = b.dora_markers.map(m => tileHtmlForBoard(m, dt, "sm", "", "", true)).join("");
+  document.getElementById("pzDoraRealTiles").innerHTML = dt.map(t => tileHtmlForBoard(t, dt, "sm", "dora", "", true)).join("");
+  document.getElementById("pzStageTag").textContent = pzData.stage_cn;
+  document.getElementById("pzContextDesc").textContent = pzData.context_desc;
+
+  for (let s = 0; s < 4; s++) {
+    const isOya = s === b.oya;
+    const rTag = b.riichi_declared[s] ? `<span class="riichi-tag">立直</span>` : "";
+    const activeBorder = b.last_actor === s ? "border-color:rgba(56,189,248,0.6);" : "";
+    document.getElementById("pzSeatInfo" + s).innerHTML = `<div class="seat-bar" style="${activeBorder}">
+      <span class="wind-badge ${isOya ? 'oya' : ''}">${b.seat_winds[s]}</span>
+      <span>${b.names[s]}</span>
+      <span class="score-val">${b.scores[s]}</span>
+      ${rTag}
+    </div>`;
+    document.getElementById("pzMelds" + s).innerHTML = (b.melds[s] || []).map(m =>
+      `<div class="meld-group">${m.tiles.map(t => tileHtmlForBoard(t, dt, "sm")).join("")}</div>`
+    ).join("");
+    document.getElementById("pzRiver" + s).innerHTML = (b.discards[s] || []).map((d, i, arr) => {
+      let ex = "";
+      if (d.tsumogiri) ex += "tsumogiri ";
+      if (d.riichi) ex += "riichi-tile ";
+      if (d.called) ex += "called-away ";
+      if (s === b.last_actor && i === arr.length - 1 && !d.called) ex += "latest ";
+      return tileHtmlForBoard(d.pai, dt, "sm", ex);
+    }).join("");
+  }
+  const mkPzBacks = (n) => Array(n).fill(`<div class="tile back"></div>`).join("") + `<span class="hand-cnt-tag">${n}枚</span>`;
+  document.getElementById("pzOppBacks2").innerHTML = mkPzBacks(b.opp_hand_counts[2]);
+  document.getElementById("pzOppBacks3").innerHTML = mkPzBacks(b.opp_hand_counts[3]);
+  document.getElementById("pzOppBacks1").innerHTML = mkPzBacks(b.opp_hand_counts[1]);
+
+  // Map discard option pai -> option object (first matching tile in hand gets the letter tag)
+  const discardOptByPai = {};
+  for (const opt of pzData.options) {
+    if (opt.mjai_type === "dahai" && opt.pai) {
+      discardOptByPai[opt.pai] = opt;
+    }
+  }
+  const taggedPais = new Set();
+
+  // Render hand with A/B/C/D badges on candidate tiles
+  const hand = b.human_hand || [];
+  document.getElementById("pzHumanHand").innerHTML = hand.map((pai, i) => {
+    const isLast = b.has_drawn_gap && i === hand.length - 1;
+    const opt = (!taggedPais.has(pai) && discardOptByPai[pai]) ? discardOptByPai[pai] : null;
+    if (opt) taggedPais.add(pai);
+    let extra = isLast ? "drawn-gap " : "";
+    let tagHtml = "";
+    let clickJs = "";
+    if (opt) {
+      let tagCls = "tile-opt-tag";
+      if (pzAnsweredLetter !== null) {
+        if (opt.is_best) { extra += "hint-pick "; tagCls += " best"; }
+        else if (opt.letter === pzAnsweredLetter) { tagCls += " wrong"; }
+      } else {
+        extra += "playable ";
+        clickJs = `answerPuzzle('${opt.letter}')`;
+      }
+      tagHtml = `<span class="${tagCls}">${opt.letter}</span>`;
+    }
+    return `<div class="hand-slot">${tagHtml}${tileHtmlForBoard(pai, dt, "lg", extra, clickJs)}</div>`;
+  }).join("");
+
+  // Render Option Cards
+  document.getElementById("pzOptions").innerHTML = pzData.options.map(opt => {
+    let cls = "pz-card";
+    if (pzAnsweredLetter !== null) {
+      cls += " locked";
+      if (opt.letter === pzAnsweredLetter && opt.is_best) cls += " correct";
+      else if (opt.letter === pzAnsweredLetter && !opt.is_best) cls += " wrong";
+      else if (opt.is_best) cls += " best-reveal";
+    }
+    const visual = opt.pai ? tileHtmlForBoard(opt.pai, dt, "sm") : "";
+    const shortTitle = opt.mjai_type === "dahai" ? "切出此牌" : opt.label;
+    const clickAttr = pzAnsweredLetter === null ? `onclick="answerPuzzle('${opt.letter}')"` : "";
+    return `<div class="${cls}" ${clickAttr}>
+      <span class="pz-letter">${opt.letter}</span>
+      ${visual}
+      <div style="text-align:left;">
+        <div>${shortTitle}</div>
+        ${pzAnsweredLetter !== null ? `<div style="font-size:11px;color:#9ec4b6;">推荐 ${opt.rel_prob}% · Q=${opt.q}</div>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+
+  // Shanten & waits
+  const shEl = document.getElementById("pzShantenBadge");
+  if (pzData.shanten === 0 && pzData.waits && pzData.waits.length > 0) {
+    shEl.innerHTML = `<span class="tenpai-pill">听牌：${pzData.waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
+  } else {
+    shEl.innerHTML = `<span style="color:#9ec4b6;">当前 ${pzData.shanten} 向听</span>`;
+  }
+  document.getElementById("pzFuritenBadge").innerHTML = pzData.at_furiten ? `<span class="furiten-pill">振听</span>` : "";
+
+  // Answer panel
+  const ansEl = document.getElementById("pzAnswerPanel");
+  if (pzAnsweredLetter === null) {
+    ansEl.innerHTML = `<div style="color:#89aba0;line-height:1.55;">
+      请从选项卡片（或直接点手牌上方带 <b style="color:#f5c542;">A/B/C/D</b> 标牌的牌）选出最优解。<br>
+      <small style="color:#6d9487;">快捷键：1~4 或 A~D 选择，空格/回车进入下一题</small>
+    </div>`;
+  } else {
+    const picked = pzData.options.find(o => o.letter === pzAnsweredLetter);
+    const best = pzData.options.find(o => o.is_best);
+    const isOk = picked && picked.is_best;
+    let html = isOk
+      ? `<div class="pz-banner ok">✅ 答对了！与满血 Mortal 一致（${best.letter}: ${best.label}）</div>`
+      : `<div class="pz-banner no">❌ 选偏了！你选了 ${picked.letter} (${picked.label})，最优解是 <b>${best.letter} (${best.label})</b></div>`;
+    if (pzData._imported && pzData.imported_prev_choice) {
+      const pc = pzData.imported_prev_choice;
+      html += `<div style="font-size:11px;color:#c4b5fd;margin:-4px 0 8px;">📂 复刻题（存档记录曾选：${pc.letter} · ${pc.label}）</div>`;
+    }
+    html += pzData.ranked.map((item, i) => {
+      const letterObj = pzData.options.find(o => o.action_idx === item.action_idx);
+      const lTag = letterObj ? `[${letterObj.letter}] ` : "";
+      const diffTxt = i === 0 ? "最优" : `Q差 ${item.q_diff}`;
+      return `<div class="hint-item">
+        <div style="flex:1;">
+          <div style="display:flex;justify-content:space-between;">
+            <b>${i === 0 ? "★ " : ""}${lTag}${item.label}</b>
+            <span style="color:#7dd3fc;">${item.rel_prob}% <small style="color:#94a3b8;">(${diffTxt})</small></span>
+          </div>
+          <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${i === 0 ? 'background:#4ade80;' : ''}"></div></div>
+        </div>
+      </div>`;
+    }).join("");
+    html += `<div style="display:flex;gap:8px;margin-top:10px;">
+      <button class="primary" style="flex:1;padding:8px;font-size:13px;" onclick="loadPuzzle()">下一题 (空格/回车) →</button>
+      <button class="export-btn" style="padding:8px 10px;font-size:12px;white-space:nowrap;" onclick="exportCurrentJson()">📥 导出此题</button>
+    </div>`;
+    ansEl.innerHTML = html;
+  }
+}
+
+function _formatRiverCompact(discards) {
+  return (discards || []).map(d => {
+    const tags = [];
+    if (d.tsumogiri) tags.push("摸切");
+    if (d.riichi) tags.push("立直");
+    if (d.called) tags.push("被鸣");
+    return tags.length ? `${d.pai}(${tags.join(",")})` : d.pai;
+  });
+}
+
+function _formatMeldsCompact(melds) {
+  return (melds || []).map(m => {
+    const o = { type: m.type, tiles: m.tiles };
+    if (m.called) o.called = m.called;
+    return o;
+  });
+}
+
+function _buildPlayersSummary(board) {
+  const posLabels = ["自家", "下家", "对家", "上家"];
+  return [0, 1, 2, 3].map(s => ({
+    pos: posLabels[s],
+    name: board.names[s],
+    wind: board.seat_winds[s],
+    is_oya: s === board.oya,
+    score: board.scores[s],
+    riichi: !!board.riichi_declared[s],
+    hand_count: board.opp_hand_counts[s],
+    melds: _formatMeldsCompact(board.melds[s]),
+    discards: _formatRiverCompact(board.discards[s]),
+  }));
+}
+
+function _pad2(n) { return String(n).padStart(2, "0"); }
+
+function exportCurrentJson() {
+  const now = new Date();
+  const tsDisplay = `${now.getFullYear()}-${_pad2(now.getMonth()+1)}-${_pad2(now.getDate())} ${_pad2(now.getHours())}:${_pad2(now.getMinutes())}:${_pad2(now.getSeconds())}`;
+  const tsFile = `${now.getFullYear()}${_pad2(now.getMonth()+1)}${_pad2(now.getDate())}_${_pad2(now.getHours())}${_pad2(now.getMinutes())}${_pad2(now.getSeconds())}`;
+
+  let payload = null;
+  let filename = "";
+
+  if (activeTab === "puzzle") {
+    if (!pzData) {
+      alert("题目尚未加载完成，请稍候再导出。");
+      return;
+    }
+    const b = pzData.board;
+    const rawHand = b.human_hand || [];
+    const hasDrawn = !!b.has_drawn_gap && rawHand.length > 0;
+    const closedHand = hasDrawn ? rawHand.slice(0, -1) : rawHand.slice();
+    const drawnTile = hasDrawn ? rawHand[rawHand.length - 1] : null;
+
+    const letterByAction = {};
+    for (const o of pzData.options || []) letterByAction[o.action_idx] = o.letter;
+    const pickedObj = pzAnsweredLetter ? (pzData.options || []).find(o => o.letter === pzAnsweredLetter) : null;
+
+    payload = {
+      mode: "一念之间",
+      exported_at: tsDisplay,
+      model: pzData.model_tag || modelTagStr,
+      stage: pzData.stage_cn,
+      stage_key: pzData.stage,
+      context: pzData.context_desc,
+      round: {
+        label: b.round_label,
+        honba: b.honba,
+        kyotaku: b.kyotaku,
+        turn: pzData.turn,
+        live_left: b.live_left,
+        dora_markers: b.dora_markers,
+        dora_tiles: b.dora_tiles,
+        last_actor: b.last_actor >= 0 ? ["自家", "下家", "对家", "上家"][b.last_actor] : null,
+        last_tile: b.last_tile,
+      },
+      self: {
+        wind: b.seat_winds[0],
+        is_oya: b.oya === 0,
+        score: b.scores[0],
+        riichi: !!b.riichi_declared[0],
+        hand: closedHand,
+        drawn_tile: drawnTile,
+        melds: _formatMeldsCompact(b.melds[0]),
+        shanten: pzData.shanten,
+        waits: pzData.waits || [],
+        at_furiten: !!pzData.at_furiten,
+      },
+      players: _buildPlayersSummary(b),
+      mortal_options: (pzData.ranked || []).map(item => ({
+        letter: letterByAction[item.action_idx] || null,
+        label: item.label,
+        pai: item.pai || (item.mjai && item.mjai.pai) || null,
+        mjai_type: item.mjai_type || (item.mjai && item.mjai.type) || null,
+        rel_prob: item.rel_prob,
+        raw_prob: item.raw_prob,
+        q: item.q,
+        q_diff: item.q_diff,
+        is_best: !!item.is_best,
+      })),
+      user_choice: pickedObj
+        ? { letter: pickedObj.letter, label: pickedObj.label, is_best: !!pickedObj.is_best }
+        : null,
+    };
+    filename = `mortal_一念之间_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
+  } else {
+    if (!gState) {
+      alert("牌局尚未加载完成，请稍候再导出。");
+      return;
+    }
+    const rawHand = gState.human_hand || [];
+    const hasDrawn = !!gState.has_drawn_gap && rawHand.length > 0;
+    const closedHand = hasDrawn ? rawHand.slice(0, -1) : rawHand.slice();
+    const drawnTile = hasDrawn ? rawHand[rawHand.length - 1] : null;
+
+    payload = {
+      mode: "实战练习",
+      exported_at: tsDisplay,
+      model: gState.model_tag,
+      game_mode: gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场",
+      round: {
+        label: gState.round_label,
+        honba: gState.honba,
+        kyotaku: gState.kyotaku,
+        live_left: gState.live_left,
+        dora_markers: gState.dora_markers,
+        dora_tiles: gState.dora_tiles,
+        last_actor: gState.last_actor >= 0 ? ["自家", "下家", "对家", "上家"][gState.last_actor] : null,
+        last_tile: gState.last_tile,
+      },
+      self: {
+        wind: gState.seat_winds[0],
+        is_oya: gState.oya === 0,
+        score: gState.scores[0],
+        riichi: !!gState.riichi_declared[0],
+        hand: closedHand,
+        drawn_tile: drawnTile,
+        melds: _formatMeldsCompact(gState.melds[0]),
+        shanten: gState.shanten,
+        waits: gState.waits || [],
+        at_furiten: !!gState.at_furiten,
+      },
+      players: _buildPlayersSummary(gState),
+      mortal_hint: gState.hint && gState.hint.available ? gState.hint.top : null,
+      replay: gState.replay || null,
+    };
+    filename = `mortal_实战_${gState.round_label}_${tsFile}.json`;
+  }
+
+  const jsonStr = JSON.stringify(payload, null, 2);
+  const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast(`📥 已导出：${filename}`);
+}
+
+function triggerImportJson() {
+  const inp = document.getElementById("jsonFileInput");
+  inp.value = "";
+  inp.click();
+}
+
+function _parseRiverCompact(arr) {
+  return (arr || []).map(item => {
+    if (item && typeof item === "object") {
+      return { pai: item.pai, tsumogiri: !!item.tsumogiri, riichi: !!item.riichi, called: !!item.called };
+    }
+    const s = String(item || "").trim();
+    const m = s.match(/^([^\(]+?)(?:\(([^)]+)\))?$/);
+    const pai = m ? m[1].trim() : s;
+    const tags = m && m[2] ? m[2].split(",").map(x => x.trim()) : [];
+    return {
+      pai,
+      tsumogiri: tags.includes("摸切"),
+      riichi: tags.includes("立直"),
+      called: tags.includes("被鸣"),
+    };
+  });
+}
+
+function _boardFromImportedJson(data) {
+  const r = data.round || {};
+  const sf = data.self || {};
+  const ps = data.players || [];
+  const posNames = ["自家", "下家", "对家", "上家"];
+  const oyaIdx = Math.max(0, ps.findIndex(p => p && p.is_oya));
+  const lastActorIdx = posNames.indexOf(r.last_actor);
+  const hand = Array.isArray(sf.hand) ? sf.hand.slice() : [];
+  const hasDrawn = !!sf.drawn_tile;
+  if (hasDrawn) hand.push(sf.drawn_tile);
+
+  return {
+    round_label: r.label || "东1局",
+    honba: r.honba || 0,
+    kyotaku: r.kyotaku || 0,
+    oya: oyaIdx,
+    seat_winds: [0, 1, 2, 3].map(i => (ps[i] && ps[i].wind) || "东"),
+    scores: [0, 1, 2, 3].map(i => (ps[i] && ps[i].score !== undefined) ? ps[i].score : 25000),
+    dora_markers: r.dora_markers || [],
+    dora_tiles: r.dora_tiles || [],
+    live_left: r.live_left !== undefined ? r.live_left : 0,
+    human_hand: hand,
+    has_drawn_gap: hasDrawn,
+    opp_hand_counts: [0, 1, 2, 3].map(i => (ps[i] && ps[i].hand_count !== undefined) ? ps[i].hand_count : 13),
+    melds: [0, 1, 2, 3].map(i => (ps[i] && ps[i].melds) || []),
+    discards: [0, 1, 2, 3].map(i => _parseRiverCompact(ps[i] && ps[i].discards)),
+    riichi_declared: [0, 1, 2, 3].map(i => !!(ps[i] && ps[i].riichi)),
+    last_actor: lastActorIdx,
+    last_tile: r.last_tile || null,
+    names: [0, 1, 2, 3].map(i => (ps[i] && (ps[i].name || ps[i].pos)) || posNames[i]),
+  };
+}
+
+async function importJsonFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+
+    if (data.mode === "一念之间" || Array.isArray(data.mortal_options)) {
+      const board = _boardFromImportedJson(data);
+      const rawOpts = data.mortal_options || [];
+      const letters = ["A", "B", "C", "D"];
+      const ranked = rawOpts.map((o, idx) => ({
+        rank: idx + 1,
+        action_idx: idx,
+        letter: o.letter || letters[idx] || String(idx + 1),
+        label: o.label || "",
+        pai: o.pai || null,
+        mjai_type: o.mjai_type || (o.pai ? "dahai" : "none"),
+        q: o.q,
+        rel_prob: o.rel_prob,
+        raw_prob: o.raw_prob,
+        q_diff: o.q_diff,
+        is_best: o.is_best !== undefined ? !!o.is_best : idx === 0,
+      }));
+      const options = ranked.slice().sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
+      const stageKey = data.stage_key || (String(data.stage || "").includes("前") ? "early" : (String(data.stage || "").includes("后") ? "late" : "mid"));
+
+      pzData = {
+        _imported: true,
+        imported_prev_choice: data.user_choice || null,
+        stage: stageKey,
+        stage_cn: `📂 复刻 · ${data.stage || "经典题"}`,
+        turn: (data.round && data.round.turn) || 0,
+        num_choices: options.length,
+        context_desc: data.context || "已导入经典抉择题目",
+        shanten: (data.self && data.self.shanten !== undefined) ? data.self.shanten : 0,
+        waits: (data.self && data.self.waits) || [],
+        at_furiten: !!(data.self && data.self.at_furiten),
+        board,
+        options,
+        ranked,
+        model_tag: data.model || modelTagStr,
+      };
+      pzAnsweredLetter = null;
+      switchTab("puzzle");
+      renderPuzzle();
+      showToast(`📂 已复刻题目：${board.round_label} 第 ${pzData.turn} 巡`);
+    } else if (data.mode === "实战练习") {
+      if (!data.replay || data.replay.seed === undefined) {
+        alert("该实战 JSON 缺少 replay 回放种子，请使用最新版导出的实战 JSON。");
+        return;
+      }
+      clearBotTimer();
+      const res = await fetch("/api/import_game", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data.replay),
+      });
+      if (!res.ok) {
+        throw new Error(await res.text());
+      }
+      gState = await res.json();
+      switchTab("play");
+      await afterStateUpdate();
+      showToast(`📂 已读档恢复实战：${gState.round_label}（可继续打牌）`);
+    } else {
+      alert("无法识别的 JSON 格式，请选择本网页导出的题目或实战 JSON。");
+    }
+  } catch (e) {
+    console.error(e);
+    alert("导入 JSON 失败：" + (e.message || e));
+  }
+}
+
+async function handleImportJson(event) {
+  const file = event.target.files && event.target.files[0];
+  try {
+    await importJsonFile(file);
+  } finally {
+    event.target.value = "";
+  }
+}
+
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => {
+  e.preventDefault();
+  dragDepth++;
+  document.getElementById("dropOverlay").classList.add("show");
+});
+window.addEventListener("dragover", (e) => { e.preventDefault(); });
+window.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) document.getElementById("dropOverlay").classList.remove("show");
+});
+window.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  document.getElementById("dropOverlay").classList.remove("show");
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (file) await importJsonFile(file);
+});
+
+function answerPuzzle(letter) {
+  if (!pzData || pzAnsweredLetter !== null) return;
+  const opt = pzData.options.find(o => o.letter === letter);
+  if (!opt) return;
+  pzAnsweredLetter = letter;
+  if (!pzData._imported) {
+    pzStats.total += 1;
+    const stBucket = pzStats.byStage[pzData.stage];
+    if (stBucket) stBucket.t += 1;
+    if (opt.is_best) {
+      pzStats.correct += 1;
+      pzStats.streak += 1;
+      if (pzStats.streak > pzStats.bestStreak) pzStats.bestStreak = pzStats.streak;
+      if (stBucket) stBucket.c += 1;
+    } else {
+      pzStats.streak = 0;
+    }
+    renderPuzzleStats();
+  }
+  renderPuzzle();
+}
+
+document.addEventListener("keydown", (e) => {
+  if (activeTab !== "puzzle" || !pzData) return;
+  const k = e.key.toUpperCase();
+  if (pzAnsweredLetter === null) {
+    const map = { "1": "A", "2": "B", "3": "C", "4": "D", "A": "A", "B": "B", "C": "C", "D": "D" };
+    if (map[k]) {
+      e.preventDefault();
+      answerPuzzle(map[k]);
+    }
+  } else if (e.key === " " || e.key === "Enter") {
+    e.preventDefault();
+    loadPuzzle();
+  }
+});
+
+initSelectors();
+fetchState();
+switchTab("puzzle");
+</script>
+</body>
+</html>

@@ -1,0 +1,196 @@
+from typing import Any, Dict, List
+
+from mortal_engine import mjai_to_deaka
+
+WIND_CN = ["东", "南", "西", "北"]
+BAKAZE_MAP = {"E": "东", "S": "南", "W": "西", "N": "北"}
+
+
+def dora_from_marker(marker: str) -> str:
+    d = mjai_to_deaka(marker)
+    if d in ("E", "S", "W", "N"):
+        order = ["E", "S", "W", "N"]
+        return order[(order.index(d) + 1) % 4]
+    if d in ("P", "F", "C"):
+        order = ["P", "F", "C"]
+        return order[(order.index(d) + 1) % 3]
+    num = int(d[0])
+    suit = d[1]
+    return f"{(num % 9) + 1}{suit}"
+
+
+def sort_tile_key(pai: str):
+    d = mjai_to_deaka(pai)
+    if d in ("E", "S", "W", "N", "P", "F", "C"):
+        return (3, ["E", "S", "W", "N", "P", "F", "C"].index(d), 0)
+    suit_idx = {"m": 0, "p": 1, "s": 2}[d[1]]
+    num = int(d[0])
+    is_red = 0 if pai.endswith("r") else 1
+    return (suit_idx, num, is_red)
+
+
+def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
+    """Reconstruct exact hands, melds, discards, dora, and last tile from a kyoku's MJAI log."""
+    hands: List[List[str]] = [[], [], [], []]
+    melds: List[List[dict]] = [[], [], [], []]
+    discards: List[List[dict]] = [[], [], [], []]
+    riichi_idx: List[int] = [-1, -1, -1, -1]
+    riichi_declared = [False, False, False, False]
+    dora_markers: List[str] = []
+    bakaze = "E"
+    kyoku = 1
+    honba = 0
+    kyotaku = 0
+    oya = 0
+    scores = [25000, 25000, 25000, 25000]
+    live_left = 70
+    last_actor = -1
+    last_tile = None
+    last_drawn: List[Any] = [None, None, None, None]
+    reach_pending = [False, False, False, False]
+
+    def remove_tile(seat: int, pai: str):
+        if pai in hands[seat]:
+            hands[seat].remove(pai)
+        else:
+            d = mjai_to_deaka(pai)
+            for i, x in enumerate(hands[seat]):
+                if mjai_to_deaka(x) == d:
+                    hands[seat].pop(i)
+                    break
+
+    for ev in kyoku_events:
+        t = ev.get("type")
+        if t == "start_kyoku":
+            bakaze = ev.get("bakaze", "E")
+            kyoku = ev.get("kyoku", 1)
+            honba = ev.get("honba", 0)
+            kyotaku = ev.get("kyotaku", 0)
+            oya = ev.get("oya", 0)
+            scores = list(ev.get("scores", [25000] * 4))
+            dora_markers = [ev.get("dora_marker", "1m")]
+            hands = [list(h) for h in ev.get("tehais", [[], [], [], []])]
+            live_left = 70
+        elif t == "tsumo":
+            a = ev["actor"]
+            p = ev["pai"]
+            hands[a].append(p)
+            last_drawn[a] = p
+            live_left = max(0, live_left - 1)
+            last_actor = a
+            last_tile = p
+        elif t == "dahai":
+            a = ev["actor"]
+            p = ev["pai"]
+            tsumogiri = bool(ev.get("tsumogiri", False))
+            remove_tile(a, p)
+            last_drawn[a] = None
+            is_r_decl = reach_pending[a]
+            if is_r_decl:
+                riichi_idx[a] = len(discards[a])
+                reach_pending[a] = False
+            discards[a].append({"pai": p, "tsumogiri": tsumogiri, "riichi": is_r_decl, "called": False})
+            last_actor = a
+            last_tile = p
+        elif t == "reach":
+            a = ev["actor"]
+            reach_pending[a] = True
+            riichi_declared[a] = True
+        elif t == "reach_accepted":
+            a = ev["actor"]
+            scores[a] -= 1000
+            kyotaku += 1
+        elif t in ("pon", "chi", "daiminkan"):
+            a = ev["actor"]
+            target = ev.get("target", -1)
+            pai = ev["pai"]
+            consumed = ev.get("consumed", [])
+            for c in consumed:
+                remove_tile(a, c)
+            if 0 <= target < 4 and discards[target]:
+                discards[target][-1]["called"] = True
+            tiles_all = sorted([pai] + list(consumed), key=sort_tile_key)
+            melds[a].append({"type": t, "tiles": tiles_all, "called": pai, "from": target})
+            last_actor = a
+            last_tile = pai
+        elif t == "ankan":
+            a = ev["actor"]
+            consumed = ev.get("consumed", [])
+            for c in consumed:
+                remove_tile(a, c)
+            melds[a].append({"type": "ankan", "tiles": sorted(list(consumed), key=sort_tile_key)})
+        elif t == "kakan":
+            a = ev["actor"]
+            pai = ev["pai"]
+            remove_tile(a, pai)
+            d = mjai_to_deaka(pai)
+            updated = False
+            for m in melds[a]:
+                if m["type"] == "pon" and mjai_to_deaka(m["tiles"][0]) == d:
+                    m["type"] = "kakan"
+                    m["tiles"] = sorted(m["tiles"] + [pai], key=sort_tile_key)
+                    updated = True
+                    break
+            if not updated:
+                melds[a].append({"type": "kakan", "tiles": [pai] * 4})
+        elif t == "dora":
+            dora_markers.append(ev["dora_marker"])
+
+    return {
+        "bakaze": bakaze,
+        "bakaze_cn": BAKAZE_MAP.get(bakaze, "东"),
+        "kyoku": kyoku,
+        "honba": honba,
+        "kyotaku": kyotaku,
+        "oya": oya,
+        "scores": scores,
+        "dora_markers": dora_markers,
+        "dora_tiles": [dora_from_marker(m) for m in dora_markers],
+        "live_left": live_left,
+        "hands": hands,
+        "melds": melds,
+        "discards": discards,
+        "riichi_declared": riichi_declared,
+        "last_actor": last_actor,
+        "last_tile": last_tile,
+        "last_drawn": last_drawn,
+    }
+
+
+def rotate_kyoku_state(snap: Dict[str, Any], pov_seat: int) -> Dict[str, Any]:
+    """Rotate a reconstructed kyoku state so pov_seat becomes seat 0 (bottom)."""
+    order = [(pov_seat + i) % 4 for i in range(4)]
+    rot_oya = (snap["oya"] - pov_seat) % 4
+    rot_last_actor = (snap["last_actor"] - pov_seat) % 4 if snap["last_actor"] >= 0 else -1
+
+    my_hand = list(snap["hands"][pov_seat])
+    drawn = snap["last_drawn"][pov_seat]
+    if drawn and drawn in my_hand:
+        my_hand.remove(drawn)
+        my_hand.sort(key=sort_tile_key)
+        my_hand.append(drawn)
+        has_drawn_gap = True
+    else:
+        my_hand.sort(key=sort_tile_key)
+        has_drawn_gap = False
+
+    return {
+        "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局",
+        "honba": snap["honba"],
+        "kyotaku": snap["kyotaku"],
+        "oya": rot_oya,
+        "seat_winds": [WIND_CN[(i - rot_oya) % 4] for i in range(4)],
+        "scores": [snap["scores"][s] for s in order],
+        "dora_markers": snap["dora_markers"],
+        "dora_tiles": snap["dora_tiles"],
+        "live_left": snap["live_left"],
+        "human_hand": my_hand,
+        "has_drawn_gap": has_drawn_gap,
+        "opp_hand_counts": [len(snap["hands"][s]) for s in order],
+        "melds": [snap["melds"][s] for s in order],
+        "discards": [snap["discards"][s] for s in order],
+        "riichi_declared": [snap["riichi_declared"][s] for s in order],
+        "last_actor": rot_last_actor,
+        "last_tile": snap["last_tile"],
+        "names": ["你 (视角)", "下家", "对家", "上家"],
+    }
