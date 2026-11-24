@@ -343,7 +343,7 @@ class PuzzleBank:
         for i, opt in enumerate(shuffled):
             opt["letter"] = letters[i]
 
-        stage_cn = {"early": "前期 (1~5巡)", "mid": "中期 (6~10巡)", "late": "后期 (11巡+/立直对攻)"}[picked["stage"]]
+        stage_cn = {"early": "序盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "终盘 (11巡+/押引)"}[picked["stage"]]
         context_desc = _describe_context(board, picked["shanten"], cands, picked["turn"])
         puzzle_id = uuid.uuid4().hex[:12]
 

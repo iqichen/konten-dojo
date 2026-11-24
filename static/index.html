@@ -600,9 +600,9 @@
   <!-- Puzzle Mode Controls -->
   <div id="puzzleControls" style="display:none;align-items:center;gap:14px;flex-wrap:nowrap;flex:1;">
     <div class="seg-group" id="stageGroup">
-      <button class="seg-btn" data-stage="early" onclick="setPuzzleStage('early')">前期 (1~5巡)</button>
-      <button class="seg-btn active amber" data-stage="mid" onclick="setPuzzleStage('mid')">中期 (6~10巡)</button>
-      <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">后期 (11巡+/押引)</button>
+      <button class="seg-btn" data-stage="early" onclick="setPuzzleStage('early')">序盘 (1~5巡)</button>
+      <button class="seg-btn active amber" data-stage="mid" onclick="setPuzzleStage('mid')">中盘 (6~10巡)</button>
+      <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">终盘 (11巡+/押引)</button>
     </div>
     <div class="seg-group" id="choiceGroup">
       <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
@@ -981,23 +981,23 @@ function render() {
   // Render action buttons (win / riichi / call / pass)
   const bar = document.getElementById("actionBar");
   if (gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
-    bar.innerHTML = `<span style="font-size:12px;color:#7dd3fc;">⏳ 对手出牌中...</span>`;
+    bar.innerHTML = `<span style="font-size:12px;color:#7dd3fc;">⏳ 他家思考中...</span>`;
   } else if (nonDiscard.length === 0) {
     bar.innerHTML = Object.keys(discardMap).length > 0
-      ? `<span style="font-size:12px;color:#99c7b7;">轮到你出牌 —— 点击下方手牌切出</span>`
+      ? `<span style="font-size:12px;color:#99c7b7;">轮到你切牌 —— 点击下方手牌</span>`
       : "";
   } else {
     bar.innerHTML = nonDiscard.map(a => {
       let cls = "act-btn ", label = a.kind;
-      if (a.kind === "tsumo") { cls += "win"; label = "🎉 自摸和了"; }
-      else if (a.kind === "ron") { cls += "win"; label = "🔥 荣和！"; }
+      if (a.kind === "tsumo") { cls += "win"; label = "🎉 自摸"; }
+      else if (a.kind === "ron") { cls += "win"; label = "🔥 荣和"; }
       else if (a.kind === "riichi") { cls += "riichi"; label = "⚡ 立直"; }
       else if (a.kind === "pon") { cls += "call"; label = `碰 ${a.tile}`; }
       else if (a.kind === "chi") { cls += "call"; label = `吃 (${a.consume.join("+")})`; }
       else if (a.kind === "ankan") { cls += "call"; label = `暗杠 ${a.consume[0] || ""}`; }
       else if (a.kind === "kakan") { cls += "call"; label = `加杠 ${a.tile || ""}`; }
       else if (a.kind === "daiminkan") { cls += "call"; label = `大明杠 ${a.tile || ""}`; }
-      else if (a.kind === "kyushu") { cls += "pass"; label = "九种九牌流局"; }
+      else if (a.kind === "kyushu") { cls += "pass"; label = "九种九牌"; }
       else if (a.kind === "pass") { cls += "pass"; label = "跳过"; }
       return `<button class="${cls}" onclick="doAction(${a.idx})">${label}</button>`;
     }).join("");
@@ -1357,7 +1357,7 @@ function renderPuzzleStats() {
     return `<div style="display:flex;justify-content:space-between;"><span>${label}</span><span><b>${p}</b> <small style="color:#89aba0;">(${o.c}/${o.t})</small></span></div>`;
   };
   document.getElementById("pzStageStats").innerHTML =
-    row("early", "前期 (1~5巡)") + row("mid", "中期 (6~10巡)") + row("late", "后期 (11巡+/押引)") +
+    row("early", "序盘 (1~5巡)") + row("mid", "中盘 (6~10巡)") + row("late", "终盘 (11巡+/押引)") +
     `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;justify-content:space-between;">
       <span>最高连胜</span><b style="color:#f5c542;">${pzStats.bestStreak} 题</b>
     </div>`;
@@ -1508,32 +1508,32 @@ function renderPuzzle() {
         const dealCls = an.deal_in_rate >= 15 ? "m-deal" : "m-deal low";
         const ptsVal = an.robust_win_pts !== undefined ? an.robust_win_pts : (an.avg_win_pts || 0);
         const ptsCls = ptsVal > 0 ? "m-pts" : "m-deal low";
-        const ptsTxt = `<span title="去里宝/一发 + 满贯折算后的稳健胡牌打点">稳健点 <b class="${ptsCls}">${ptsVal}</b></span>`;
+        const ptsTxt = `<span title="去里宝/一发 + 满贯折算后的稳健胡牌打点">打点 <b class="${ptsCls}">${ptsVal}</b></span>`;
         let evTxt = "";
         if (an.robust_ev !== undefined && an.robust_ev !== null) {
           const evSign = an.robust_ev > 0 ? "+" : "";
           const evColor = an.robust_ev > 0 ? "#4ade80" : (an.robust_ev < 0 ? "#f87171" : "#cbd5e1");
-          evTxt = `<span title="去里宝/一发 + 满贯软封顶折算后的综合净期望">EV <b style="color:${evColor};">${evSign}${an.robust_ev}</b></span>`;
+          evTxt = `<span title="去里宝/一发 + 满贯软封顶折算后的局收支期望">收支 <b style="color:${evColor};">${evSign}${an.robust_ev}</b></span>`;
         }
         let chips = "";
         if (an.is_fold) {
-          chips = `<span class="yaku-chip fold">🛡️ 防守 / 弃和路线</span>`;
+          chips = `<span class="yaku-chip fold">🛡️ 弃和 / 兜牌</span>`;
         } else {
           if (an.top_yaku && an.top_yaku.length > 0) {
             chips += an.top_yaku.map(y => `<span class="yaku-chip">${y.name} ${y.pct}%</span>`).join("");
           } else if (an.win_rate === 0) {
-            chips += `<span class="yaku-chip fold">低和率 / 过渡手</span>`;
+            chips += `<span class="yaku-chip fold">🛡️ 兜牌 / 过渡</span>`;
           }
           if (an.call_rate >= 25) {
-            chips += `<span class="yaku-chip call">副露倾向 ${Math.round(an.call_rate)}%</span>`;
+            chips += `<span class="yaku-chip call">副露 ${Math.round(an.call_rate)}%</span>`;
           }
         }
         intentHtml = `<div class="intent-box">
           <div class="intent-metrics">
+            ${evTxt}
             <span>和 <b class="m-win">${an.win_rate}%</b></span>
             <span>铳 <b class="${dealCls}">${an.deal_in_rate}%</b></span>
             ${ptsTxt}
-            ${evTxt}
             ${ukeTag}
           </div>
           ${chips ? `<div class="yaku-row">${chips}</div>` : ""}
