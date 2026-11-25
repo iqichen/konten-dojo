@@ -760,8 +760,8 @@
       <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">终盘 (11巡+/押引)</button>
     </div>
     <div class="seg-group" id="choiceGroup">
-      <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
-      <button class="seg-btn active" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
+      <button class="seg-btn active" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
+      <button class="seg-btn" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
       <button class="seg-btn" data-n="6" onclick="setPuzzleChoices(6)" title="从 6 张候选牌里同时找出最优切 (#1) 与最差恶手 (#5/#6 均可)">6 选优劣</button>
     </div>
     <button class="primary" id="genPuzzleBtn" onclick="loadPuzzle()">🎲 下一题</button>
@@ -1523,7 +1523,7 @@ async function askHint() {
 /* ==================== 一念之间 (Puzzle Mode) ==================== */
 let activeTab = "play";
 let pzStage = "mid";
-let pzNumChoices = 4;
+let pzNumChoices = 2;
 let pzData = null;
 let pzBestPick = null;
 let pzWorstPick = null;

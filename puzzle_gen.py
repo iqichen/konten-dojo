@@ -46,10 +46,11 @@ class PuzzleBank:
         self.pool: Dict[str, List[dict]] = {"early": [], "mid": [], "late": []}
 
         # Background worker state: analyzes current puzzle first, then prepares ONLY 1 next puzzle
+        # Pre-warm the default landing puzzle ("mid", 2-choice) immediately on startup!
         self._worker_cv = threading.Condition()
         self._worker_started = False
         self._pending_jobs: List[dict] = []
-        self._prefetch_target: Optional[Tuple[str, int]] = None
+        self._prefetch_target: Optional[Tuple[str, int]] = ("mid", 2)
         self._next_ready: Dict[Tuple[str, int], dict] = {}
         self._analyses: Dict[str, Dict[str, Any]] = {}
         self._analysis_order: List[str] = []
@@ -198,95 +199,125 @@ class PuzzleBank:
         diff = round(rels[0] - rels[1], 1)
         return 10.0 < diff < 25.0
 
-    def _rollout_one_round(
+    def _rollout_batch_rounds(
         self,
         target_stage: Optional[str] = None,
-        target_n: int = 3,
+        target_n: int = 2,
+        n_rounds: int = 8,
     ) -> List[tuple]:
-        """Play 1 fast round of 4xMortal with explicit seed & step log for full cross-mode replay."""
-        seed = random.randint(1, 2147483647)
+        """Play n_rounds (default 8) in parallel with batched Mortal v3 inference (~8-10x faster on CPU)
+        and full replay step tracking for cross-mode import.
+        """
         game_mode = "4p-red-half"
-        env = riichienv.RiichiEnv(game_mode=game_mode, seed=seed)
-        obs_map = env.reset()
-        states = [libriichi.state.PlayerState(i) for i in range(4)]
-        step_id = 0
-        synced_step = [-1, -1, -1, -1]
-        kyoku_start = 0
-        replay_steps: List[Dict[str, int]] = []
+        rounds = []
+        for _ in range(n_rounds):
+            seed = random.randint(1, 2147483647)
+            env = riichienv.RiichiEnv(game_mode=game_mode, seed=seed)
+            obs_map = env.reset()
+            rounds.append({
+                "seed": seed,
+                "env": env,
+                "obs_map": obs_map,
+                "states": [libriichi.state.PlayerState(i) for i in range(4)],
+                "step_id": 0,
+                "synced_step": [-1, -1, -1, -1],
+                "kyoku_start": 0,
+                "replay_steps": [],
+                "done": False,
+            })
 
         collected: List[tuple] = []
-        steps = 0
         max_steps = 110 if target_stage != "early" else 42
+        found_target = False
 
-        while not env.done() and steps < max_steps:
-            steps += 1
-            log = env.mjai_log
-            if any(ev.get("type") in ("hora", "ryukyoku", "end_kyoku") for ev in log[kyoku_start:]):
+        for _ in range(max_steps):
+            active = [r for r in rounds if not r["done"]]
+            if not active or found_target:
                 break
-            for idx_l, ev in enumerate(log):
-                if ev.get("type") == "start_kyoku":
-                    kyoku_start = idx_l
 
-            actions = {}
-            found_target = False
-            for p, obs in obs_map.items():
-                if synced_step[p] != step_id:
-                    for ev_str in obs.new_events():
-                        states[p].update(ev_str)
-                    synced_step[p] = step_id
+            batch_items = []
+            batch_refs = []  # (idx_in_active, p, obs)
+            step_actions = [{} for _ in active]
 
-                res = self.model.evaluate_state(states[p], p, "saint" if p % 2 == 1 else "konten")
-                actions[p] = match_mjai_to_legal(obs, res["mjai"])
+            for ri, r in enumerate(active):
+                log = r["env"].mjai_log
+                if any(ev.get("type") in ("hora", "ryukyoku", "end_kyoku") for ev in log[r["kyoku_start"]:]):
+                    r["done"] = True
+                    continue
+                for idx_l in range(r["kyoku_start"], len(log)):
+                    if log[idx_l].get("type") == "start_kyoku":
+                        r["kyoku_start"] = idx_l
 
-                if res["num_legal"] >= 2 and res["greedy_idx"] != 43:
-                    all_cands = res.get("candidates") or res["top"]
-                    if len(all_cands) >= 2:
-                        ok_any = any(
-                            self._matches_window(all_cands, k)
-                            for k in (2, 4, 6)
+                for p, obs in r["obs_map"].items():
+                    if r["synced_step"][p] != r["step_id"]:
+                        for ev_str in obs.new_events():
+                            r["states"][p].update(ev_str)
+                        r["synced_step"][p] = r["step_id"]
+                    legal = obs.legal_actions()
+                    if not legal:
+                        continue
+                    if len(legal) == 1:
+                        step_actions[ri][p] = legal[0]
+                        continue
+                    diff = "saint" if p % 2 == 1 else "konten"
+                    batch_items.append((r["states"][p], p, diff))
+                    batch_refs.append((ri, p, obs))
+
+            if batch_items:
+                batch_res = self.model.evaluate_batch(batch_items, return_full=True)
+                for (ri, p, obs), res in zip(batch_refs, batch_res):
+                    r = active[ri]
+                    step_actions[ri][p] = match_mjai_to_legal(obs, res["mjai"])
+                    all_cands = res["candidates"]
+                    if len(all_cands) >= 2 and any(self._matches_window(all_cands, k) for k in (2, 4, 6)):
+                        turn = int(r["states"][p].at_turn) + 1
+                        kyoku_slice = list(r["env"].mjai_log[r["kyoku_start"]:])
+                        any_opp_r = any(
+                            ev.get("type") == "reach" and ev.get("actor") != p
+                            for ev in kyoku_slice
                         )
-                        if ok_any:
-                            turn = int(states[p].at_turn) + 1
-                            kyoku_slice = list(log[kyoku_start:])
-                            any_opp_r = any(
-                                ev.get("type") == "reach" and ev.get("actor") != p
-                                for ev in kyoku_slice
-                            )
-                            st_key = self._classify_stage(turn, any_opp_r)
-                            board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
-                            sh = int(states[p].shanten)
-                            waits = [TILE_NAMES_37[i] for i, w in enumerate(list(states[p].waits)) if w]
-                            collected.append((
-                                st_key,
-                                {
-                                    "stage": st_key,
-                                    "turn": turn,
-                                    "shanten": sh,
-                                    "waits": waits,
-                                    "at_furiten": bool(states[p].at_furiten),
-                                    "board": board,
-                                    "valid_cands": all_cands[:6],
-                                    "env_snap": env.clone(),
-                                    "kyoku_events": kyoku_slice,
+                        st_key = self._classify_stage(turn, any_opp_r)
+                        board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
+                        sh = int(r["states"][p].shanten)
+                        waits = [TILE_NAMES_37[i] for i, w in enumerate(list(r["states"][p].waits)) if w]
+                        collected.append((
+                            st_key,
+                            {
+                                "stage": st_key,
+                                "turn": turn,
+                                "shanten": sh,
+                                "waits": waits,
+                                "at_furiten": bool(r["states"][p].at_furiten),
+                                "board": board,
+                                "valid_cands": all_cands[:6],
+                                "env_snap": r["env"].clone(),
+                                "kyoku_events": kyoku_slice,
+                                "pov_seat": p,
+                                "replay": {
+                                    "seed": r["seed"],
+                                    "game_mode": game_mode,
+                                    "difficulties": ["saint", "saint", "saint"],
                                     "pov_seat": p,
-                                    "replay": {
-                                        "seed": seed,
-                                        "game_mode": game_mode,
-                                        "difficulties": ["saint", "saint", "saint"],
-                                        "pov_seat": p,
-                                        "steps": list(replay_steps),
-                                    },
+                                    "steps": list(r["replay_steps"]),
                                 },
-                            ))
-                            if target_stage == st_key and self._matches_window(all_cands, target_n):
-                                found_target = True
+                            },
+                        ))
+                        if target_stage == st_key and self._matches_window(all_cands, target_n):
+                            found_target = True
 
-            step_rec = {str(p): find_legal_idx(obs_map[p], act) for p, act in actions.items() if p in obs_map}
-            replay_steps.append(step_rec)
-            obs_map = env.step(actions)
-            step_id += 1
-            if found_target:
-                break
+            for ri, r in enumerate(active):
+                if r["done"]:
+                    continue
+                acts = step_actions[ri]
+                if not acts:
+                    r["done"] = True
+                    continue
+                step_rec = {str(p): find_legal_idx(r["obs_map"][p], act) for p, act in acts.items() if p in r["obs_map"]}
+                r["replay_steps"].append(step_rec)
+                r["obs_map"] = r["env"].step(acts)
+                r["step_id"] += 1
+                if r["env"].done():
+                    r["done"] = True
 
         return collected
 
@@ -396,15 +427,16 @@ class PuzzleBank:
 
     def _build_one_puzzle(self, stage: str, num_choices: int) -> Tuple[dict, dict]:
         picked = None
-        max_attempts = 45 if num_choices == 6 else 30
-        for attempt in range(max_attempts):
+        max_batches = 8 if num_choices == 6 else 5
+        for attempt in range(max_batches):
             with self.lock:
                 picked = self._pop_matching(stage, num_choices)
             if picked is not None:
                 break
-            collected = self._rollout_one_round(
-                target_stage=None if attempt >= 10 else stage,
+            collected = self._rollout_batch_rounds(
+                target_stage=stage,
                 target_n=num_choices,
+                n_rounds=8,
             )
             if collected:
                 with self.lock:
@@ -508,7 +540,7 @@ class PuzzleBank:
             self._worker_cv.notify()
         return pz_obj
 
-    def get_puzzle(self, stage: str = "mid", num_choices: int = 4) -> dict:
+    def get_puzzle(self, stage: str = "mid", num_choices: int = 2) -> dict:
         stage = stage if stage in ("early", "mid", "late") else "mid"
         n_int = int(num_choices)
         num_choices = 6 if n_int >= 6 else (4 if n_int >= 4 else 2)

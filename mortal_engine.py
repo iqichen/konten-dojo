@@ -306,10 +306,12 @@ class MortalModel:
             "candidates": candidates,
         }
 
-    def evaluate_batch(self, items: List[tuple]) -> List[dict]:
-        """Fast batched inference for rollout simulations.
+    def evaluate_batch(self, items: List[tuple], return_full: bool = False) -> List[dict]:
+        """Fast batched inference for rollout simulations and batched puzzle generation.
 
-        Each item is (state, actor, difficulty). Returns list of chosen MJAI action dicts.
+        Each item is (state, actor, difficulty).
+        When return_full=False (default), returns list of chosen MJAI action dicts.
+        When return_full=True, returns list of dicts with mjai, greedy_idx, num_legal, and sorted candidates.
         """
         if not items:
             return []
@@ -331,6 +333,10 @@ class MortalModel:
             phi = self.brain(obs_t)
             q_out = self.dqn(phi, mask_t)
             greedy_all = q_out.argmax(dim=-1).tolist()
+            if return_full:
+                disp_logits = (q_out / 0.65).masked_fill(~mask_t, -torch.inf)
+                disp_probs_all = torch.softmax(disp_logits, dim=-1).tolist()
+                q_all_list = q_out.tolist()
 
             results = []
             for i, (state, actor, difficulty) in enumerate(meta):
@@ -345,7 +351,7 @@ class MortalModel:
                     chosen_idx = greedy_idx
 
                 kan_tile_idx = None
-                if chosen_idx == 42:
+                if chosen_idx == 42 or (return_full and bool(mask_np[i][42])):
                     cans = state.last_cans
                     if (cans.can_ankan or cans.can_kakan) and (
                         len(state.ankan_candidates()) + len(state.kakan_candidates()) > 1
@@ -355,7 +361,31 @@ class MortalModel:
                         k_mask = torch.as_tensor(np.expand_dims(km, axis=0), device=self.device)
                         k_q = self.dqn(self.brain(k_obs), k_mask)[0]
                         kan_tile_idx = int(k_q.argmax(-1).item())
-                results.append(action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx))
+                chosen_mjai = action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx)
+                if not return_full:
+                    results.append(chosen_mjai)
+                else:
+                    cands = []
+                    if num_legal >= 2 and greedy_idx != 43:
+                        ql = q_all_list[i]
+                        pl = disp_probs_all[i]
+                        m_row = mask_np[i]
+                        for idx in range(46):
+                            if m_row[idx]:
+                                cands.append({
+                                    "idx": idx,
+                                    "label": action_idx_to_label(idx, state),
+                                    "mjai": action_idx_to_mjai(idx, state, actor, kan_tile_idx),
+                                    "q": round(float(ql[idx]), 3),
+                                    "prob": round(float(pl[idx]) * 100, 1),
+                                })
+                        cands.sort(key=lambda x: -x["q"])
+                    results.append({
+                        "mjai": chosen_mjai,
+                        "greedy_idx": greedy_idx,
+                        "num_legal": num_legal,
+                        "candidates": cands,
+                    })
         return results
 
 
