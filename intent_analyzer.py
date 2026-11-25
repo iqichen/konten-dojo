@@ -1,3 +1,4 @@
+import copy
 import json
 import random
 from collections import Counter
@@ -151,6 +152,137 @@ def _build_states_from_events(kyoku_events: List[dict]) -> List[Any]:
     return states
 
 
+def _tid_to_mjai(tid: int) -> str:
+    t34 = tid // 4
+    off = tid % 4
+    if t34 == 4 and off == 0:
+        return "5mr"
+    if t34 == 13 and off == 0:
+        return "5pr"
+    if t34 == 22 and off == 0:
+        return "5sr"
+    return TILE_NAMES_37[t34]
+
+
+def _is_non_furiten_tenpai(hand_tids: List[int], disc_t34: set) -> bool:
+    """Verify a 0-shanten hand has no winning wait in the player's own discards."""
+    if int(riichienv.calculate_shanten(hand_tids)) != 0:
+        return False
+    used = Counter(t // 4 for t in hand_tids)
+    for t34 in disc_t34:
+        if used[t34] >= 4:
+            continue
+        cand_tid = t34 * 4 + min(3, used[t34])
+        if int(riichienv.calculate_shanten(hand_tids + [cand_tid])) == -1:
+            return False
+    return True
+
+
+def _perturb_opponents_minimal(
+    base_env: riichienv.RiichiEnv,
+    base_events: List[dict],
+    pov_seat: int,
+    rng: random.Random,
+) -> Tuple[riichienv.RiichiEnv, List[dict]]:
+    """Minimalist, zero-yaku-bias hidden-hand perturbation:
+    - Each opponent swaps k in [1, min(L // 2, L - 4)] tiles (always keeps >=50% and >=4 original tiles).
+    - Uniform constraints: exact same shanten (new_sh == orig_sh), never inject own river discards,
+      and already-riichi opponents stay non-furiten tenpai. Lossless fallback to original hand.
+    """
+    env = base_env.clone()
+    dora_set = set(env.dora_indicators)
+    wall = list(env.wall)
+    mutable_idxs = [i for i, tid in enumerate(wall) if tid not in dora_set]
+
+    opp_seats = [p for p in range(4) if p != pov_seat]
+    old_hands = {p: list(env.hands[p]) for p in opp_seats}
+    pool = [wall[i] for i in mutable_idxs]
+    rng.shuffle(pool)
+
+    new_hands: Dict[int, List[int]] = {}
+    for p in opp_seats:
+        hand = old_hands[p]
+        L = len(hand)
+        max_swap = max(0, min(L // 2, L - 4))
+        if max_swap <= 0:
+            new_hands[p] = list(hand)
+            continue
+
+        orig_sh = int(riichienv.calculate_shanten(hand))
+        is_riichi = bool(env.riichi_declared[p])
+        disc_t34 = {tid // 4 for tid in env.discards[p]}
+        k = rng.randint(1, max_swap)
+
+        drop_idxs = set(rng.sample(range(L), k))
+        kept = [hand[i] for i in range(L) if i not in drop_idxs]
+        dropped = [hand[i] for i in range(L) if i in drop_idxs]
+        old_t34_sorted = sorted(t // 4 for t in hand)
+
+        cand_pool = [t for t in pool if (t // 4) not in disc_t34]
+        picked_add = None
+        if len(cand_pool) >= k:
+            max_tries = 150 if (orig_sh == 0 or is_riichi) else 65
+            for _ in range(max_tries):
+                cand_add = rng.sample(cand_pool, k)
+                cand_hand = kept + cand_add
+                if sorted(t // 4 for t in cand_hand) == old_t34_sorted:
+                    continue
+                if is_riichi:
+                    if _is_non_furiten_tenpai(cand_hand, disc_t34):
+                        picked_add = cand_add
+                        break
+                else:
+                    if int(riichienv.calculate_shanten(cand_hand)) == orig_sh:
+                        picked_add = cand_add
+                        break
+
+        if picked_add is not None:
+            for tid in picked_add:
+                pool.remove(tid)
+            pool.extend(dropped)
+            new_hands[p] = sorted(kept + picked_add)
+        else:
+            new_hands[p] = list(hand)
+
+    rng.shuffle(pool)
+    hands_list = [list(env.hands[p]) for p in range(4)]
+    for p in opp_seats:
+        hands_list[p] = new_hands[p]
+    env.hands = hands_list
+    for wi, tid in zip(mutable_idxs, pool):
+        wall[wi] = tid
+    env.wall = wall
+
+    mod_events = copy.deepcopy(base_events)
+    for p in opp_seats:
+        if new_hands[p] == old_hands[p]:
+            continue
+        old_mjai = Counter(_tid_to_mjai(t) for t in old_hands[p])
+        repl_queue = [_tid_to_mjai(t) for t in new_hands[p]]
+        r_idx = 0
+        for ev in reversed(mod_events):
+            if r_idx >= len(repl_queue):
+                break
+            t = ev.get("type")
+            if t == "tsumo" and ev.get("actor") == p:
+                pai = ev["pai"]
+                if old_mjai[pai] > 0:
+                    old_mjai[pai] -= 1
+                    ev["pai"] = repl_queue[r_idx]
+                    r_idx += 1
+            elif t == "start_kyoku":
+                teh = ev["tehais"][p]
+                for i in range(len(teh) - 1, -1, -1):
+                    if r_idx >= len(repl_queue):
+                        break
+                    pai = teh[i]
+                    if old_mjai[pai] > 0:
+                        old_mjai[pai] -= 1
+                        teh[i] = repl_queue[r_idx]
+                        r_idx += 1
+    return env, mod_events
+
+
 def _shuffle_remaining_wall(base_env: riichienv.RiichiEnv, rng: random.Random) -> riichienv.RiichiEnv:
     """Clone base_env, keep all 4 players' REAL current hands intact, and shuffle ONLY
     the remaining unseen wall & hidden dead-wall tiles (excluding revealed dora indicators).
@@ -259,7 +391,9 @@ def analyze_puzzle_options(
             "yaku_cnt": Counter(),
         }
 
-    chunk_size = 25
+    # 30% original hidden hands + 70% minimalist same-shanten perturbed worlds (CRN across all options)
+    n_orig = max(1, int(round(n_rollouts * 0.30)))
+    chunk_size = max(10, min(25, 90 // max(1, len(ranked_options))))
     max_ticks = 95
 
     for start_r in range(0, n_rollouts, chunk_size):
@@ -267,11 +401,15 @@ def analyze_puzzle_options(
         games = []
         for r in range(start_r, end_r):
             rng_r = random.Random(base_seed + r * 7919)
-            det_env = _shuffle_remaining_wall(base_env, rng_r)
-            # Keep real opponent hands intact and share the exact same shuffled wall across all options (CRN!)
+            if r < n_orig:
+                det_env = _shuffle_remaining_wall(base_env, rng_r)
+                world_events = kyoku_events
+            else:
+                det_env, world_events = _perturb_opponents_minimal(base_env, kyoku_events, pov_seat, rng_r)
+            # Share the exact same world (hands + shuffled wall) across all options (Common Random Numbers)
             for opt_i, opt in enumerate(ranked_options):
                 g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
-                g_states = _build_states_from_events(kyoku_events)
+                g_states = _build_states_from_events(world_events)
 
                 obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
                 if pov_seat not in obs_map:

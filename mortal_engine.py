@@ -303,6 +303,7 @@ class MortalModel:
             "num_legal": int(mask.sum()),
             "mjai": chosen_mjai,
             "top": candidates[:5],
+            "candidates": candidates,
         }
 
     def evaluate_batch(self, items: List[tuple]) -> List[dict]:

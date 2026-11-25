@@ -30,7 +30,15 @@ class PuzzleBank:
 
     POOL_CAP = 24
     ANALYSIS_CACHE_LIMIT = 20
-    N_ROLLOUTS = 50
+    ROLLOUTS_BY_CHOICES = {2: 50, 3: 45, 4: 40, 6: 30}
+
+    @classmethod
+    def _rollouts_for_choices(cls, n: int) -> int:
+        if n <= 2:
+            return 50
+        if n <= 4:
+            return 40
+        return 30
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -70,13 +78,14 @@ class PuzzleBank:
             return {"status": rec["status"], "data": rec["data"]}
 
     def _run_analysis(self, job_meta: dict) -> Dict[str, Any]:
+        n_rollouts = int(job_meta.get("n_rollouts") or self._rollouts_for_choices(len(job_meta["ranked"])))
         res = analyze_puzzle_options(
             job_meta["env_snap"],
             job_meta["kyoku_events"],
             job_meta["pov_seat"],
             job_meta["board"],
             job_meta["ranked"],
-            n_rollouts=self.N_ROLLOUTS,
+            n_rollouts=n_rollouts,
         )
         return {str(k): v for k, v in res.items()}
 
@@ -102,7 +111,8 @@ class PuzzleBank:
                 try:
                     str_res = self._run_analysis(job)
                     self._store_analysis(pid, "ready", str_res)
-                    print(f"[Mortal 推演] 当前题 {pid} 完成 ({time.time() - t0:.1f}s, {self.N_ROLLOUTS}盘/项)", flush=True)
+                    n_r = job.get("n_rollouts", 40)
+                    print(f"[Mortal 推演] 当前题 {pid} 完成 ({time.time() - t0:.1f}s, {n_r}盘/项)", flush=True)
                 except Exception as exc:
                     print(f"[Mortal 推演] 当前题 {pid} 失败: {exc}", flush=True)
                     self._store_analysis(pid, "error", {"error": str(exc)})
@@ -143,11 +153,18 @@ class PuzzleBank:
         return [round(100.0 * e / s_exp, 1) for e in exps]
 
     @classmethod
-    def _matches_window(cls, valid: List[dict], num_choices: int) -> bool:
-        if len(valid) < num_choices:
+    def _matches_window(cls, all_cands: List[dict], num_choices: int) -> bool:
+        if len(all_cands) < num_choices:
             return False
-        sub = valid[:num_choices]
-        if any(c["prob"] < 10.0 for c in sub):
+        sub = all_cands[:num_choices]
+        # Top-2 must always be genuine contenders (>=10% raw prob each)
+        if sub[0]["prob"] < 10.0 or sub[1]["prob"] < 10.0:
+            return False
+        # For 4-choice, require at least 3rd contender >= 6% so all options stay engaging
+        if num_choices == 4 and sub[2]["prob"] < 6.0:
+            return False
+        # Avoid ultra-fragmented outliers where shown options cover <75% (for 4/6-choice)
+        if num_choices >= 4 and sum(c["prob"] for c in sub) < 75.0:
             return False
         rels = cls._calc_rel_probs(sub)
         diff = round(rels[0] - rels[1], 1)
@@ -194,11 +211,11 @@ class PuzzleBank:
                 actions[p] = match_mjai_to_legal(obs, res["mjai"])
 
                 if res["num_legal"] >= 2 and res["greedy_idx"] != 43:
-                    valid = [c for c in res["top"] if c["prob"] >= 10.0]
-                    if len(valid) >= 2:
+                    all_cands = res.get("candidates") or res["top"]
+                    if len(all_cands) >= 2:
                         ok_any = any(
-                            self._matches_window(valid, k)
-                            for k in range(2, min(4, len(valid)) + 1)
+                            self._matches_window(all_cands, k)
+                            for k in (2, 4, 6)
                         )
                         if ok_any:
                             turn = int(states[p].at_turn) + 1
@@ -220,7 +237,7 @@ class PuzzleBank:
                                     "waits": waits,
                                     "at_furiten": bool(states[p].at_furiten),
                                     "board": board,
-                                    "valid_cands": valid,
+                                    "valid_cands": all_cands[:6],
                                     "env_snap": env.clone(),
                                     "kyoku_events": kyoku_slice,
                                     "pov_seat": p,
@@ -233,7 +250,7 @@ class PuzzleBank:
                                     },
                                 },
                             ))
-                            if target_stage == st_key and self._matches_window(valid, target_n):
+                            if target_stage == st_key and self._matches_window(all_cands, target_n):
                                 found_target = True
 
             step_rec = {str(p): find_legal_idx(obs_map[p], act) for p, act in actions.items() if p in obs_map}
@@ -280,6 +297,9 @@ class PuzzleBank:
     ) -> Tuple[dict, dict]:
         rel_probs = self._calc_rel_probs(cands)
         max_q = max(c["q"] for c in cands)
+        n_cands = len(cands)
+        is_best_worst = n_cands == 6
+        n_rollouts = self._rollouts_for_choices(n_cands)
 
         ranked = []
         for idx_r, (c, rp) in enumerate(zip(cands, rel_probs)):
@@ -301,12 +321,13 @@ class PuzzleBank:
                 "raw_prob": c["prob"],
                 "q_diff": round(c["q"] - max_q, 2),
                 "is_best": idx_r == 0,
+                "is_worst": is_best_worst and (idx_r >= n_cands - 2),
                 **uke,
             })
 
         shuffled = list(ranked)
         random.shuffle(shuffled)
-        letters = ["A", "B", "C", "D"]
+        letters = ["A", "B", "C", "D", "E", "F"]
         for i, opt in enumerate(shuffled):
             opt["letter"] = letters[i]
 
@@ -316,10 +337,12 @@ class PuzzleBank:
         pz_obj = {
             "puzzle_id": puzzle_id,
             "_imported": imported,
+            "mode": "best_worst" if is_best_worst else "single",
+            "n_rollouts": n_rollouts,
             "stage": stage,
             "stage_cn": stage_cn,
             "turn": turn,
-            "num_choices": len(shuffled),
+            "num_choices": n_cands,
             "shanten": shanten,
             "waits": waits,
             "at_furiten": at_furiten,
@@ -339,6 +362,7 @@ class PuzzleBank:
             "pov_seat": pov_seat,
             "board": board,
             "ranked": ranked,
+            "n_rollouts": n_rollouts,
         }
         return pz_obj, job_meta
 
@@ -407,16 +431,15 @@ class PuzzleBank:
             raise ValueError("该局面当前不是可操作回合，无法转为一念之间题目")
 
         res = self.model.evaluate_state(states[pov], pov, "konten")
-        top = res["top"]
-        if len(top) < 2:
+        all_cands = res.get("candidates") or res["top"]
+        if len(all_cands) < 2:
             raise ValueError("该回合仅有 1 个合法动作，无需抉择")
 
-        # Prefer contenders >= 5% (up to 4 choices), always keeping at least Top-2..3
-        strong = [c for c in top if c["prob"] >= 5.0]
-        if len(strong) >= 2:
-            cands = strong[: max(2, min(4, max_choices))]
+        target_k = 6 if max_choices >= 6 else (4 if max_choices >= 4 else 2)
+        if target_k == 6 and len(all_cands) >= 6:
+            cands = all_cands[:6]
         else:
-            cands = top[: max(2, min(len(top), max_choices))]
+            cands = all_cands[: max(2, min(len(all_cands), target_k))]
 
         kyoku_slice = list(env.mjai_log[kyoku_start:])
         turn = int(states[pov].at_turn) + 1
@@ -452,9 +475,10 @@ class PuzzleBank:
             self._worker_cv.notify()
         return pz_obj
 
-    def get_puzzle(self, stage: str = "mid", num_choices: int = 3) -> dict:
+    def get_puzzle(self, stage: str = "mid", num_choices: int = 4) -> dict:
         stage = stage if stage in ("early", "mid", "late") else "mid"
-        num_choices = max(2, min(4, int(num_choices)))
+        n_int = int(num_choices)
+        num_choices = 6 if n_int >= 6 else (4 if n_int >= 4 else 2)
         key = (stage, num_choices)
         self.start_worker()
 

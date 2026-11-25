@@ -743,7 +743,7 @@ class DiffReq(BaseModel):
 
 class PuzzleReq(BaseModel):
     stage: str = "mid"
-    num_choices: int = 3
+    num_choices: int = 4
 
 
 class ImportGameReq(BaseModel):
@@ -753,7 +753,7 @@ class ImportGameReq(BaseModel):
     auto_riichi_tsumogiri: bool = True
     pov_seat: int = 0
     steps: List[Dict[str, int]] = []
-    max_choices: int = 3
+    max_choices: int = 4
 
 
 @app.get("/")
