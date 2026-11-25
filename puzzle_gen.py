@@ -160,44 +160,31 @@ class PuzzleBank:
         sub = all_cands[:num_choices]
 
         if num_choices == 2:
-            # Pure binary dilemma: both >=15%, together covering >=80%, rel diff 10~25%
-            if sub[0]["prob"] < 15.0 or sub[1]["prob"] < 15.0:
-                return False
+            # Pure 2-way dilemma: Top2 covers >=80%, rel diff in (10%, 25%)
             if (sub[0]["prob"] + sub[1]["prob"]) < 80.0:
                 return False
             rels = cls._calc_rel_probs(sub)
-            diff = round(rels[0] - rels[1], 1)
-            return 10.0 < diff < 25.0
+            return 10.0 < round(rels[0] - rels[1], 1) < 25.0
 
         if num_choices == 4:
-            # True 4-way fight: #3>=6%, #4>=4%, Q1-Q4<=2.0, total>=75%, rel diff 8~25%
-            if sub[0]["prob"] < 10.0 or sub[1]["prob"] < 10.0 or sub[2]["prob"] < 6.0 or sub[3]["prob"] < 4.0:
-                return False
-            if (sub[0]["q"] - sub[3]["q"]) > 2.0:
-                return False
-            if sum(c["prob"] for c in sub) < 75.0:
+            # Clean 4-way fight: Top4 covers >=75%, Q1-Q4<=2.2 (no filler), rel diff in (8%, 25%)
+            if sum(c["prob"] for c in sub) < 75.0 or (sub[0]["q"] - sub[3]["q"]) > 2.2:
                 return False
             rels = cls._calc_rel_probs(sub)
-            diff = round(rels[0] - rels[1], 1)
-            return 8.0 < diff < 25.0
+            return 8.0 < round(rels[0] - rels[1], 1) < 25.0
 
         if num_choices == 6:
-            # 6 选 2 (Best #1/#2 + Subtle Trap #5/#6):
-            # - #1/#2 are both strong top-tier moves (#2>=10%, Q1-Q2<=0.65)
-            # - Traps (#5/#6) are real mistakes (Q1-Q5>=0.65) yet NOT obvious suicide tiles (Q1-Q6<=2.5 & #6>=1.0%)
-            if sub[1]["prob"] < 10.0 or sub[5]["prob"] < 1.0:
-                return False
-            q12 = sub[0]["q"] - sub[1]["q"]
-            q15 = sub[0]["q"] - sub[4]["q"]
-            q16 = sub[0]["q"] - sub[5]["q"]
-            return (q12 <= 0.65) and (q15 >= 0.65) and (q16 <= 2.5)
+            # 6选2 (#1/#2 best vs #5/#6 trap): #2>=10%, Q2-Q5>=0.6, Q1-Q6<=3.5
+            return (
+                sub[1]["prob"] >= 10.0
+                and (sub[1]["q"] - sub[4]["q"]) >= 0.6
+                and (sub[0]["q"] - sub[5]["q"]) <= 3.5
+            )
 
-        # Fallback for any other count
         if sub[0]["prob"] < 10.0 or sub[1]["prob"] < 10.0:
             return False
         rels = cls._calc_rel_probs(sub)
-        diff = round(rels[0] - rels[1], 1)
-        return 10.0 < diff < 25.0
+        return 10.0 < round(rels[0] - rels[1], 1) < 25.0
 
     def _rollout_batch_rounds(
         self,
