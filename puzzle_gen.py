@@ -28,7 +28,7 @@ class PuzzleBank:
     analysis in the background while the user solves the current puzzle.
     """
 
-    POOL_CAP = 24
+    POOL_CAP = 40
     ANALYSIS_CACHE_LIMIT = 20
     ROLLOUTS_BY_CHOICES = {2: 50, 3: 45, 4: 40, 6: 30}
 
@@ -157,14 +157,42 @@ class PuzzleBank:
         if len(all_cands) < num_choices:
             return False
         sub = all_cands[:num_choices]
-        # Top-2 must always be genuine contenders (>=10% raw prob each)
+
+        if num_choices == 2:
+            # Pure binary dilemma: both >=15%, together covering >=80%, rel diff 10~25%
+            if sub[0]["prob"] < 15.0 or sub[1]["prob"] < 15.0:
+                return False
+            if (sub[0]["prob"] + sub[1]["prob"]) < 80.0:
+                return False
+            rels = cls._calc_rel_probs(sub)
+            diff = round(rels[0] - rels[1], 1)
+            return 10.0 < diff < 25.0
+
+        if num_choices == 4:
+            # True 4-way fight: #3>=6%, #4>=4%, Q1-Q4<=2.0, total>=75%, rel diff 8~25%
+            if sub[0]["prob"] < 10.0 or sub[1]["prob"] < 10.0 or sub[2]["prob"] < 6.0 or sub[3]["prob"] < 4.0:
+                return False
+            if (sub[0]["q"] - sub[3]["q"]) > 2.0:
+                return False
+            if sum(c["prob"] for c in sub) < 75.0:
+                return False
+            rels = cls._calc_rel_probs(sub)
+            diff = round(rels[0] - rels[1], 1)
+            return 8.0 < diff < 25.0
+
+        if num_choices == 6:
+            # Best + Subtle Trap mode:
+            # - Top-2 battle: #2>=10%, Q1-Q2 in [0.12, 0.65]
+            # - Traps (#5/#6) are real mistakes (Q1-Q5>=0.65) yet NOT obvious suicide tiles (Q1-Q6<=2.5 & #6>=1.0%)
+            if sub[1]["prob"] < 10.0 or sub[5]["prob"] < 1.0:
+                return False
+            q12 = sub[0]["q"] - sub[1]["q"]
+            q15 = sub[0]["q"] - sub[4]["q"]
+            q16 = sub[0]["q"] - sub[5]["q"]
+            return (0.12 <= q12 <= 0.65) and (q15 >= 0.65) and (q16 <= 2.5)
+
+        # Fallback for any other count
         if sub[0]["prob"] < 10.0 or sub[1]["prob"] < 10.0:
-            return False
-        # For 4-choice, require at least 3rd contender >= 6% so all options stay engaging
-        if num_choices == 4 and sub[2]["prob"] < 6.0:
-            return False
-        # Avoid ultra-fragmented outliers where shown options cover <75% (for 4/6-choice)
-        if num_choices >= 4 and sum(c["prob"] for c in sub) < 75.0:
             return False
         rels = cls._calc_rel_probs(sub)
         diff = round(rels[0] - rels[1], 1)
@@ -368,13 +396,14 @@ class PuzzleBank:
 
     def _build_one_puzzle(self, stage: str, num_choices: int) -> Tuple[dict, dict]:
         picked = None
-        for attempt in range(30):
+        max_attempts = 45 if num_choices == 6 else 30
+        for attempt in range(max_attempts):
             with self.lock:
                 picked = self._pop_matching(stage, num_choices)
             if picked is not None:
                 break
             collected = self._rollout_one_round(
-                target_stage=None if attempt >= 6 else stage,
+                target_stage=None if attempt >= 10 else stage,
                 target_n=num_choices,
             )
             if collected:
@@ -389,6 +418,10 @@ class PuzzleBank:
                     def _score_fallback(item):
                         vc = item["valid_cands"]
                         k = min(num_choices, len(vc))
+                        if num_choices == 6 and len(vc) >= 6:
+                            q16 = vc[0]["q"] - vc[5]["q"]
+                            q15 = vc[0]["q"] - vc[4]["q"]
+                            return (1, 1 if q15 >= 0.5 else 0, -abs(q16 - 2.0))
                         rels = self._calc_rel_probs(vc[:k])
                         diff = rels[0] - rels[1]
                         in_win = 1 if (10.0 < diff < 25.0) else 0
