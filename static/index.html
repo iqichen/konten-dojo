@@ -174,9 +174,9 @@
     overflow: hidden;
     position: relative;
     container-type: size;
-    --lg-w: clamp(36px, min(5.9cqw, 10.6cqh), 73px);
-    --sm-w: clamp(24px, min(3.55cqw, 6.0cqh), 46px);
-    --back-w: clamp(11px, min(1.45cqw, 2.8cqh), 22px);
+    --lg-w: clamp(36px, min(5.9cqw, 10.2cqh), 73px);
+    --sm-w: clamp(23px, min(3.45cqw, 5.4cqh), 45px);
+    --back-w: clamp(11px, min(1.45cqw, 2.7cqh), 22px);
     --river-w: clamp(160px, 29.5cqw, 396px);
     --compass-w: clamp(146px, 20cqw, 230px);
     box-shadow: inset 0 0 60px rgba(0,0,0,0.45);
@@ -262,10 +262,10 @@
     margin: 0 auto;
     max-width: 100%;
   }
-  .pond-left   { grid-column: 1; grid-row: 1; justify-self: end; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: var(--river-w); min-width: 0; }
-  .pond-center { grid-column: 2; grid-row: 1; }
-  .pond-right  { grid-column: 3; grid-row: 1; justify-self: start; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: var(--river-w); min-width: 0; }
-  .pond-bottom { grid-column: 2; grid-row: 2; }
+  .pond-left   { grid-column: 1; grid-row: 1 / 3; align-self: center; justify-self: end; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: var(--river-w); min-width: 0; }
+  .pond-center { grid-column: 2; grid-row: 1; align-self: end; }
+  .pond-right  { grid-column: 3; grid-row: 1 / 3; align-self: center; justify-self: start; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: var(--river-w); min-width: 0; }
+  .pond-bottom { grid-column: 2; grid-row: 2; align-self: start; }
 
   .compass {
     background: rgba(7, 20, 16, 0.9);
@@ -631,6 +631,11 @@
   .pz-banner.ok { background: rgba(22, 101, 52, 0.45); border: 1px solid #4ade80; color: #86efac; }
   .pz-banner.partial { background: rgba(180, 83, 9, 0.38); border: 1px solid #fbbf24; color: #fde68a; }
   .pz-banner.no { background: rgba(153, 27, 27, 0.4); border: 1px solid #f87171; color: #fca5a5; }
+  .best-badge {
+    display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700;
+    background: rgba(34, 197, 94, 0.2); border: 1px solid rgba(74, 222, 128, 0.45); color: #86efac;
+    margin-left: 4px;
+  }
   .worst-badge {
     display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700;
     background: rgba(244, 63, 94, 0.2); border: 1px solid rgba(251, 113, 133, 0.45); color: #fda4af;
@@ -762,7 +767,7 @@
     <div class="seg-group" id="choiceGroup">
       <button class="seg-btn active" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
       <button class="seg-btn" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
-      <button class="seg-btn" data-n="6" onclick="setPuzzleChoices(6)" title="从 6 张候选牌里同时找出最优切 (#1) 与最差恶手 (#5/#6 均可)">6 选优劣</button>
+      <button class="seg-btn" data-n="6" onclick="setPuzzleChoices(6)" title="从 6 张牌中选出最优 (#1/#2 均可) 与最差恶手 (#5/#6 均可)">6 选 2</button>
     </div>
     <button class="primary" id="genPuzzleBtn" onclick="loadPuzzle()">🎲 下一题</button>
     <button class="import-btn" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="直接带着本局面进入实战练习亲手打完">🀄 亲手打</button>
@@ -928,7 +933,7 @@
     <div class="bottom-zone">
       <div class="pz-step-pill" id="pzStepPill"></div>
       <div class="pz-options" id="pzOptions"></div>
-      <div class="hand-wrap" style="margin-top:16px;">
+      <div class="hand-wrap" style="margin-top:clamp(10px, 1.8cqh, 16px);">
         <div class="hand-tiles" id="pzHumanHand"></div>
         <div id="pzMelds0" class="melds-wrap"></div>
       </div>
@@ -1671,13 +1676,13 @@ function renderPuzzle() {
 
   renderSharedTable("pz", b, pzData.shanten, pzData.waits, pzData.at_furiten);
 
-  // Step indicator pill for 6 选优劣 mode
+  // Step indicator pill for 6 选 2 mode
   const pill = document.getElementById("pzStepPill");
   if (pill) {
     if (bwMode && !pzRevealed) {
       if (pzBestPick === null) {
         pill.className = "pz-step-pill show";
-        pill.innerHTML = `⭐ 第 1/2 步：请点选【最优切】`;
+        pill.innerHTML = `⭐ 第 1/2 步：请点选【最优切 · 第1/2名均可】`;
       } else {
         pill.className = "pz-step-pill show step2";
         pill.innerHTML = `💀 第 2/2 步：已选最优 <b>[${pzBestPick}]</b>（再点可取消）→ 请点选【最差切 · 第5/6名均可】`;
@@ -1771,7 +1776,7 @@ function renderPuzzle() {
     const maxNum = pzData.options.length;
     ansEl.innerHTML = bwMode
       ? `<div style="color:#89aba0;line-height:1.6;">
-          <b style="color:#fde68a;">6 选优劣模式</b>：请依次点选 <b style="color:#4ade80;">⭐ 最优切（第1名）</b> 与 <b style="color:#fda4af;">💀 最差切（第5/6名均可）</b>。<br>
+          <b style="color:#fde68a;">6 选 2 模式</b>：请依次点选 <b style="color:#4ade80;">⭐ 最优切（第1/2名均可）</b> 与 <b style="color:#fda4af;">💀 最差切（第5/6名均可）</b>。<br>
           <small style="color:#6d9487;">快捷键：1~${maxNum} 或 A~F 依次选择，Backspace 撤销第1步，空格/回车下一题</small>
         </div>`
       : `<div style="color:#89aba0;line-height:1.55;">
@@ -1781,7 +1786,8 @@ function renderPuzzle() {
   } else {
     const pickedBest = pzData.options.find(o => o.letter === pzBestPick);
     const pickedWorst = bwMode ? pzData.options.find(o => o.letter === pzWorstPick) : null;
-    const best = pzData.options.find(o => o.is_best);
+    const bests = pzData.options.filter(o => o.is_best);
+    const best = bests[0] || pzData.options[0];
     const worsts = bwMode ? pzData.options.filter(o => o.is_worst) : [];
     const bestOk = !!(pickedBest && pickedBest.is_best);
     const worstOk = bwMode ? !!(pickedWorst && pickedWorst.is_worst) : true;
@@ -1792,15 +1798,16 @@ function renderPuzzle() {
     }
     let html = "";
     if (bwMode) {
+      const bLetters = bests.map(x => `${x.letter}(${x.label})`).join(" / ");
       const wLetters = worsts.map(w => `${w.letter}(${w.label})`).join(" / ");
       if (bestOk && worstOk) {
-        html = `<div class="pz-banner ok">✅ 完美全中！最优 <b>${best.letter} (${best.label})</b> + 恶手 <b>${pickedWorst.letter} (${pickedWorst.label})</b> 全部识破</div>`;
+        html = `<div class="pz-banner ok">✅ 完美全中！优手 <b>${pickedBest.letter} (${pickedBest.label})</b> + 恶手 <b>${pickedWorst.letter} (${pickedWorst.label})</b> 全部命中</div>`;
       } else if (bestOk && !worstOk) {
-        html = `<div class="pz-banner partial">🟡 选对最优，漏看恶手！最优 <b>${best.letter}</b> ✓ ｜ 你选最差 ${pickedWorst.letter}，真恶手为 <b>${wLetters}</b></div>`;
+        html = `<div class="pz-banner partial">🟡 选对优手，漏看恶手！优手 <b>${pickedBest.letter}</b> ✓ ｜ 你选最差 ${pickedWorst.letter}，真恶手为 <b>${wLetters}</b></div>`;
       } else if (!bestOk && worstOk) {
-        html = `<div class="pz-banner partial">🟡 识破恶手，最优偏了！恶手 <b>${pickedWorst.letter}</b> ✓ ｜ 最优解是 <b>${best.letter} (${best.label})</b></div>`;
+        html = `<div class="pz-banner partial">🟡 识破恶手，优手偏了！恶手 <b>${pickedWorst.letter}</b> ✓ ｜ 优手为 <b>${bLetters}</b></div>`;
       } else {
-        html = `<div class="pz-banner no">❌ 两项均偏！最优 <b>${best.letter} (${best.label})</b> ｜ 恶手 <b>${wLetters}</b></div>`;
+        html = `<div class="pz-banner no">❌ 两项均偏！优手 <b>${bLetters}</b> ｜ 恶手 <b>${wLetters}</b></div>`;
       }
     } else {
       html = bestOk
@@ -1818,7 +1825,9 @@ function renderPuzzle() {
       const letterObj = pzData.options.find(o => o.action_idx === item.action_idx);
       const lTag = letterObj ? `[${letterObj.letter}] ` : "";
       const diffTxt = i === 0 ? "最优" : `Q差 ${item.q_diff}`;
-      const worstTag = (bwMode && item.is_worst) ? `<span class="worst-badge">💀 恶手</span>` : "";
+      const tierTag = (bwMode && item.is_best)
+        ? `<span class="best-badge">⭐ 优</span>`
+        : ((bwMode && item.is_worst) ? `<span class="worst-badge">💀 劣</span>` : "");
       const an = analysisMap ? analysisMap[String(item.action_idx)] : null;
       const shVal = an && an.shanten !== undefined ? an.shanten : item.shanten;
       const ukeVal = an && an.ukeire !== undefined ? an.ukeire : item.ukeire;
@@ -1866,11 +1875,11 @@ function renderPuzzle() {
         intentHtml = `<div class="intent-box"><div class="intent-metrics">${ukeTag}</div></div>`;
       }
 
-      const barColor = i === 0 ? "background:#4ade80;" : (bwMode && item.is_worst ? "background:#fb7185;" : "");
+      const barColor = (i === 0 || (bwMode && item.is_best)) ? "background:#4ade80;" : (bwMode && item.is_worst ? "background:#fb7185;" : "");
       return `<div class="hint-item">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <b>${i === 0 ? "★ " : ""}${lTag}${item.label}${worstTag}</b>
+            <b>${i === 0 ? "★ " : ""}${lTag}${item.label}${tierTag}</b>
             <span style="color:#7dd3fc;">${item.rel_prob}% <small style="color:#94a3b8;">(${diffTxt})</small></span>
           </div>
           <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${barColor}"></div></div>
@@ -2204,7 +2213,7 @@ async function importJsonFile(file) {
           rel_prob: o.rel_prob,
           raw_prob: o.raw_prob,
           q_diff: o.q_diff,
-          is_best: o.is_best !== undefined ? !!o.is_best : idx === 0,
+          is_best: o.is_best !== undefined ? !!o.is_best : (isBW ? idx < 2 : idx === 0),
           is_worst: o.is_worst !== undefined ? !!o.is_worst : (isBW && idx >= rawOpts.length - 2),
           shanten: o.shanten !== undefined ? o.shanten : (o.intent ? o.intent.shanten : undefined),
           ukeire: o.ukeire !== undefined ? o.ukeire : (o.intent ? o.intent.ukeire : undefined),

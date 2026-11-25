@@ -182,15 +182,15 @@ class PuzzleBank:
             return 8.0 < diff < 25.0
 
         if num_choices == 6:
-            # Best + Subtle Trap mode:
-            # - Top-2 battle: #2>=10%, Q1-Q2 in [0.12, 0.65]
+            # 6 选 2 (Best #1/#2 + Subtle Trap #5/#6):
+            # - #1/#2 are both strong top-tier moves (#2>=10%, Q1-Q2<=0.65)
             # - Traps (#5/#6) are real mistakes (Q1-Q5>=0.65) yet NOT obvious suicide tiles (Q1-Q6<=2.5 & #6>=1.0%)
             if sub[1]["prob"] < 10.0 or sub[5]["prob"] < 1.0:
                 return False
             q12 = sub[0]["q"] - sub[1]["q"]
             q15 = sub[0]["q"] - sub[4]["q"]
             q16 = sub[0]["q"] - sub[5]["q"]
-            return (0.12 <= q12 <= 0.65) and (q15 >= 0.65) and (q16 <= 2.5)
+            return (q12 <= 0.65) and (q15 >= 0.65) and (q16 <= 2.5)
 
         # Fallback for any other count
         if sub[0]["prob"] < 10.0 or sub[1]["prob"] < 10.0:
@@ -379,7 +379,7 @@ class PuzzleBank:
                 "rel_prob": rp,
                 "raw_prob": c["prob"],
                 "q_diff": round(c["q"] - max_q, 2),
-                "is_best": idx_r == 0,
+                "is_best": (idx_r < 2) if is_best_worst else (idx_r == 0),
                 "is_worst": is_best_worst and (idx_r >= n_cands - 2),
                 **uke,
             })
