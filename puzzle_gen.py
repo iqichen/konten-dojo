@@ -53,7 +53,7 @@ class PuzzleBank:
         self._worker_started = False
         self._active_gen = 0
         self._pending_jobs: List[dict] = []
-        self._prefetch_target: Optional[Tuple[str, int]] = ("mid", 2)
+        self._prefetch_target: Optional[Tuple[str, int]] = ("mid", 4)
         self._next_ready: Dict[Tuple[str, int], List[dict]] = {}
         self._analyses: Dict[str, Dict[str, Any]] = {}
         self._analysis_order: List[str] = []
@@ -437,7 +437,7 @@ class PuzzleBank:
         for i, opt in enumerate(shuffled):
             opt["letter"] = letters[i]
 
-        stage_cn = {"early": "序盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "终盘 (11巡+/押引)"}[stage]
+        stage_cn = {"early": "初盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "终盘 (11巡+/押引)"}[stage]
         puzzle_id = uuid.uuid4().hex[:12]
 
         pz_obj = {
@@ -604,7 +604,7 @@ class PuzzleBank:
             self._worker_cv.notify()
         return pz_obj
 
-    def get_puzzle(self, stage: str = "mid", num_choices: int = 2) -> dict:
+    def get_puzzle(self, stage: str = "mid", num_choices: int = 4) -> dict:
         stage = stage if stage in ("early", "mid", "late") else "mid"
         n_int = int(num_choices)
         num_choices = 6 if n_int >= 6 else (4 if n_int >= 4 else 2)

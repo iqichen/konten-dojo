@@ -847,13 +847,13 @@
   <!-- Puzzle Mode Controls -->
   <div id="puzzleControls" style="display:none;">
     <div class="seg-group" id="stageGroup">
-      <button class="seg-btn" data-stage="early" onclick="setPuzzleStage('early')">序盘 (1~5巡)</button>
+      <button class="seg-btn" data-stage="early" onclick="setPuzzleStage('early')">初盘 (1~5巡)</button>
       <button class="seg-btn active amber" data-stage="mid" onclick="setPuzzleStage('mid')">中盘 (6~10巡)</button>
       <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">终盘 (11巡+/押引)</button>
     </div>
     <div class="seg-group" id="choiceGroup">
-      <button class="seg-btn active" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
-      <button class="seg-btn" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
+      <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
+      <button class="seg-btn active" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
       <button class="seg-btn" data-n="6" onclick="setPuzzleChoices(6)" title="从 6 张牌中选出最优 (#1/#2 均可) 与最差恶手 (#5/#6 均可)">6 选 2</button>
     </div>
     <button class="primary" id="genPuzzleBtn" onclick="loadPuzzle()">🎲 下一题</button>
@@ -1621,7 +1621,7 @@ async function askHint() {
 /* ==================== 一念之间 (Puzzle Mode) ==================== */
 let activeTab = "play";
 let pzStage = "mid";
-let pzNumChoices = 2;
+let pzNumChoices = 4;
 let pzData = null;
 let pzBestPick = null;
 let pzWorstPick = null;
@@ -1711,19 +1711,24 @@ function _checkSimHitForRecord(rec, pzRef) {
   if (evItems.length < 2) return false;
   evItems.sort((a, b) => b.ev - a.ev);
   let simOk = false;
+  let simWorstPick = false;
   if (rec.modeN === 6 && evItems.length >= 6) {
     const top2Cut = evItems[1].ev;
     const bot2Cut = evItems[evItems.length - 2].ev;
     const bestEvObj = evItems.find(x => x.action_idx === rec.bestActionIdx);
     const worstEvObj = evItems.find(x => x.action_idx === rec.worstActionIdx);
     simOk = !!(bestEvObj && worstEvObj && bestEvObj.ev >= top2Cut && worstEvObj.ev <= bot2Cut);
+    simWorstPick = !!(bestEvObj && bestEvObj.ev <= bot2Cut);
   } else {
     const maxEv = evItems[0].ev;
+    const minEv = evItems[evItems.length - 1].ev;
     const bestEvObj = evItems.find(x => x.action_idx === rec.bestActionIdx);
     simOk = !!(bestEvObj && bestEvObj.ev === maxEv);
+    simWorstPick = !!(bestEvObj && minEv !== maxEv && bestEvObj.ev === minEv);
   }
   rec.simDone = true;
   rec.simOk = simOk;
+  rec.simWorstPick = simWorstPick;
   pzStats.simTotal += 1;
   if (simOk) pzStats.simCorrect += 1;
   return true;
@@ -1731,10 +1736,11 @@ function _checkSimHitForRecord(rec, pzRef) {
 
 /**
  * Predict Mahjong Soul rank (雀杰及以上) after >= 20 eligible puzzles (4选1 / 6选2 only; 2选1 excluded).
- * Effective score (capped strictly in 0..100%) combines AI accuracy and simulated-EV recognition:
+ * Effective score (capped strictly in 0..100%) combines AI accuracy, simulated-EV recognition, and blunder penalty:
  *   - AI hit: 1.00
  *   - AI miss + 实战最佳: 0.35
  *   - 6选2 half-hit: 0.30 (0.45 if also 实战最佳)
+ *   - Consensus blunder (AI最差 + 实战最差): -0.25
  * Thresholds: <45% 雀杰以下 | 45% 雀杰 | 55% 雀豪 | 65% 雀圣 | 75% 魂天 | >=85% 魂天·极
  */
 function getRankEligibleHistory() {
@@ -1756,10 +1762,12 @@ function computePredictedRank() {
       pts = r.simDone && r.simOk ? 0.45 : 0.30;
     } else if (r.simDone && r.simOk) {
       pts = 0.35;
+    } else if (r.aiWorstPick && r.simDone && r.simWorstPick) {
+      pts = -0.25;
     }
     effSum += pts;
   }
-  const effPct = Math.min(100, Math.round((effSum / win.length) * 100));
+  const effPct = Math.max(0, Math.min(100, Math.round((effSum / win.length) * 100)));
 
   let title = "雀杰以下", color = "#94a3b8";
   if (effPct >= 85) { title = "魂天·极"; color = "#fde047"; }
@@ -1921,7 +1929,7 @@ function renderPuzzleStats() {
       </div>
     </div>
     <div class="pz-stage-row">
-      ${stagePill("early", "序盘")}
+      ${stagePill("early", "初盘")}
       ${stagePill("mid", "中盘")}
       ${stagePill("late", "终盘")}
     </div>`;
@@ -2634,8 +2642,10 @@ function answerPuzzle(letter) {
         modeN: pzData.options.length,
         aiOk: isAllOk,
         aiHalf: !isAllOk && (bestHit || worstHit),
+        aiWorstPick: !!(bestOpt && bestOpt.is_worst),
         simDone: false,
         simOk: false,
+        simWorstPick: false,
         bestActionIdx: bestOpt ? bestOpt.action_idx : null,
         worstActionIdx: opt.action_idx,
       };
@@ -2664,8 +2674,10 @@ function answerPuzzle(letter) {
       modeN: pzData.options.length,
       aiOk: !!opt.is_best,
       aiHalf: false,
+      aiWorstPick: !!(pzData.ranked && opt.rank === pzData.ranked.length),
       simDone: false,
       simOk: false,
+      simWorstPick: false,
       bestActionIdx: opt.action_idx,
       worstActionIdx: null,
     };

@@ -743,7 +743,7 @@ class DiffReq(BaseModel):
 
 class PuzzleReq(BaseModel):
     stage: str = "mid"
-    num_choices: int = 2
+    num_choices: int = 4
 
 
 class ImportGameReq(BaseModel):
