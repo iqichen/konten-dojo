@@ -632,14 +632,16 @@
   .pz-banner.partial { background: rgba(180, 83, 9, 0.38); border: 1px solid #fbbf24; color: #fde68a; }
   .pz-banner.no { background: rgba(153, 27, 27, 0.4); border: 1px solid #f87171; color: #fca5a5; }
   .best-badge {
-    display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700;
-    background: rgba(34, 197, 94, 0.2); border: 1px solid rgba(74, 222, 128, 0.45); color: #86efac;
-    margin-left: 4px;
+    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
+    background: linear-gradient(135deg, #22c55e, #15803d); color: #fff;
+    box-shadow: 0 1px 5px rgba(34, 197, 94, 0.35);
+    margin-left: 5px; vertical-align: middle;
   }
   .worst-badge {
-    display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700;
-    background: rgba(244, 63, 94, 0.2); border: 1px solid rgba(251, 113, 133, 0.45); color: #fda4af;
-    margin-left: 4px;
+    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
+    background: linear-gradient(135deg, #f43f5e, #be123c); color: #fff;
+    box-shadow: 0 1px 5px rgba(244, 63, 94, 0.35);
+    margin-left: 5px; vertical-align: middle;
   }
   .hint-item.picked-ok {
     background: rgba(22, 101, 52, 0.34) !important;
@@ -653,13 +655,14 @@
   }
   .pick-badge {
     display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700;
-    margin-left: 4px;
+    margin-left: 4px; vertical-align: middle;
   }
-  .pick-badge.ok { background: rgba(34, 197, 94, 0.26); border: 1px solid rgba(74, 222, 128, 0.6); color: #86efac; }
-  .pick-badge.no { background: rgba(239, 68, 68, 0.26); border: 1px solid rgba(248, 113, 113, 0.6); color: #fecaca; }
+  .pick-badge.no { background: rgba(239, 68, 68, 0.28); border: 1px solid rgba(248, 113, 113, 0.65); color: #fecaca; }
   .sim-best-badge {
-    display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700;
-    background: rgba(245, 197, 66, 0.2); border: 1px solid rgba(245, 197, 66, 0.55); color: #fde68a;
+    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
+    background: linear-gradient(135deg, #fde047, #eab308); color: #1c1403;
+    box-shadow: 0 1px 6px rgba(245, 197, 66, 0.4);
+    margin-left: 5px; vertical-align: middle;
   }
   .intent-box {
     margin-top: 5px; padding-top: 5px;
@@ -1864,20 +1867,18 @@ function renderPuzzle() {
       let pickTag = "";
       if (letter && letter === pzBestPick) {
         itemCls += item.is_best ? " picked-ok" : " picked-wrong";
-        const lbl = bwMode ? "你选优" : "你选";
-        pickTag = item.is_best
-          ? `<span class="pick-badge ok">${lbl} ✓</span>`
-          : `<span class="pick-badge no">${lbl} ✗</span>`;
+        if (bwMode && !item.is_best) pickTag = `<span class="pick-badge no">选优✗</span>`;
       } else if (bwMode && letter && letter === pzWorstPick) {
         itemCls += item.is_worst ? " picked-ok" : " picked-wrong";
-        pickTag = item.is_worst
-          ? `<span class="pick-badge ok">你选劣 ✓</span>`
-          : `<span class="pick-badge no">你选劣 ✗</span>`;
+        if (!item.is_worst) pickTag = `<span class="pick-badge no">选劣✗</span>`;
       }
 
       const an = analysisMap ? analysisMap[String(item.action_idx)] : null;
       const shVal = an && an.shanten !== undefined ? an.shanten : item.shanten;
       const ukeVal = an && an.ukeire !== undefined ? an.ukeire : item.ukeire;
+      const simBestTag = (an && bestSimEv !== null && an.robust_ev === bestSimEv)
+        ? `<span class="sim-best-badge" title="本次推演收支最高">💰 实战最佳</span>`
+        : "";
 
       let intentHtml = "";
       const ukeTag = (shVal !== undefined && ukeVal !== undefined)
@@ -1895,12 +1896,9 @@ function renderPuzzle() {
           const evColor = an.robust_ev > 0 ? "#4ade80" : (an.robust_ev < 0 ? "#f87171" : "#cbd5e1");
           evTxt = `<span title="去里宝/一发 + 满贯软封顶折算后的局收支期望">收支 <b style="color:${evColor};">${evSign}${an.robust_ev}</b></span>`;
         }
-        const simBestTag = (bestSimEv !== null && an.robust_ev === bestSimEv)
-          ? `<span class="sim-best-badge" title="本次推演收支最高">💰 实战最佳</span>`
-          : "";
-        let chips = "";
+        let chips = ukeTag;
         if (an.is_fold) {
-          chips = `<span class="yaku-chip fold">🛡️ 弃和 / 兜牌</span>`;
+          chips += `<span class="yaku-chip fold">🛡️ 弃和 / 兜牌</span>`;
         } else {
           if (an.top_yaku && an.top_yaku.length > 0) {
             chips += an.top_yaku.map(y => `<span class="yaku-chip">${y.name} ${y.pct}%</span>`).join("");
@@ -1914,24 +1912,22 @@ function renderPuzzle() {
         intentHtml = `<div class="intent-box">
           <div class="intent-metrics">
             ${evTxt}
-            ${simBestTag}
             <span>和 <b class="m-win">${an.win_rate}%</b></span>
             <span>铳 <b class="${dealCls}">${an.deal_in_rate}%</b></span>
             ${ptsTxt}
-            ${ukeTag}
           </div>
           ${chips ? `<div class="yaku-row">${chips}</div>` : ""}
         </div>`;
       } else if (ukeTag) {
-        intentHtml = `<div class="intent-box"><div class="intent-metrics">${ukeTag}</div></div>`;
+        intentHtml = `<div class="intent-box"><div class="yaku-row">${ukeTag}</div></div>`;
       }
 
       const barColor = (i === 0 || (bwMode && item.is_best)) ? "background:#4ade80;" : (bwMode && item.is_worst ? "background:#fb7185;" : "");
       return `<div class="${itemCls}">
         <div style="flex:1;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <b>${i === 0 ? "★ " : ""}${lTag}${item.label}${tierTag}${pickTag}</b>
-            <span style="color:#7dd3fc;">${item.rel_prob}% <small style="color:#94a3b8;">(${diffTxt})</small></span>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
+            <b>${i === 0 ? "★ " : ""}${lTag}${item.label}${tierTag}${simBestTag}${pickTag}</b>
+            <span style="color:#7dd3fc;white-space:nowrap;">${item.rel_prob}% <small style="color:#94a3b8;">(${diffTxt})</small></span>
           </div>
           <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${barColor}"></div></div>
           ${intentHtml}
