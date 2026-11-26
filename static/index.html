@@ -1655,10 +1655,10 @@ function _checkSimHitForRecord(rec, pzRef) {
 
 /**
  * Predict Mahjong Soul rank (雀杰及以上) after >= 20 eligible puzzles (4选1 / 6选2 only; 2选1 excluded).
- * Effective score combines AI accuracy and simulated-EV recognition (实战最佳):
- *   - AI hit: 1.00 (1.08 if also 实战最佳)
- *   - AI miss + 实战最佳: 0.40
- *   - 6选2 half-hit: 0.40 (0.55 if also 实战最佳)
+ * Effective score (capped strictly in 0..100%) combines AI accuracy and simulated-EV recognition:
+ *   - AI hit: 1.00
+ *   - AI miss + 实战最佳: 0.35
+ *   - 6选2 half-hit: 0.30 (0.45 if also 实战最佳)
  * Thresholds: <45% 雀杰以下 | 45% 雀杰 | 55% 雀豪 | 65% 雀圣 | 75% 魂天 | >=85% 魂天·极
  */
 function getRankEligibleHistory() {
@@ -1673,15 +1673,15 @@ function computePredictedRank() {
   for (const r of eligible) {
     let pts = 0;
     if (r.aiOk) {
-      pts = r.simDone && r.simOk ? 1.08 : 1.0;
+      pts = 1.0;
     } else if (r.aiHalf) {
-      pts = r.simDone && r.simOk ? 0.55 : 0.40;
+      pts = r.simDone && r.simOk ? 0.45 : 0.30;
     } else if (r.simDone && r.simOk) {
-      pts = 0.40;
+      pts = 0.35;
     }
     effSum += pts;
   }
-  const effPct = Math.round((effSum / eligible.length) * 100);
+  const effPct = Math.min(100, Math.round((effSum / eligible.length) * 100));
 
   let title = "雀杰以下", color = "#94a3b8";
   if (effPct >= 85) { title = "魂天·极"; color = "#fde047"; }
