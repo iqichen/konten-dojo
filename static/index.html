@@ -2012,8 +2012,8 @@ function renderPuzzle() {
       else if (opt.letter === pzBestPick && !opt.is_best) { cls += " wrong"; roleTag = "你选最优✗"; }
       else if (bwMode && opt.letter === pzWorstPick && opt.is_worst) { cls += " worst-hit"; roleTag = "💀 你选最差✓"; }
       else if (bwMode && opt.letter === pzWorstPick && !opt.is_worst) { cls += " wrong"; roleTag = "你选最差✗"; }
-      else if (opt.is_best) { cls += " best-reveal"; roleTag = "★ 最优解"; }
-      else if (bwMode && opt.is_worst) { cls += " worst-reveal"; roleTag = "💀 恶手"; }
+      else if (opt.is_best) { roleTag = "★ 最优解"; }
+      else if (bwMode && opt.is_worst) { roleTag = "💀 恶手"; }
     } else if (bwMode && opt.letter === pzBestPick) {
       cls += " pick-best";
       roleTag = "⭐ 已选最优";
@@ -2058,39 +2058,8 @@ function renderPuzzle() {
     const pickedWorst = bwMode ? pzData.options.find(o => o.letter === pzWorstPick) : null;
     const bestOk = !!(pickedBest && pickedBest.is_best);
     const worstOk = bwMode ? !!(pickedWorst && pickedWorst.is_worst) : true;
-    if (verdictEl) {
-      if (bwMode) {
-        if (bestOk && worstOk) {
-          verdictEl.className = "verdict-pill ok";
-          verdictEl.textContent = "恭喜你全选对了";
-        } else if (bestOk || worstOk) {
-          verdictEl.className = "verdict-pill partial";
-          verdictEl.textContent = "命中一半";
-        } else {
-          verdictEl.className = "verdict-pill no";
-          verdictEl.textContent = "很遗憾选错了";
-        }
-      } else if (bestOk) {
-        verdictEl.className = "verdict-pill ok";
-        verdictEl.textContent = "恭喜你选对了";
-      } else {
-        verdictEl.className = "verdict-pill no";
-        verdictEl.textContent = "很遗憾选错了";
-      }
-    }
     const analysisMap = pzData.analysis || null;
-    if (hintLbl) {
-      const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || expectedRollouts) : expectedRollouts;
-      hintLbl.textContent = analysisMap ? `Mortal ${sampleN}盘推演` : (pzData.analysis_status === "computing" ? `${expectedRollouts}盘推演中...` : "");
-    }
-    let html = "";
-    if (pzData._imported && pzData.imported_prev_choice) {
-      const pc = pzData.imported_prev_choice;
-      const prevTxt = pc.best
-        ? `最优 ${pc.best.letter}(${pc.best.label}) · 最差 ${pc.worst ? pc.worst.letter + "(" + pc.worst.label + ")" : "—"}`
-        : `${pc.letter} · ${pc.label}`;
-      html += `<div style="font-size:11px;color:#c4b5fd;margin:0 0 8px;">📂 复刻题（存档记录曾选：${prevTxt}）</div>`;
-    }
+
     // Find highest (and for 4/6-choice, lowest) simulated EV across ranked options when analysis is ready
     let bestSimEv = null;
     let worstSimEv = null;
@@ -2102,6 +2071,47 @@ function renderPuzzle() {
           if (worstSimEv === null || an.robust_ev < worstSimEv) worstSimEv = an.robust_ev;
         }
       }
+    }
+    const pickedSimEv = (analysisMap && pickedBest && analysisMap[String(pickedBest.action_idx)])
+      ? analysisMap[String(pickedBest.action_idx)].robust_ev
+      : null;
+    const pickedIsSimBest = bestSimEv !== null && pickedSimEv !== null && pickedSimEv === bestSimEv;
+    const pickedIsAiWorst = !!(pickedBest && pzData.ranked && pickedBest.rank === pzData.ranked.length);
+
+    if (verdictEl) {
+      if (bwMode) {
+        if (bestOk && worstOk) {
+          verdictEl.className = "verdict-pill ok";
+          verdictEl.textContent = "妙手";
+        } else if (bestOk || worstOk) {
+          verdictEl.className = "verdict-pill partial";
+          verdictEl.textContent = "本手";
+        } else {
+          verdictEl.className = "verdict-pill no";
+          verdictEl.textContent = "恶手";
+        }
+      } else if (bestOk) {
+        verdictEl.className = "verdict-pill ok";
+        verdictEl.textContent = "妙手";
+      } else if (pickedIsSimBest || (pzData.options.length >= 4 && !pickedIsAiWorst)) {
+        verdictEl.className = "verdict-pill partial";
+        verdictEl.textContent = "本手";
+      } else {
+        verdictEl.className = "verdict-pill no";
+        verdictEl.textContent = "恶手";
+      }
+    }
+    if (hintLbl) {
+      const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || expectedRollouts) : expectedRollouts;
+      hintLbl.textContent = analysisMap ? `Mortal ${sampleN}盘推演` : (pzData.analysis_status === "computing" ? `${expectedRollouts}盘推演中...` : "");
+    }
+    let html = "";
+    if (pzData._imported && pzData.imported_prev_choice) {
+      const pc = pzData.imported_prev_choice;
+      const prevTxt = pc.best
+        ? `最优 ${pc.best.letter}(${pc.best.label}) · 最差 ${pc.worst ? pc.worst.letter + "(" + pc.worst.label + ")" : "—"}`
+        : `${pc.letter} · ${pc.label}`;
+      html += `<div style="font-size:11px;color:#c4b5fd;margin:0 0 8px;">📂 复刻题（存档记录曾选：${prevTxt}）</div>`;
     }
     const showSimWorst = pzData.ranked.length >= 4 && worstSimEv !== null && worstSimEv !== bestSimEv;
     html += pzData.ranked.map((item, i) => {
