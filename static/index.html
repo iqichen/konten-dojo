@@ -1741,7 +1741,7 @@ function _checkSimHitForRecord(rec, pzRef) {
  *   - 6选2 half-hit: +0.30 (+0.45 if also 实战最佳)
  *   - AI miss + 实战最佳: +0.35 (exempt from AI最差 penalty)
  *   - Otherwise: AI最差 -> -0.20, 实战最差 -> -0.10 (additive if both)
- * Thresholds: <45% 雀杰以下 | 45% 雀杰 | 55% 雀豪 | 65% 雀圣 | 75% 魂天 | >=85% 魂天·极
+ * Thresholds: <40% 雀杰以下 | 40% 雀杰 | 50% 雀豪 | 60% 雀圣 | 70% 魂天 | >=80% 魂天·极
  */
 function getRankEligibleHistory() {
   return pzStats.history.filter(r => r.modeN >= 4);
@@ -1771,11 +1771,11 @@ function computePredictedRank() {
   const effPct = Math.max(0, Math.min(100, Math.round((effSum / win.length) * 100)));
 
   let title = "雀杰以下", color = "#94a3b8";
-  if (effPct >= 85) { title = "魂天·极"; color = "#fde047"; }
-  else if (effPct >= 75) { title = "魂天"; color = "#fde047"; }
-  else if (effPct >= 65) { title = "雀圣"; color = "#f472b6"; }
-  else if (effPct >= 55) { title = "雀豪"; color = "#fb923c"; }
-  else if (effPct >= 45) { title = "雀杰"; color = "#38bdf8"; }
+  if (effPct >= 80) { title = "魂天·极"; color = "#fde047"; }
+  else if (effPct >= 70) { title = "魂天"; color = "#fde047"; }
+  else if (effPct >= 60) { title = "雀圣"; color = "#f472b6"; }
+  else if (effPct >= 50) { title = "雀豪"; color = "#fb923c"; }
+  else if (effPct >= 40) { title = "雀杰"; color = "#38bdf8"; }
   return { title, color, effPct, winSize: win.length, totalEligible: eligible.length };
 }
 
