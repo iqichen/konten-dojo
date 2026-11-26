@@ -658,6 +658,34 @@
     margin-left: 4px; vertical-align: middle;
   }
   .pick-badge.no { background: rgba(239, 68, 68, 0.28); border: 1px solid rgba(248, 113, 113, 0.65); color: #fecaca; }
+  .ai-best-badge {
+    display: inline-flex; align-items: center; line-height: 1;
+    padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
+    background: linear-gradient(135deg, #38bdf8, #0284c7); color: #041e2f;
+    box-shadow: 0 1px 6px rgba(56, 189, 248, 0.35);
+  }
+  .ai-worst-badge {
+    display: inline-flex; align-items: center; line-height: 1;
+    padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
+    background: linear-gradient(135deg, #64748b, #334155); color: #f1f5f9;
+    border: 1px solid rgba(148, 163, 184, 0.45);
+  }
+  .verdict-pill {
+    display: none; align-items: center; line-height: 1;
+    padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700;
+  }
+  .verdict-pill.ok {
+    display: inline-flex;
+    background: rgba(22, 101, 52, 0.55); border: 1px solid #4ade80; color: #86efac;
+  }
+  .verdict-pill.partial {
+    display: inline-flex;
+    background: rgba(180, 83, 9, 0.45); border: 1px solid #fbbf24; color: #fde68a;
+  }
+  .verdict-pill.no {
+    display: inline-flex;
+    background: rgba(153, 27, 27, 0.5); border: 1px solid #f87171; color: #fecaca;
+  }
   .sim-best-badge {
     display: inline-flex; align-items: center; line-height: 1;
     padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
@@ -996,7 +1024,7 @@
     </div>
 
     <div class="side-card">
-      <h3><span>📊 各阶段判断力战绩</span></h3>
+      <h3><span>📊 各阶段判断力战绩</span><span id="pzVerdictPill" class="verdict-pill"></span></h3>
       <div id="pzStageStats" style="font-size:12px;color:#b5d1c7;line-height:1.8;"></div>
     </div>
   </div>
@@ -1806,12 +1834,14 @@ function renderPuzzle() {
     </div>`;
   }).join("");
 
-  // Answer panel
+  // Answer panel & bottom-right verdict pill
   const ansEl = document.getElementById("pzAnswerPanel");
   const hintLbl = document.getElementById("pzIntentHint");
+  const verdictEl = document.getElementById("pzVerdictPill");
   const expectedRollouts = pzData.n_rollouts || (pzData.options.length >= 6 ? 30 : (pzData.options.length <= 2 ? 50 : 40));
   if (!pzRevealed) {
     if (hintLbl) hintLbl.textContent = "";
+    if (verdictEl) { verdictEl.className = "verdict-pill"; verdictEl.textContent = ""; }
     const letterRange = pzData.options.map(o => o.letter).join("/");
     const maxNum = pzData.options.length;
     ansEl.innerHTML = bwMode
@@ -1824,6 +1854,30 @@ function renderPuzzle() {
           <small style="color:#6d9487;">快捷键：1~${maxNum} 或 A~${pzData.options[maxNum - 1]?.letter || "D"} 选择，空格/回车进入下一题</small>
         </div>`;
   } else {
+    const pickedBest = pzData.options.find(o => o.letter === pzBestPick);
+    const pickedWorst = bwMode ? pzData.options.find(o => o.letter === pzWorstPick) : null;
+    const bestOk = !!(pickedBest && pickedBest.is_best);
+    const worstOk = bwMode ? !!(pickedWorst && pickedWorst.is_worst) : true;
+    if (verdictEl) {
+      if (bwMode) {
+        if (bestOk && worstOk) {
+          verdictEl.className = "verdict-pill ok";
+          verdictEl.textContent = "恭喜你全选对了";
+        } else if (bestOk || worstOk) {
+          verdictEl.className = "verdict-pill partial";
+          verdictEl.textContent = "命中一半";
+        } else {
+          verdictEl.className = "verdict-pill no";
+          verdictEl.textContent = "很遗憾选错了";
+        }
+      } else if (bestOk) {
+        verdictEl.className = "verdict-pill ok";
+        verdictEl.textContent = "恭喜你选对了";
+      } else {
+        verdictEl.className = "verdict-pill no";
+        verdictEl.textContent = "很遗憾选错了";
+      }
+    }
     const analysisMap = pzData.analysis || null;
     if (hintLbl) {
       const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || expectedRollouts) : expectedRollouts;
@@ -1854,7 +1908,13 @@ function renderPuzzle() {
       const letterObj = pzData.options.find(o => o.action_idx === item.action_idx);
       const letter = letterObj ? letterObj.letter : null;
       const lTag = letter ? `[${letter}] ` : "";
-      const diffTxt = i === 0 ? "最优" : `Q差 ${item.q_diff}`;
+      const qHover = i === 0 ? `Q=${item.q} · AI最佳` : `Q=${item.q} · Q差 ${item.q_diff}`;
+      let aiTag = "";
+      if (i === 0) {
+        aiTag = `<span class="ai-best-badge" title="满血 Mortal Q值最高">AI最佳</span>`;
+      } else if (bwMode && i === pzData.ranked.length - 1) {
+        aiTag = `<span class="ai-worst-badge" title="满血 Mortal Q值最低">AI最差</span>`;
+      }
 
       let itemCls = "hint-item";
       let pickTag = "";
@@ -1922,8 +1982,8 @@ function renderPuzzle() {
       return `<div class="${itemCls}">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
-            <span class="hint-title-left"><span>${i === 0 ? "★ " : ""}${lTag}${item.label}</span>${simEvTag}${pickTag}</span>
-            <span style="color:#7dd3fc;white-space:nowrap;">${item.rel_prob}% <small style="color:#94a3b8;">(${diffTxt})</small></span>
+            <span class="hint-title-left"><span>${lTag}${item.label}</span>${aiTag}${simEvTag}${pickTag}</span>
+            <span style="color:#7dd3fc;white-space:nowrap;font-weight:700;" title="${qHover}">${item.rel_prob}%</span>
           </div>
           <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${barColor}"></div></div>
           ${intentHtml}
