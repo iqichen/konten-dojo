@@ -137,6 +137,16 @@ class PuzzleBank:
                     print(f"[Mortal 预热] 失败: {exc}", flush=True)
                     time.sleep(0.5)
 
+    TARGET_TURN_POOL = {
+        "early": [2, 3, 3, 4, 4, 5],
+        "mid": [6, 7, 7, 8, 8, 9, 10],
+        "late": [10, 11, 11, 12, 12, 13, 13, 14],
+    }
+
+    @classmethod
+    def _sample_target_turn(cls, stage: str) -> int:
+        return random.choice(cls.TARGET_TURN_POOL.get(stage, [7, 8, 9]))
+
     @staticmethod
     def _classify_stage(turn: int, any_opp_riichi: bool) -> str:
         if turn <= 5:
@@ -191,6 +201,7 @@ class PuzzleBank:
         target_stage: Optional[str] = None,
         target_n: int = 2,
         n_rounds: int = 8,
+        min_turn: int = 1,
     ) -> List[tuple]:
         """Play n_rounds (default 8) in parallel with batched Mortal v3 inference (~8-10x faster on CPU)
         and full replay step tracking for cross-mode import.
@@ -258,6 +269,8 @@ class PuzzleBank:
                     all_cands = res["candidates"]
                     if len(all_cands) >= 2 and any(self._matches_window(all_cands, k) for k in (2, 4, 6)):
                         turn = max(1, int(r["states"][p].at_turn))
+                        if turn > 15:
+                            continue
                         kyoku_slice = list(r["env"].mjai_log[r["kyoku_start"]:])
                         any_opp_r = any(
                             ev.get("type") == "reach" and ev.get("actor") != p
@@ -289,7 +302,11 @@ class PuzzleBank:
                                 },
                             },
                         ))
-                        if target_stage == st_key and self._matches_window(all_cands, target_n):
+                        if (
+                            target_stage == st_key
+                            and turn >= min_turn
+                            and self._matches_window(all_cands, target_n)
+                        ):
                             found_target = True
 
             for ri, r in enumerate(active):
@@ -308,22 +325,25 @@ class PuzzleBank:
 
         return collected
 
-    def _pop_matching(self, stage: str, num_choices: int) -> Optional[dict]:
-        exact_idx = None
-        ge_idx = None
+    def _pop_matching(
+        self,
+        stage: str,
+        num_choices: int,
+        target_turn: Optional[int] = None,
+        max_turn_diff: Optional[int] = None,
+    ) -> Optional[dict]:
+        cands = []
         for i, item in enumerate(self.pool[stage]):
-            vc = len(item["valid_cands"])
             if not self._matches_window(item["valid_cands"], num_choices):
                 continue
-            if vc == num_choices:
-                exact_idx = i
-                break
-            if vc > num_choices and ge_idx is None:
-                ge_idx = i
-        pick_i = exact_idx if exact_idx is not None else ge_idx
-        if pick_i is not None:
-            return self.pool[stage].pop(pick_i)
-        return None
+            dist = abs(item["turn"] - target_turn) if target_turn is not None else 0
+            if max_turn_diff is not None and dist > max_turn_diff:
+                continue
+            cands.append((dist, random.random(), i))
+        if not cands:
+            return None
+        cands.sort()
+        return self.pool[stage].pop(cands[0][2])
 
     def _finalize_puzzle_obj(
         self,
@@ -414,22 +434,27 @@ class PuzzleBank:
 
     def _build_one_puzzle(self, stage: str, num_choices: int) -> Tuple[dict, dict]:
         picked = None
+        target_turn = self._sample_target_turn(stage)
         max_batches = 8 if num_choices == 6 else 5
         for attempt in range(max_batches):
             with self.lock:
-                picked = self._pop_matching(stage, num_choices)
+                # Prefer a pooled puzzle near target_turn; relax distance on later attempts
+                max_diff = 1 if attempt == 0 else (2 if attempt == 1 else None)
+                picked = self._pop_matching(stage, num_choices, target_turn=target_turn, max_turn_diff=max_diff)
             if picked is not None:
                 break
             collected = self._rollout_batch_rounds(
                 target_stage=stage,
                 target_n=num_choices,
                 n_rounds=8,
+                min_turn=target_turn if attempt < 2 else 1,
             )
             if collected:
                 with self.lock:
                     for st_key, snap in collected:
-                        if len(self.pool[st_key]) < self.POOL_CAP:
-                            self.pool[st_key].append(snap)
+                        if len(self.pool[st_key]) >= self.POOL_CAP:
+                            self.pool[st_key].pop(0)
+                        self.pool[st_key].append(snap)
 
         if picked is None:
             with self.lock:
