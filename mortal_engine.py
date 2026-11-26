@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -219,8 +220,43 @@ class MortalModel:
     _instance = None
 
     def __init__(self, weights_path: str = WEIGHTS_PATH):
-        self.device = torch.device("cpu")
-        ckpt = torch.load(weights_path, map_location=self.device, weights_only=False)
+        env_dev = os.environ.get("MORTAL_DEVICE", "").strip().lower()
+        if env_dev == "cpu":
+            self.device = torch.device("cpu")
+        elif env_dev.startswith("cuda") and torch.cuda.is_available():
+            self.device = torch.device(env_dev)
+        elif torch.cuda.is_available():
+            self.device = torch.device("cuda")
+        else:
+            self.device = torch.device("cpu")
+
+        self.is_cuda = self.device.type == "cuda"
+        self._infer_lock = threading.Lock()
+
+        if self.is_cuda:
+            # IMPORTANT: rollout batch sizes vary dynamically every tick (games finish asynchronously),
+            # so cudnn.benchmark MUST be False to avoid cuDNN re-autotuning conv1d kernels on every batch size!
+            torch.backends.cudnn.benchmark = False
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+            self.use_amp = os.environ.get("MORTAL_FP32", "").strip() != "1"
+            self.amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            gpu_name = torch.cuda.get_device_name(self.device)
+            prec = ("BF16" if self.amp_dtype == torch.bfloat16 else "FP16") if self.use_amp else "FP32"
+            self.device_label = f"{gpu_name} (CUDA {prec})"
+        else:
+            self.use_amp = False
+            self.amp_dtype = torch.float32
+            req_t = os.environ.get("MORTAL_CPU_THREADS", "").strip()
+            if req_t.isdigit() and int(req_t) > 0:
+                torch.set_num_threads(int(req_t))
+            else:
+                n_cpu = os.cpu_count() or 4
+                opt_t = min(12, max(4, n_cpu // 2)) if n_cpu >= 12 else n_cpu
+                torch.set_num_threads(opt_t)
+            self.device_label = f"CPU (FP32, {torch.get_num_threads()} 线程)"
+
+        ckpt = torch.load(weights_path, map_location="cpu", weights_only=False)
         cfg = ckpt["config"]
         self.version = cfg["control"].get("version", 3)
         self.tag = ckpt.get("tag", f"mortal-v{self.version}")
@@ -232,6 +268,32 @@ class MortalModel:
         self.dqn = DQN(version=self.version).eval()
         self.brain.load_state_dict(ckpt["mortal"])
         self.dqn.load_state_dict(ckpt["current_dqn"])
+        self.brain.to(self.device)
+        self.dqn.to(self.device)
+
+        if self.is_cuda:
+            # Warm up CUDA context & cuDNN kernels once at startup
+            in_ch = libriichi.consts.obs_shape(self.version)[0]
+            dummy_obs = np.zeros((1, in_ch, 34), dtype=np.float32)
+            dummy_mask = np.ones((1, libriichi.consts.ACTION_SPACE), dtype=np.bool_)
+            self._forward_q_cpu(dummy_obs, dummy_mask)
+
+        print(f"[Mortal] 模型 {self.tag} 已就绪 -> {self.device_label}", flush=True)
+
+    def _forward_q_cpu(self, obs_np: np.ndarray, mask_np: np.ndarray) -> torch.Tensor:
+        """Thread-safe forward pass returning FP32 Q-values on CPU in a single transfer."""
+        with self._infer_lock, torch.inference_mode():
+            obs_t = torch.from_numpy(np.ascontiguousarray(obs_np, dtype=np.float32))
+            mask_t = torch.from_numpy(np.ascontiguousarray(mask_np, dtype=np.bool_))
+            if self.is_cuda:
+                obs_t = obs_t.to(self.device, non_blocking=True)
+                mask_t = mask_t.to(self.device, non_blocking=True)
+                with torch.amp.autocast(device_type="cuda", dtype=self.amp_dtype, enabled=self.use_amp):
+                    phi = self.brain(obs_t)
+                    q_out = self.dqn(phi, mask_t)
+                return q_out.float().cpu()
+            phi = self.brain(obs_t)
+            return self.dqn(phi, mask_t)
 
     @classmethod
     def get(cls) -> "MortalModel":
@@ -248,37 +310,32 @@ class MortalModel:
         )
         kan_feat_mask = state.encode_obs(self.version, True) if need_kan_sel else None
 
-        with torch.inference_mode():
-            obs_t = torch.as_tensor(np.expand_dims(feat, axis=0), device=self.device)
-            mask_t = torch.as_tensor(np.expand_dims(mask, axis=0), device=self.device)
-            phi = self.brain(obs_t)
-            q_out = self.dqn(phi, mask_t)[0]  # (46,)
+        mask_cpu = torch.as_tensor(mask, dtype=torch.bool)
+        q_out = self._forward_q_cpu(np.expand_dims(feat, axis=0), np.expand_dims(mask, axis=0))[0]  # (46,) on CPU
 
-            kan_tile_idx = None
-            if kan_feat_mask is not None:
-                kf, km = kan_feat_mask
-                k_obs = torch.as_tensor(np.expand_dims(kf, axis=0), device=self.device)
-                k_mask = torch.as_tensor(np.expand_dims(km, axis=0), device=self.device)
-                k_q = self.dqn(self.brain(k_obs), k_mask)[0]
-                kan_tile_idx = int(k_q.argmax(-1).item())
+        kan_tile_idx = None
+        if kan_feat_mask is not None:
+            kf, km = kan_feat_mask
+            k_q = self._forward_q_cpu(np.expand_dims(kf, axis=0), np.expand_dims(km, axis=0))[0]
+            kan_tile_idx = int(k_q.argmax(-1).item())
 
-            greedy_idx = int(q_out.argmax(-1).item())
+        greedy_idx = int(q_out.argmax(-1).item())
 
-            # Always take hora if Mortal greedy says hora (even 雀杰 doesn't skip winning!)
-            eps = preset["epsilon"]
-            if eps > 0 and greedy_idx != 43 and int(mask.sum()) > 1:
-                if torch.rand(1).item() < eps:
-                    logits = (q_out / preset["temp"]).masked_fill(~mask_t[0], -torch.inf)
-                    chosen_idx = int(sample_top_p(logits.unsqueeze(0), preset["top_p"]).item())
-                else:
-                    chosen_idx = greedy_idx
+        # Always take hora if Mortal greedy says hora (even 雀杰 doesn't skip winning!)
+        eps = preset["epsilon"]
+        if eps > 0 and greedy_idx != 43 and int(mask.sum()) > 1:
+            if torch.rand(1).item() < eps:
+                logits = (q_out / preset["temp"]).masked_fill(~mask_cpu, -torch.inf)
+                chosen_idx = int(sample_top_p(logits.unsqueeze(0), preset["top_p"]).item())
             else:
                 chosen_idx = greedy_idx
+        else:
+            chosen_idx = greedy_idx
 
-            # Compute display probabilities (temp=0.65 matches Mortal v3 Q-scale for readable %)
-            disp_logits = (q_out / 0.65).masked_fill(~mask_t[0], -torch.inf)
-            disp_probs = torch.softmax(disp_logits, dim=-1).tolist()
-            q_list = q_out.tolist()
+        # Compute display probabilities (temp=0.65 matches Mortal v3 Q-scale for readable %)
+        disp_logits = (q_out / 0.65).masked_fill(~mask_cpu, -torch.inf)
+        disp_probs = torch.softmax(disp_logits, dim=-1).tolist()
+        q_list = q_out.tolist()
 
         candidates = []
         for idx in range(46):
@@ -307,7 +364,7 @@ class MortalModel:
         }
 
     def evaluate_batch(self, items: List[tuple], return_full: bool = False) -> List[dict]:
-        """Fast batched inference for rollout simulations and batched puzzle generation.
+        """Fast batched inference (auto GPU/CPU) for rollout simulations and batched puzzle generation.
 
         Each item is (state, actor, difficulty).
         When return_full=False (default), returns list of chosen MJAI action dicts.
@@ -327,65 +384,60 @@ class MortalModel:
         obs_np = np.stack(obs_list, axis=0)
         mask_np = np.stack(mask_list, axis=0)
 
-        with torch.inference_mode():
-            obs_t = torch.as_tensor(obs_np, dtype=torch.float32, device=self.device)
-            mask_t = torch.as_tensor(mask_np, dtype=torch.bool, device=self.device)
-            phi = self.brain(obs_t)
-            q_out = self.dqn(phi, mask_t)
-            greedy_all = q_out.argmax(dim=-1).tolist()
-            if return_full:
-                disp_logits = (q_out / 0.65).masked_fill(~mask_t, -torch.inf)
-                disp_probs_all = torch.softmax(disp_logits, dim=-1).tolist()
-                q_all_list = q_out.tolist()
+        q_cpu = self._forward_q_cpu(obs_np, mask_np)
+        mask_cpu = torch.as_tensor(mask_np, dtype=torch.bool)
+        greedy_all = q_cpu.argmax(dim=-1).tolist()
+        if return_full:
+            disp_logits = (q_cpu / 0.65).masked_fill(~mask_cpu, -torch.inf)
+            disp_probs_all = torch.softmax(disp_logits, dim=-1).tolist()
+            q_all_list = q_cpu.tolist()
 
-            results = []
-            for i, (state, actor, difficulty) in enumerate(meta):
-                preset = DIFFICULTY_PRESETS.get(difficulty, DIFFICULTY_PRESETS["konten"])
-                eps = preset["epsilon"]
-                greedy_idx = int(greedy_all[i])
-                num_legal = int(mask_np[i].sum())
-                if eps > 0 and greedy_idx != 43 and num_legal > 1 and torch.rand(1).item() < eps:
-                    logits = (q_out[i] / preset["temp"]).masked_fill(~mask_t[i], -torch.inf)
-                    chosen_idx = int(sample_top_p(logits.unsqueeze(0), preset["top_p"]).item())
-                else:
-                    chosen_idx = greedy_idx
+        results = []
+        for i, (state, actor, difficulty) in enumerate(meta):
+            preset = DIFFICULTY_PRESETS.get(difficulty, DIFFICULTY_PRESETS["konten"])
+            eps = preset["epsilon"]
+            greedy_idx = int(greedy_all[i])
+            num_legal = int(mask_np[i].sum())
+            if eps > 0 and greedy_idx != 43 and num_legal > 1 and torch.rand(1).item() < eps:
+                logits = (q_cpu[i] / preset["temp"]).masked_fill(~mask_cpu[i], -torch.inf)
+                chosen_idx = int(sample_top_p(logits.unsqueeze(0), preset["top_p"]).item())
+            else:
+                chosen_idx = greedy_idx
 
-                kan_tile_idx = None
-                if chosen_idx == 42 or (return_full and bool(mask_np[i][42])):
-                    cans = state.last_cans
-                    if (cans.can_ankan or cans.can_kakan) and (
-                        len(state.ankan_candidates()) + len(state.kakan_candidates()) > 1
-                    ):
-                        kf, km = state.encode_obs(self.version, True)
-                        k_obs = torch.as_tensor(np.expand_dims(kf, axis=0), device=self.device)
-                        k_mask = torch.as_tensor(np.expand_dims(km, axis=0), device=self.device)
-                        k_q = self.dqn(self.brain(k_obs), k_mask)[0]
-                        kan_tile_idx = int(k_q.argmax(-1).item())
-                chosen_mjai = action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx)
-                if not return_full:
-                    results.append(chosen_mjai)
-                else:
-                    cands = []
-                    if num_legal >= 2 and greedy_idx != 43:
-                        ql = q_all_list[i]
-                        pl = disp_probs_all[i]
-                        m_row = mask_np[i]
-                        for idx in range(46):
-                            if m_row[idx]:
-                                cands.append({
-                                    "idx": idx,
-                                    "label": action_idx_to_label(idx, state),
-                                    "mjai": action_idx_to_mjai(idx, state, actor, kan_tile_idx),
-                                    "q": round(float(ql[idx]), 3),
-                                    "prob": round(float(pl[idx]) * 100, 1),
-                                })
-                        cands.sort(key=lambda x: -x["q"])
-                    results.append({
-                        "mjai": chosen_mjai,
-                        "greedy_idx": greedy_idx,
-                        "num_legal": num_legal,
-                        "candidates": cands,
-                    })
+            kan_tile_idx = None
+            if chosen_idx == 42 or (return_full and bool(mask_np[i][42])):
+                cans = state.last_cans
+                if (cans.can_ankan or cans.can_kakan) and (
+                    len(state.ankan_candidates()) + len(state.kakan_candidates()) > 1
+                ):
+                    kf, km = state.encode_obs(self.version, True)
+                    k_q = self._forward_q_cpu(np.expand_dims(kf, axis=0), np.expand_dims(km, axis=0))[0]
+                    kan_tile_idx = int(k_q.argmax(-1).item())
+            chosen_mjai = action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx)
+            if not return_full:
+                results.append(chosen_mjai)
+            else:
+                cands = []
+                if num_legal >= 2 and greedy_idx != 43:
+                    ql = q_all_list[i]
+                    pl = disp_probs_all[i]
+                    m_row = mask_np[i]
+                    for idx in range(46):
+                        if m_row[idx]:
+                            cands.append({
+                                "idx": idx,
+                                "label": action_idx_to_label(idx, state),
+                                "mjai": action_idx_to_mjai(idx, state, actor, kan_tile_idx),
+                                "q": round(float(ql[idx]), 3),
+                                "prob": round(float(pl[idx]) * 100, 1),
+                            })
+                    cands.sort(key=lambda x: -x["q"])
+                results.append({
+                    "mjai": chosen_mjai,
+                    "greedy_idx": greedy_idx,
+                    "num_legal": num_legal,
+                    "candidates": cands,
+                })
         return results
 
 

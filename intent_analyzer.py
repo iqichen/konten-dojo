@@ -2,7 +2,7 @@ import copy
 import json
 import random
 from collections import Counter
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import mjai.mlibriichi as libriichi
 import riichienv
@@ -133,23 +133,44 @@ def compute_discard_ukeire(board: dict, discard_pai: str, include_tiles: bool = 
     return res
 
 
-def _build_states_from_events(kyoku_events: List[dict]) -> List[Any]:
-    states = [libriichi.state.PlayerState(i) for i in range(4)]
-    for p in range(4):
-        for ev in kyoku_events:
-            t = ev.get("type")
-            if t == "start_kyoku":
+def _serialize_events_by_seat(kyoku_events: List[dict]) -> List[List[str]]:
+    """Pre-serialize MJAI events once per seat so multiple options reuse identical JSON strings."""
+    by_seat: List[List[str]] = [[], [], [], []]
+    for ev in kyoku_events:
+        t = ev.get("type")
+        if t == "start_kyoku":
+            tehais = ev["tehais"]
+            for p in range(4):
                 ev_p = dict(ev)
                 ev_p["tehais"] = [
-                    ev["tehais"][s] if s == p else ["?"] * len(ev["tehais"][s])
+                    tehais[s] if s == p else ["?"] * len(tehais[s])
                     for s in range(4)
                 ]
-                states[p].update(json.dumps(ev_p, separators=(",", ":")))
-            elif t == "tsumo" and ev.get("actor") != p:
-                states[p].update(json.dumps({"type": "tsumo", "actor": ev["actor"], "pai": "?"}, separators=(",", ":")))
-            else:
-                states[p].update(json.dumps(ev, separators=(",", ":")))
+                by_seat[p].append(json.dumps(ev_p, separators=(",", ":")))
+        elif t == "tsumo":
+            actor = ev.get("actor")
+            full_s = json.dumps(ev, separators=(",", ":"))
+            masked_s = json.dumps({"type": "tsumo", "actor": actor, "pai": "?"}, separators=(",", ":"))
+            for p in range(4):
+                by_seat[p].append(full_s if p == actor else masked_s)
+        else:
+            raw_s = json.dumps(ev, separators=(",", ":"))
+            for p in range(4):
+                by_seat[p].append(raw_s)
+    return by_seat
+
+
+def _build_states_from_serialized(ev_strs_by_seat: List[List[str]]) -> List[Any]:
+    states = [libriichi.state.PlayerState(i) for i in range(4)]
+    for p in range(4):
+        st = states[p]
+        for s in ev_strs_by_seat[p]:
+            st.update(s)
     return states
+
+
+def _build_states_from_events(kyoku_events: List[dict]) -> List[Any]:
+    return _build_states_from_serialized(_serialize_events_by_seat(kyoku_events))
 
 
 def _tid_to_mjai(tid: int) -> str:
@@ -357,11 +378,12 @@ def analyze_puzzle_options(
     board: dict,
     ranked_options: List[dict],
     n_rollouts: int = 50,
-) -> Dict[int, Dict[str, Any]]:
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> Optional[Dict[int, Dict[str, Any]]]:
     """Run batched Mortal v3 Monte Carlo rollouts with Common Random Numbers for each option.
 
-    Returns dict keyed by action_idx with win_rate, deal_in_rate, median_win_pts, robust_ev,
-    riichi_rate, call_rate, top_yaku, is_fold, plus exact 0ms shanten/ukeire for discard options.
+    Supports immediate cancellation via cancel_check() and auto-scales batch size for GPU vs CPU.
+    Returns dict keyed by action_idx (or None if cancelled).
     """
     model = MortalModel.get()
     is_oya = int(base_env.oya) == pov_seat
@@ -375,7 +397,7 @@ def analyze_puzzle_options(
         else:
             static_info[aidx] = {}
 
-    # 2) Run N_rollouts x N_options in memory-friendly chunks (keeping optimal CPU batch size)
+    # 2) Run N_rollouts x N_options in hardware-optimal chunks
     base_seed = random.randint(1, 2_000_000_000)
     stats: Dict[int, dict] = {}
     for opt in ranked_options:
@@ -391,25 +413,37 @@ def analyze_puzzle_options(
             "yaku_cnt": Counter(),
         }
 
+    # Pre-serialize unperturbed kyoku_events ONCE for all original-hand rollouts
+    base_ev_strs = _serialize_events_by_seat(kyoku_events)
+
     # 30% original hidden hands + 70% minimalist same-shanten perturbed worlds (CRN across all options)
     n_orig = max(1, int(round(n_rollouts * 0.30)))
-    chunk_size = max(10, min(25, 90 // max(1, len(ranked_options))))
+    if model.is_cuda:
+        # On GPU, batching all rollouts x options (100~180 games) in one shot maximizes Tensor Core throughput
+        chunk_size = n_rollouts
+    else:
+        chunk_size = max(10, min(25, 90 // max(1, len(ranked_options))))
     max_ticks = 95
 
     for start_r in range(0, n_rollouts, chunk_size):
+        if cancel_check is not None and cancel_check():
+            return None
         end_r = min(n_rollouts, start_r + chunk_size)
         games = []
         for r in range(start_r, end_r):
+            if (r & 3) == 0 and cancel_check is not None and cancel_check():
+                return None
             rng_r = random.Random(base_seed + r * 7919)
             if r < n_orig:
                 det_env = _shuffle_remaining_wall(base_env, rng_r)
-                world_events = kyoku_events
+                world_ev_strs = base_ev_strs
             else:
                 det_env, world_events = _perturb_opponents_minimal(base_env, kyoku_events, pov_seat, rng_r)
+                world_ev_strs = _serialize_events_by_seat(world_events)
             # Share the exact same world (hands + shuffled wall) across all options (Common Random Numbers)
             for opt_i, opt in enumerate(ranked_options):
                 g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
-                g_states = _build_states_from_events(world_events)
+                g_states = _build_states_from_serialized(world_ev_strs)
 
                 obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
                 if pov_seat not in obs_map:
@@ -431,8 +465,10 @@ def analyze_puzzle_options(
                     "init_riichi": bool(g_env.riichi_declared[pov_seat]),
                 })
 
-        # 3) Step all games in this chunk together using batched Mortal v3 CPU inference!
+        # 3) Step all games in this chunk together using batched Mortal v3 GPU/CPU inference!
         for tick in range(max_ticks):
+            if cancel_check is not None and cancel_check():
+                return None
             active = [g for g in games if not g["done"]]
             if not active:
                 break

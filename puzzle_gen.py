@@ -2,7 +2,7 @@ import random
 import threading
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import mjai.mlibriichi as libriichi
 import riichienv
@@ -45,13 +45,16 @@ class PuzzleBank:
         self.model = MortalModel.get()
         self.pool: Dict[str, List[dict]] = {"early": [], "mid": [], "late": []}
 
-        # Background worker state: analyzes current puzzle first, then prepares ONLY 1 next puzzle
-        # Pre-warm the default landing puzzle ("mid", 2-choice) immediately on startup!
+        # Background worker state: analyzes current puzzle first (with instant cancellation on next-puzzle),
+        # then pre-warms a small queue of ready puzzles for the active (stage, num_choices)
+        self._prefetch_depth = 3 if self.model.is_cuda else 2
+        self._batch_rounds = 24 if self.model.is_cuda else 8
         self._worker_cv = threading.Condition()
         self._worker_started = False
+        self._active_gen = 0
         self._pending_jobs: List[dict] = []
         self._prefetch_target: Optional[Tuple[str, int]] = ("mid", 2)
-        self._next_ready: Dict[Tuple[str, int], dict] = {}
+        self._next_ready: Dict[Tuple[str, int], List[dict]] = {}
         self._analyses: Dict[str, Dict[str, Any]] = {}
         self._analysis_order: List[str] = []
 
@@ -78,7 +81,11 @@ class PuzzleBank:
                 return {"status": "not_found", "data": None}
             return {"status": rec["status"], "data": rec["data"]}
 
-    def _run_analysis(self, job_meta: dict) -> Dict[str, Any]:
+    def _run_analysis(
+        self,
+        job_meta: dict,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Optional[Dict[str, Any]]:
         n_rollouts = int(job_meta.get("n_rollouts") or self._rollouts_for_choices(len(job_meta["ranked"])))
         res = analyze_puzzle_options(
             job_meta["env_snap"],
@@ -87,7 +94,10 @@ class PuzzleBank:
             job_meta["board"],
             job_meta["ranked"],
             n_rollouts=n_rollouts,
+            cancel_check=cancel_check,
         )
+        if res is None:
+            return None
         return {str(k): v for k, v in res.items()}
 
     def _worker_loop(self):
@@ -97,23 +107,32 @@ class PuzzleBank:
 
             with self._worker_cv:
                 while not self._pending_jobs and (
-                    self._prefetch_target is None or self._prefetch_target in self._next_ready
+                    self._prefetch_target is None
+                    or len(self._next_ready.get(self._prefetch_target, [])) >= self._prefetch_depth
                 ):
                     self._worker_cv.wait(timeout=3.0)
 
                 if self._pending_jobs:
                     job = self._pending_jobs.pop(0)
-                elif self._prefetch_target is not None and self._prefetch_target not in self._next_ready:
+                elif (
+                    self._prefetch_target is not None
+                    and len(self._next_ready.get(self._prefetch_target, [])) < self._prefetch_depth
+                ):
                     prefetch_key = self._prefetch_target
 
             if job is not None:
                 pid = job["puzzle_id"]
+                job_gen = job.get("gen")
+                cancel_fn = (lambda g=job_gen: self._active_gen != g) if job_gen is not None else None
                 t0 = time.time()
                 try:
-                    str_res = self._run_analysis(job)
-                    self._store_analysis(pid, "ready", str_res)
-                    n_r = job.get("n_rollouts", 40)
-                    print(f"[Mortal 推演] 当前题 {pid} 完成 ({time.time() - t0:.1f}s, {n_r}盘/项)", flush=True)
+                    str_res = self._run_analysis(job, cancel_check=cancel_fn)
+                    if str_res is None:
+                        print(f"[Mortal 推演] 已切题，即时中止旧题 {pid} ({time.time() - t0:.2f}s)", flush=True)
+                    else:
+                        self._store_analysis(pid, "ready", str_res)
+                        n_r = job.get("n_rollouts", 40)
+                        print(f"[Mortal 推演] 当前题 {pid} 完成 ({time.time() - t0:.2f}s, {n_r}盘/项)", flush=True)
                 except Exception as exc:
                     print(f"[Mortal 推演] 当前题 {pid} 失败: {exc}", flush=True)
                     self._store_analysis(pid, "error", {"error": str(exc)})
@@ -121,18 +140,34 @@ class PuzzleBank:
 
             if prefetch_key is not None:
                 st, n_ch = prefetch_key
+                cancel_fn = lambda k=prefetch_key: bool(self._pending_jobs) or self._prefetch_target != k
                 t0 = time.time()
                 try:
-                    pz_obj, job_meta = self._build_one_puzzle(st, n_ch)
-                    str_res = self._run_analysis(job_meta)
+                    built = self._build_one_puzzle(st, n_ch, cancel_check=cancel_fn)
+                    if built is None:
+                        continue
+                    pz_obj, job_meta = built
+                    str_res = self._run_analysis(job_meta, cancel_check=cancel_fn)
+                    if str_res is None:
+                        continue
                     pz_obj["analysis"] = str_res
                     pz_obj["analysis_status"] = "ready"
                     self._store_analysis(pz_obj["puzzle_id"], "ready", str_res)
                     with self._worker_cv:
-                        self._next_ready.clear()
                         if self._prefetch_target == prefetch_key:
-                            self._next_ready[prefetch_key] = pz_obj
-                    print(f"[Mortal 预热] 下一题 ({st}/{n_ch}选1) 已就绪 ({time.time() - t0:.1f}s)", flush=True)
+                            q = self._next_ready.setdefault(prefetch_key, [])
+                            if len(q) < self._prefetch_depth:
+                                q.append(pz_obj)
+                            # Keep at most 3 recently used (stage, n_choices) buckets in memory
+                            while len(self._next_ready) > 3:
+                                oldest_k = next(k for k in self._next_ready if k != prefetch_key)
+                                self._next_ready.pop(oldest_k, None)
+                            cnt = len(q)
+                            mode_str = "6选2" if n_ch == 6 else f"{n_ch}选1"
+                            print(
+                                f"[Mortal 预热] 下一题 ({st}/{mode_str}) 已就绪 [{cnt}/{self._prefetch_depth}] ({time.time() - t0:.2f}s)",
+                                flush=True,
+                            )
                 except Exception as exc:
                     print(f"[Mortal 预热] 失败: {exc}", flush=True)
                     time.sleep(0.5)
@@ -200,12 +235,15 @@ class PuzzleBank:
         self,
         target_stage: Optional[str] = None,
         target_n: int = 2,
-        n_rounds: int = 8,
+        n_rounds: Optional[int] = None,
         min_turn: int = 1,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> List[tuple]:
-        """Play n_rounds (default 8) in parallel with batched Mortal v3 inference (~8-10x faster on CPU)
+        """Play n_rounds (24 on GPU, 8 on CPU) in parallel with batched Mortal v3 inference
         and full replay step tracking for cross-mode import.
         """
+        if n_rounds is None:
+            n_rounds = self._batch_rounds
         game_mode = "4p-red-half"
         rounds = []
         for _ in range(n_rounds):
@@ -229,6 +267,8 @@ class PuzzleBank:
         found_target = False
 
         for _ in range(max_steps):
+            if cancel_check is not None and cancel_check():
+                break
             active = [r for r in rounds if not r["done"]]
             if not active or found_target:
                 break
@@ -432,11 +472,18 @@ class PuzzleBank:
         }
         return pz_obj, job_meta
 
-    def _build_one_puzzle(self, stage: str, num_choices: int) -> Tuple[dict, dict]:
+    def _build_one_puzzle(
+        self,
+        stage: str,
+        num_choices: int,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Optional[Tuple[dict, dict]]:
         picked = None
         target_turn = self._sample_target_turn(stage)
         max_batches = 8 if num_choices == 6 else 5
         for attempt in range(max_batches):
+            if cancel_check is not None and cancel_check():
+                return None
             with self.lock:
                 # Prefer a pooled puzzle near target_turn; relax distance on later attempts
                 max_diff = 1 if attempt == 0 else (2 if attempt == 1 else None)
@@ -446,8 +493,9 @@ class PuzzleBank:
             collected = self._rollout_batch_rounds(
                 target_stage=stage,
                 target_n=num_choices,
-                n_rounds=8,
+                n_rounds=self._batch_rounds,
                 min_turn=target_turn if attempt < 2 else 1,
+                cancel_check=cancel_check,
             )
             if collected:
                 with self.lock:
@@ -455,6 +503,8 @@ class PuzzleBank:
                         if len(self.pool[st_key]) >= self.POOL_CAP:
                             self.pool[st_key].pop(0)
                         self.pool[st_key].append(snap)
+            if cancel_check is not None and cancel_check():
+                return None
 
         if picked is None:
             with self.lock:
@@ -548,7 +598,9 @@ class PuzzleBank:
         )
         self._store_analysis(pz_obj["puzzle_id"], "computing", None)
         with self._worker_cv:
-            self._pending_jobs.insert(0, job_meta)
+            self._active_gen += 1
+            job_meta["gen"] = self._active_gen
+            self._pending_jobs = [job_meta]
             self._worker_cv.notify()
         return pz_obj
 
@@ -560,15 +612,22 @@ class PuzzleBank:
         self.start_worker()
 
         with self._worker_cv:
-            ready = self._next_ready.pop(key, None)
-            if ready is not None:
+            self._active_gen += 1
+            ready_q = self._next_ready.get(key)
+            if ready_q:
+                ready = ready_q.pop(0)
                 self._prefetch_target = key
                 self._worker_cv.notify()
                 return ready
+            self._prefetch_target = key
 
-        pz_obj, job_meta = self._build_one_puzzle(stage, num_choices)
+        built = self._build_one_puzzle(stage, num_choices)
+        if built is None:
+            raise RuntimeError("未能生成足够有效选项的题目，请重试")
+        pz_obj, job_meta = built
         self._store_analysis(pz_obj["puzzle_id"], "computing", None)
         with self._worker_cv:
+            job_meta["gen"] = self._active_gen
             self._pending_jobs = [job_meta]
             self._prefetch_target = key
             self._worker_cv.notify()

@@ -862,9 +862,9 @@ if __name__ == "__main__":
     logging.getLogger("uvicorn.access").addFilter(_QuietPollFilter())
     # Warm up Mortal weights BEFORE binding port and opening browser
     print("正在加载 Mortal v3 模型权重，请稍候...", flush=True)
-    MortalModel.get()
+    m = MortalModel.get()
     get_puzzle_bank().start_worker()
-    print("模型加载完成，正在启动本地服务 http://127.0.0.1:8765 ...", flush=True)
+    print(f"模型加载完成 ({m.device_label})，正在启动本地服务 http://127.0.0.1:8765 ...", flush=True)
     if "--open" in sys.argv:
         threading.Thread(target=_open_browser_when_ready, args=("127.0.0.1", 8765), daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=8765)

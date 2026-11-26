@@ -29,13 +29,20 @@
 
 随后浏览器打开 `http://127.0.0.1:8765`。
 
-## 🛠️ 环境重建说明（首次部署）
+## 🛠️ 环境重建说明（首次部署，自动兼容 CPU / NVIDIA GPU）
 
-1. 创建 Python 3.11 虚拟环境并安装依赖：
+代码会自动检测环境：有 CUDA 显卡时自动启用 **GPU 半精度（BF16/FP16）+ 大批量推理**；无显卡时自动降级为 **CPU 优化线程模式**（也可通过设置环境变量 `MORTAL_DEVICE=cpu` 强制使用 CPU）。纯粹的初始 CPU 存档点已打标签 `v1.0-cpu`。
+
+1. 创建 Python 3.11 虚拟环境并安装基础依赖（默认即为轻量 CPU 版，适合分享给无独显用户）：
    ```powershell
    python -m venv .venv
    .\.venv\Scripts\pip.exe install -r requirements.txt
    ```
+   > **NVIDIA 显卡加速（可选，推荐）**：如果本机有 NVIDIA 独立显卡（如 RTX 30/40/50 系），可替换安装 CUDA 版 PyTorch，出题与 50 盘推演可提速 10×～30×：
+   > ```powershell
+   > .\.venv\Scripts\pip.exe install torch --index-url https://download.pytorch.org/whl/cu128
+   > # 50 系显卡 + 新驱动也可使用 cu130: https://download.pytorch.org/whl/cu130
+   > ```
 2. 克隆上游 Mortal 模型定义到 `upstream/`：
    ```powershell
    git clone https://github.com/Equim-chan/Mortal.git upstream
