@@ -709,6 +709,19 @@
     display: inline-flex; align-items: center; gap: 5px;
     font-weight: 700; line-height: 1.25; flex-wrap: wrap;
   }
+  .pz-stats-card { padding: 8px 10px; }
+  .pz-stats-card h3 { margin-bottom: 6px; }
+  .pz-kpi-sub { font-size: 10px; color: #89aba0; margin-top: 1px; font-variant-numeric: tabular-nums; }
+  .pz-stage-row {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 6px;
+  }
+  .pz-stage-pill {
+    background: rgba(0,0,0,0.24); border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 5px; padding: 3px 5px; text-align: center;
+    font-size: 10.5px; color: #a7c9bd; white-space: nowrap;
+  }
+  .pz-stage-pill b { color: #eef5f2; margin: 0 2px; }
+  .pz-stage-pill small { color: #7fa699; font-size: 9.5px; }
   .intent-box {
     margin-top: 5px; padding-top: 5px;
     border-top: 1px dashed rgba(255,255,255,0.1);
@@ -1015,17 +1028,17 @@
 
   <!-- Puzzle Sidebar -->
   <div class="sidebar">
+    <div class="side-card pz-stats-card">
+      <h3><span>📊 判断力战绩</span><span id="pzVerdictPill" class="verdict-pill"></span></h3>
+      <div id="pzStageStats"></div>
+    </div>
+
     <div class="side-card" style="flex:1;min-height:0;display:flex;flex-direction:column;">
       <h3><span>🎯 Mortal v3 答案解析</span><span id="pzIntentHint" style="font-size:10.5px;color:#8fb8aa;font-weight:400;"></span></h3>
       <div id="pzAnswerPanel" style="color:#89aba0;line-height:1.5;overflow-y:auto;flex:1;padding-right:2px;">
         请从选项卡片（或直接点手牌中带 A/B/C/D 标签的牌）选出最优解。<br>
         <small style="color:#6d9487;">支持快捷键：1~4 / A~D 答题，空格或回车下一题</small>
       </div>
-    </div>
-
-    <div class="side-card">
-      <h3><span>📊 各阶段判断力战绩</span><span id="pzVerdictPill" class="verdict-pill"></span></h3>
-      <div id="pzStageStats" style="font-size:12px;color:#b5d1c7;line-height:1.8;"></div>
     </div>
   </div>
 </div>
@@ -1603,9 +1616,101 @@ let pzWorstPick = null;
 let pzRevealed = false;
 let pzLoading = false;
 const pzStats = {
-  total: 0, correct: 0, streak: 0, bestStreak: 0,
+  total: 0, correct: 0,
+  simTotal: 0, simCorrect: 0,
   byStage: { early: { t: 0, c: 0 }, mid: { t: 0, c: 0 }, late: { t: 0, c: 0 } },
+  history: [], // { puzzleId, stage, modeN, aiOk, aiHalf, simDone, simOk, bestActionIdx, worstActionIdx }
 };
+
+function _checkSimHitForRecord(rec, pzRef) {
+  if (!rec || rec.simDone || !pzRef || !pzRef.analysis || !pzRef.ranked) return false;
+  const anMap = pzRef.analysis;
+  const evItems = [];
+  for (const item of pzRef.ranked) {
+    const an = anMap[String(item.action_idx)];
+    if (an && an.robust_ev !== undefined && an.robust_ev !== null) {
+      evItems.push({ action_idx: item.action_idx, ev: an.robust_ev });
+    }
+  }
+  if (evItems.length < 2) return false;
+  evItems.sort((a, b) => b.ev - a.ev);
+  let simOk = false;
+  if (rec.modeN === 6 && evItems.length >= 6) {
+    const top2Cut = evItems[1].ev;
+    const bot2Cut = evItems[evItems.length - 2].ev;
+    const bestEvObj = evItems.find(x => x.action_idx === rec.bestActionIdx);
+    const worstEvObj = evItems.find(x => x.action_idx === rec.worstActionIdx);
+    simOk = !!(bestEvObj && worstEvObj && bestEvObj.ev >= top2Cut && worstEvObj.ev <= bot2Cut);
+  } else {
+    const maxEv = evItems[0].ev;
+    const bestEvObj = evItems.find(x => x.action_idx === rec.bestActionIdx);
+    simOk = !!(bestEvObj && bestEvObj.ev === maxEv);
+  }
+  rec.simDone = true;
+  rec.simOk = simOk;
+  pzStats.simTotal += 1;
+  if (simOk) pzStats.simCorrect += 1;
+  return true;
+}
+
+/**
+ * Predict Mahjong Soul rank after >= 20 puzzles, combining per-mode calibrated AI accuracy
+ * AND simulated-EV recognition (picking 实战最佳 adds partial credit even when differing from AI!).
+ */
+function computePredictedRank() {
+  const n = pzStats.history.length;
+  if (n < 20) return null;
+
+  // Per-mode calibration: map effective hit rate -> unified 0..100 skill index
+  // Anchors: [random/初心(20), 雀士(35), 雀杰(50), 雀豪(65), 雀圣(80), 魂天(95)]
+  const curves = {
+    2: [[0.50, 20], [0.55, 35], [0.60, 50], [0.64, 65], [0.69, 80], [0.76, 95]],
+    4: [[0.25, 20], [0.33, 35], [0.42, 50], [0.50, 65], [0.57, 80], [0.67, 95]],
+    6: [[0.14, 20], [0.26, 35], [0.39, 50], [0.51, 65], [0.61, 80], [0.74, 95]],
+  };
+  const interp = (val, pts) => {
+    if (val <= pts[0][0]) return Math.max(5, pts[0][1] * (val / Math.max(0.01, pts[0][0])));
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1];
+      const [x1, y1] = pts[i];
+      if (val <= x1) return y0 + (y1 - y0) * ((val - x0) / (x1 - x0));
+    }
+    const last = pts[pts.length - 1];
+    return Math.min(100, last[1] + (val - last[0]) * 40);
+  };
+
+  // Group history by modeN so each mode is calibrated on its own difficulty curve, then weighted-averaged
+  const buckets = {};
+  for (const r of pzStats.history) {
+    const key = r.modeN === 6 ? 6 : (r.modeN <= 2 ? 2 : 4);
+    if (!buckets[key]) buckets[key] = { cnt: 0, effSum: 0 };
+    buckets[key].cnt += 1;
+    // AI hit = 1.0 (+0.08 bonus if also 实战最佳); AI miss + 实战最佳 = 0.35 credit; 6选2 half-hit = 0.35 credit
+    let pts = 0;
+    if (r.aiOk) pts = r.simDone && r.simOk ? 1.08 : 1.0;
+    else if (r.simDone && r.simOk) pts = 0.35;
+    else if (r.aiHalf) pts = 0.35;
+    buckets[key].effSum += pts;
+  }
+
+  let skillSum = 0;
+  let totalCnt = 0;
+  for (const [kStr, bk] of Object.entries(buckets)) {
+    const avgEff = bk.effSum / bk.cnt;
+    const modeSkill = interp(avgEff, curves[Number(kStr)] || curves[4]);
+    skillSum += modeSkill * bk.cnt;
+    totalCnt += bk.cnt;
+  }
+  const skill = Math.round(skillSum / Math.max(1, totalCnt));
+
+  let title = "初心", color = "#94a3b8";
+  if (skill >= 90) { title = "魂天"; color = "#fde047"; }
+  else if (skill >= 76) { title = "雀圣"; color = "#f472b6"; }
+  else if (skill >= 61) { title = "雀豪"; color = "#fb923c"; }
+  else if (skill >= 46) { title = "雀杰"; color = "#38bdf8"; }
+  else if (skill >= 31) { title = "雀士"; color = "#4ade80"; }
+  return { title, color, skill };
+}
 
 function isBestWorstPuzzle() {
   return !!(pzData && (pzData.mode === "best_worst" || (pzData.options && pzData.options.length === 6)));
@@ -1671,6 +1776,11 @@ function pollPuzzleAnalysis(puzzleId, attempt = 0) {
       if (d.status === "ready" && d.data) {
         pzData.analysis = d.data;
         pzData.analysis_status = "ready";
+        // Update async 实战正确率 if the user already answered this puzzle!
+        const rec = pzStats.history.find(r => r.puzzleId === puzzleId && !r.simDone);
+        if (rec && _checkSimHitForRecord(rec, pzData)) {
+          renderPuzzleStats();
+        }
         if (pzRevealed) renderPuzzle();
         return;
       }
@@ -1720,19 +1830,40 @@ async function loadPuzzle() {
 }
 
 function renderPuzzleStats() {
-  const pct = pzStats.total ? Math.round(100 * pzStats.correct / pzStats.total) + "%" : "—";
-  const row = (k, label) => {
+  const aiPct = pzStats.total ? Math.round(100 * pzStats.correct / pzStats.total) + "%" : "—";
+  const simPct = pzStats.simTotal ? Math.round(100 * pzStats.simCorrect / pzStats.simTotal) + "%" : "—";
+  const rank = computePredictedRank();
+  const rankHtml = rank
+    ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="按 2选1/4选1/6选2 各自难度曲线综合 AI 与实战表现评定">实力分 ${rank.skill}</div>`
+    : `<b style="color:#94a3b8;font-size:12px;">还差 ${Math.max(0, 20 - pzStats.total)} 题</b><div class="pz-kpi-sub">${pzStats.total}/20 解锁</div>`;
+
+  const stagePill = (k, shortName) => {
     const o = pzStats.byStage[k];
     const p = o.t ? Math.round(100 * o.c / o.t) + "%" : "—";
-    return `<div style="display:flex;justify-content:space-between;"><span>${label}</span><span><b>${p}</b> <small style="color:#89aba0;">(${o.c}/${o.t})</small></span></div>`;
+    return `<div class="pz-stage-pill">${shortName}<b>${p}</b><small>(${o.c}/${o.t})</small></div>`;
   };
-  document.getElementById("pzStageStats").innerHTML =
-    row("early", "序盘 (1~5巡)") + row("mid", "中盘 (6~10巡)") + row("late", "终盘 (11巡+/押引)") +
-    `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;justify-content:space-between;">
-      <span>总正确率</span><span><b style="color:#4ade80;">${pct}</b> <small style="color:#89aba0;">(${pzStats.correct}/${pzStats.total})</small></span>
+
+  document.getElementById("pzStageStats").innerHTML = `
+    <div class="eval-kpi-row" style="margin-bottom:0;">
+      <div class="eval-kpi" title="按满血 Mortal Q值判定">
+        <small>AI 正确率</small>
+        <b style="color:#38bdf8;">${aiPct}</b>
+        <div class="pz-kpi-sub">${pzStats.correct}/${pzStats.total}</div>
+      </div>
+      <div class="eval-kpi" title="按本局推演收支最佳判定（推演完成后自动补计）">
+        <small>实战正确率</small>
+        <b style="color:#f5c542;">${simPct}</b>
+        <div class="pz-kpi-sub">${pzStats.simCorrect}/${pzStats.simTotal}</div>
+      </div>
+      <div class="eval-kpi" title="答满 20 题后结合 AI 正确率与实战正确率综合预测段位">
+        <small>预测段位</small>
+        ${rankHtml}
+      </div>
     </div>
-    <div style="display:flex;justify-content:space-between;">
-      <span>连胜 / 最高</span><span><b style="color:#f5c542;">${pzStats.streak}</b> <small style="color:#89aba0;">/ ${pzStats.bestStreak} 题</small></span>
+    <div class="pz-stage-row">
+      ${stagePill("early", "序盘")}
+      ${stagePill("mid", "中盘")}
+      ${stagePill("late", "终盘")}
     </div>`;
 }
 
@@ -2426,19 +2557,30 @@ function answerPuzzle(letter) {
     pzWorstPick = letter;
     pzRevealed = true;
     const bestOpt = pzData.options.find(o => o.letter === pzBestPick);
-    const isAllOk = !!(bestOpt && bestOpt.is_best && opt.is_worst);
+    const bestHit = !!(bestOpt && bestOpt.is_best);
+    const worstHit = !!opt.is_worst;
+    const isAllOk = bestHit && worstHit;
     if (!pzData._imported) {
       pzStats.total += 1;
       const stBucket = pzStats.byStage[pzData.stage];
       if (stBucket) stBucket.t += 1;
       if (isAllOk) {
         pzStats.correct += 1;
-        pzStats.streak += 1;
-        if (pzStats.streak > pzStats.bestStreak) pzStats.bestStreak = pzStats.streak;
         if (stBucket) stBucket.c += 1;
-      } else {
-        pzStats.streak = 0;
       }
+      const rec = {
+        puzzleId: pzData.puzzle_id,
+        stage: pzData.stage,
+        modeN: pzData.options.length,
+        aiOk: isAllOk,
+        aiHalf: !isAllOk && (bestHit || worstHit),
+        simDone: false,
+        simOk: false,
+        bestActionIdx: bestOpt ? bestOpt.action_idx : null,
+        worstActionIdx: opt.action_idx,
+      };
+      pzStats.history.push(rec);
+      _checkSimHitForRecord(rec, pzData);
       renderPuzzleStats();
     }
     renderPuzzle();
@@ -2453,12 +2595,21 @@ function answerPuzzle(letter) {
     if (stBucket) stBucket.t += 1;
     if (opt.is_best) {
       pzStats.correct += 1;
-      pzStats.streak += 1;
-      if (pzStats.streak > pzStats.bestStreak) pzStats.bestStreak = pzStats.streak;
       if (stBucket) stBucket.c += 1;
-    } else {
-      pzStats.streak = 0;
     }
+    const rec = {
+      puzzleId: pzData.puzzle_id,
+      stage: pzData.stage,
+      modeN: pzData.options.length,
+      aiOk: !!opt.is_best,
+      aiHalf: false,
+      simDone: false,
+      simOk: false,
+      bestActionIdx: opt.action_idx,
+      worstActionIdx: null,
+    };
+    pzStats.history.push(rec);
+    _checkSimHitForRecord(rec, pzData);
     renderPuzzleStats();
   }
   renderPuzzle();
