@@ -12,6 +12,7 @@ weights/*.pt
 weights/*.onnx
 
 # Temporary / local files
+对局文件/
 _tmp*
 *.log
 .DS_Store
