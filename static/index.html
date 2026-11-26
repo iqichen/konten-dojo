@@ -1835,7 +1835,7 @@ function renderPuzzleStats() {
   const rank = computePredictedRank();
   const rankHtml = rank
     ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="按 2选1/4选1/6选2 各自难度曲线综合 AI 与实战表现评定">实力分 ${rank.skill}</div>`
-    : `<b style="color:#94a3b8;font-size:12px;">还差 ${Math.max(0, 20 - pzStats.total)} 题</b><div class="pz-kpi-sub">${pzStats.total}/20 解锁</div>`;
+    : `<b style="color:#94a3b8;">${pzStats.total}/20</b><div class="pz-kpi-sub">解锁</div>`;
 
   const stagePill = (k, shortName) => {
     const o = pzStats.byStage[k];
