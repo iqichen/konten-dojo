@@ -1654,62 +1654,42 @@ function _checkSimHitForRecord(rec, pzRef) {
 }
 
 /**
- * Predict Mahjong Soul rank after >= 20 puzzles, combining per-mode calibrated AI accuracy
- * AND simulated-EV recognition (picking 实战最佳 adds partial credit even when differing from AI!).
+ * Predict Mahjong Soul rank (雀杰及以上) after >= 20 eligible puzzles (4选1 / 6选2 only; 2选1 excluded).
+ * Effective score combines AI accuracy and simulated-EV recognition (实战最佳):
+ *   - AI hit: 1.00 (1.08 if also 实战最佳)
+ *   - AI miss + 实战最佳: 0.40
+ *   - 6选2 half-hit: 0.40 (0.55 if also 实战最佳)
+ * Thresholds: <45% 雀杰以下 | 45% 雀杰 | 55% 雀豪 | 65% 雀圣 | 75% 魂天 | >=85% 魂天·极
  */
+function getRankEligibleHistory() {
+  return pzStats.history.filter(r => r.modeN >= 4);
+}
+
 function computePredictedRank() {
-  const n = pzStats.history.length;
-  if (n < 20) return null;
+  const eligible = getRankEligibleHistory();
+  if (eligible.length < 20) return null;
 
-  // Per-mode calibration: map effective hit rate -> unified 0..100 skill index
-  // Anchors: [random/初心(20), 雀士(35), 雀杰(50), 雀豪(65), 雀圣(80), 魂天(95)]
-  const curves = {
-    2: [[0.50, 20], [0.55, 35], [0.60, 50], [0.64, 65], [0.69, 80], [0.76, 95]],
-    4: [[0.25, 20], [0.33, 35], [0.42, 50], [0.50, 65], [0.57, 80], [0.67, 95]],
-    6: [[0.14, 20], [0.26, 35], [0.39, 50], [0.51, 65], [0.61, 80], [0.74, 95]],
-  };
-  const interp = (val, pts) => {
-    if (val <= pts[0][0]) return Math.max(5, pts[0][1] * (val / Math.max(0.01, pts[0][0])));
-    for (let i = 1; i < pts.length; i++) {
-      const [x0, y0] = pts[i - 1];
-      const [x1, y1] = pts[i];
-      if (val <= x1) return y0 + (y1 - y0) * ((val - x0) / (x1 - x0));
-    }
-    const last = pts[pts.length - 1];
-    return Math.min(100, last[1] + (val - last[0]) * 40);
-  };
-
-  // Group history by modeN so each mode is calibrated on its own difficulty curve, then weighted-averaged
-  const buckets = {};
-  for (const r of pzStats.history) {
-    const key = r.modeN === 6 ? 6 : (r.modeN <= 2 ? 2 : 4);
-    if (!buckets[key]) buckets[key] = { cnt: 0, effSum: 0 };
-    buckets[key].cnt += 1;
-    // AI hit = 1.0 (+0.08 bonus if also 实战最佳); AI miss + 实战最佳 = 0.35 credit; 6选2 half-hit = 0.35 credit
+  let effSum = 0;
+  for (const r of eligible) {
     let pts = 0;
-    if (r.aiOk) pts = r.simDone && r.simOk ? 1.08 : 1.0;
-    else if (r.simDone && r.simOk) pts = 0.35;
-    else if (r.aiHalf) pts = 0.35;
-    buckets[key].effSum += pts;
+    if (r.aiOk) {
+      pts = r.simDone && r.simOk ? 1.08 : 1.0;
+    } else if (r.aiHalf) {
+      pts = r.simDone && r.simOk ? 0.55 : 0.40;
+    } else if (r.simDone && r.simOk) {
+      pts = 0.40;
+    }
+    effSum += pts;
   }
+  const effPct = Math.round((effSum / eligible.length) * 100);
 
-  let skillSum = 0;
-  let totalCnt = 0;
-  for (const [kStr, bk] of Object.entries(buckets)) {
-    const avgEff = bk.effSum / bk.cnt;
-    const modeSkill = interp(avgEff, curves[Number(kStr)] || curves[4]);
-    skillSum += modeSkill * bk.cnt;
-    totalCnt += bk.cnt;
-  }
-  const skill = Math.round(skillSum / Math.max(1, totalCnt));
-
-  let title = "初心", color = "#94a3b8";
-  if (skill >= 90) { title = "魂天"; color = "#fde047"; }
-  else if (skill >= 76) { title = "雀圣"; color = "#f472b6"; }
-  else if (skill >= 61) { title = "雀豪"; color = "#fb923c"; }
-  else if (skill >= 46) { title = "雀杰"; color = "#38bdf8"; }
-  else if (skill >= 31) { title = "雀士"; color = "#4ade80"; }
-  return { title, color, skill };
+  let title = "雀杰以下", color = "#94a3b8";
+  if (effPct >= 85) { title = "魂天·极"; color = "#fde047"; }
+  else if (effPct >= 75) { title = "魂天"; color = "#fde047"; }
+  else if (effPct >= 65) { title = "雀圣"; color = "#f472b6"; }
+  else if (effPct >= 55) { title = "雀豪"; color = "#fb923c"; }
+  else if (effPct >= 45) { title = "雀杰"; color = "#38bdf8"; }
+  return { title, color, effPct };
 }
 
 function isBestWorstPuzzle() {
@@ -1832,10 +1812,11 @@ async function loadPuzzle() {
 function renderPuzzleStats() {
   const aiPct = pzStats.total ? Math.round(100 * pzStats.correct / pzStats.total) + "%" : "—";
   const simPct = pzStats.simTotal ? Math.round(100 * pzStats.simCorrect / pzStats.simTotal) + "%" : "—";
+  const rankCnt = getRankEligibleHistory().length;
   const rank = computePredictedRank();
   const rankHtml = rank
-    ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="按 2选1/4选1/6选2 各自难度曲线综合 AI 与实战表现评定">实力分 ${rank.skill}</div>`
-    : `<b style="color:#94a3b8;">${pzStats.total}/20</b><div class="pz-kpi-sub">解锁</div>`;
+    ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="仅统计 4选1 与 6选2，综合 AI 正确率与实战最佳认可">有效率 ${rank.effPct}%</div>`
+    : `<b style="color:#94a3b8;">${rankCnt}/20</b><div class="pz-kpi-sub">解锁</div>`;
 
   const stagePill = (k, shortName) => {
     const o = pzStats.byStage[k];
@@ -1855,7 +1836,7 @@ function renderPuzzleStats() {
         <b style="color:#f5c542;">${simPct}</b>
         <div class="pz-kpi-sub">${pzStats.simCorrect}/${pzStats.simTotal}</div>
       </div>
-      <div class="eval-kpi" title="答满 20 题后结合 AI 正确率与实战正确率综合预测段位">
+      <div class="eval-kpi" title="仅统计 4选1 与 6选2，答满 20 题后结合 AI 正确率与实战正确率综合预测段位（2选1 不计入）">
         <small>预测段位</small>
         ${rankHtml}
       </div>
