@@ -1036,7 +1036,7 @@
   <div class="sidebar">
     <div class="side-card pz-stats-card">
       <h3>
-        <span>📊 判断力战绩</span>
+        <span>📊 王牌战力</span>
         <span style="display:inline-flex;align-items:center;gap:6px;">
           <span id="pzVerdictPill" class="verdict-pill"></span>
           <button class="pz-reset-btn" onclick="resetPuzzleStats()" title="清空本地保存的战绩与段位记录">重置</button>
@@ -1915,17 +1915,17 @@ function renderPuzzleStats() {
   document.getElementById("pzStageStats").innerHTML = `
     <div class="eval-kpi-row" style="margin-bottom:0;">
       <div class="eval-kpi" title="按满血 Mortal Q值判定">
-        <small>AI 正确率</small>
+        <small>AI 吻合率</small>
         <b style="color:#38bdf8;">${aiPct}</b>
         <div class="pz-kpi-sub">${pzStats.correct}/${pzStats.total}</div>
       </div>
       <div class="eval-kpi" title="按本局推演收支最佳判定（推演完成后自动补计）">
-        <small>实战正确率</small>
+        <small>实战最佳率</small>
         <b style="color:#f5c542;">${simPct}</b>
         <div class="pz-kpi-sub">${pzStats.simCorrect}/${pzStats.simTotal}</div>
       </div>
-      <div class="eval-kpi" title="仅统计 4选1 与 6选2，答满 20 题后结合 AI 正确率与实战正确率综合预测段位（2选1 不计入）">
-        <small>预测段位</small>
+      <div class="eval-kpi" title="仅统计 4选1 与 6选2，答满 20 题后结合 AI 吻合率与实战最佳率综合评定段位（2选1 不计入）">
+        <small>段位评定</small>
         ${rankHtml}
       </div>
     </div>
