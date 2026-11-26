@@ -257,7 +257,7 @@ class PuzzleBank:
                     step_actions[ri][p] = match_mjai_to_legal(obs, res["mjai"])
                     all_cands = res["candidates"]
                     if len(all_cands) >= 2 and any(self._matches_window(all_cands, k) for k in (2, 4, 6)):
-                        turn = int(r["states"][p].at_turn) + 1
+                        turn = max(1, int(r["states"][p].at_turn))
                         kyoku_slice = list(r["env"].mjai_log[r["kyoku_start"]:])
                         any_opp_r = any(
                             ev.get("type") == "reach" and ev.get("actor") != p
@@ -494,7 +494,7 @@ class PuzzleBank:
             cands = all_cands[: max(2, min(len(all_cands), target_k))]
 
         kyoku_slice = list(env.mjai_log[kyoku_start:])
-        turn = int(states[pov].at_turn) + 1
+        turn = max(1, int(states[pov].at_turn))
         any_opp_r = any(ev.get("type") == "reach" and ev.get("actor") != pov for ev in kyoku_slice)
         stage = self._classify_stage(turn, any_opp_r)
         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), pov)

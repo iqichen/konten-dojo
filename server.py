@@ -151,7 +151,7 @@ class GameSession:
         ev["q_loss_sum"][seat] += min(q_loss, 4.0)
         if seat == self.human_seat:
             h = self.human_seat
-            turn_num = int(self.states[h].at_turn) + 1
+            turn_num = max(1, int(self.states[h].at_turn))
             you_lbl = action_idx_to_label(chosen_idx, self.states[h])
             mortal_lbl = action_idx_to_label(res["greedy_idx"], self.states[h])
             self.last_human_review = {
@@ -689,7 +689,7 @@ class GameSession:
             "discards": rot["discards"],
             "last_actor": rot["last_actor"],
             "last_tile": rot["last_tile"],
-            "turn": int(self.states[h].at_turn) + 1,
+            "turn": max(1, int(self.states[h].at_turn)),
             "legal_actions": [] if waiting_bots else legal_ui,
             "waiting_for_bots": waiting_bots,
             "shanten": shanten,
