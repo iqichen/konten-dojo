@@ -1736,11 +1736,11 @@ function _checkSimHitForRecord(rec, pzRef) {
 
 /**
  * Predict Mahjong Soul rank (雀杰及以上) after >= 20 eligible puzzles (4选1 / 6选2 only; 2选1 excluded).
- * Effective score (capped strictly in 0..100%) combines AI accuracy, simulated-EV recognition, and blunder penalty:
- *   - AI hit: 1.00
- *   - AI miss + 实战最佳: 0.35
- *   - 6选2 half-hit: 0.30 (0.45 if also 实战最佳)
- *   - Consensus blunder (AI最差 + 实战最差): -0.25
+ * Effective score (capped strictly in 0..100%) combines AI accuracy, simulated-EV recognition, and worst-pick penalties:
+ *   - AI hit: +1.00 (exempt from 实战最差 penalty)
+ *   - 6选2 half-hit: +0.30 (+0.45 if also 实战最佳)
+ *   - AI miss + 实战最佳: +0.35 (exempt from AI最差 penalty)
+ *   - Otherwise: AI最差 -> -0.20, 实战最差 -> -0.10 (additive if both)
  * Thresholds: <45% 雀杰以下 | 45% 雀杰 | 55% 雀豪 | 65% 雀圣 | 75% 魂天 | >=85% 魂天·极
  */
 function getRankEligibleHistory() {
@@ -1762,8 +1762,9 @@ function computePredictedRank() {
       pts = r.simDone && r.simOk ? 0.45 : 0.30;
     } else if (r.simDone && r.simOk) {
       pts = 0.35;
-    } else if (r.aiWorstPick && r.simDone && r.simWorstPick) {
-      pts = -0.25;
+    } else {
+      if (r.aiWorstPick) pts -= 0.20;
+      if (r.simDone && r.simWorstPick) pts -= 0.10;
     }
     effSum += pts;
   }
