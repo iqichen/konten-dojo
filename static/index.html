@@ -659,16 +659,27 @@
   }
   .pick-badge.no { background: rgba(239, 68, 68, 0.28); border: 1px solid rgba(248, 113, 113, 0.65); color: #fecaca; }
   .sim-best-badge {
-    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
+    display: inline-flex; align-items: center; line-height: 1;
+    padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
     background: linear-gradient(135deg, #fde047, #eab308); color: #1c1403;
     box-shadow: 0 1px 6px rgba(245, 197, 66, 0.4);
-    margin-left: 5px; vertical-align: middle;
   }
   .sim-worst-badge {
-    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
+    display: inline-flex; align-items: center; line-height: 1;
+    padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
     background: linear-gradient(135deg, #9f1239, #6b112c); color: #fecdd3;
     border: 1px solid rgba(251, 113, 133, 0.45);
-    margin-left: 5px; vertical-align: middle;
+  }
+  #pzAnswerPanel .hint-item {
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border-radius: 7px;
+  }
+  #pzAnswerPanel .hint-item:last-child { margin-bottom: 0; }
+  #pzAnswerPanel .intent-box { margin-top: 6px; padding-top: 6px; gap: 5px; }
+  .hint-title-left {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-weight: 700; line-height: 1.25; flex-wrap: wrap;
   }
   .intent-box {
     margin-top: 5px; padding-top: 5px;
@@ -1813,42 +1824,18 @@ function renderPuzzle() {
           <small style="color:#6d9487;">快捷键：1~${maxNum} 或 A~${pzData.options[maxNum - 1]?.letter || "D"} 选择，空格/回车进入下一题</small>
         </div>`;
   } else {
-    const pickedBest = pzData.options.find(o => o.letter === pzBestPick);
-    const pickedWorst = bwMode ? pzData.options.find(o => o.letter === pzWorstPick) : null;
-    const bests = pzData.options.filter(o => o.is_best);
-    const best = bests[0] || pzData.options[0];
-    const worsts = bwMode ? pzData.options.filter(o => o.is_worst) : [];
-    const bestOk = !!(pickedBest && pickedBest.is_best);
-    const worstOk = bwMode ? !!(pickedWorst && pickedWorst.is_worst) : true;
     const analysisMap = pzData.analysis || null;
     if (hintLbl) {
       const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || expectedRollouts) : expectedRollouts;
       hintLbl.textContent = analysisMap ? `Mortal ${sampleN}盘推演` : (pzData.analysis_status === "computing" ? `${expectedRollouts}盘推演中...` : "");
     }
     let html = "";
-    if (bwMode) {
-      const bLetters = bests.map(x => `${x.letter}(${x.label})`).join(" / ");
-      const wLetters = worsts.map(w => `${w.letter}(${w.label})`).join(" / ");
-      if (bestOk && worstOk) {
-        html = `<div class="pz-banner ok">✅ 完美全中！优手 <b>${pickedBest.letter} (${pickedBest.label})</b> + 恶手 <b>${pickedWorst.letter} (${pickedWorst.label})</b> 全部命中</div>`;
-      } else if (bestOk && !worstOk) {
-        html = `<div class="pz-banner partial">🟡 选对优手，漏看恶手！优手 <b>${pickedBest.letter}</b> ✓ ｜ 你选最差 ${pickedWorst.letter}，真恶手为 <b>${wLetters}</b></div>`;
-      } else if (!bestOk && worstOk) {
-        html = `<div class="pz-banner partial">🟡 识破恶手，优手偏了！恶手 <b>${pickedWorst.letter}</b> ✓ ｜ 优手为 <b>${bLetters}</b></div>`;
-      } else {
-        html = `<div class="pz-banner no">❌ 两项均偏！优手 <b>${bLetters}</b> ｜ 恶手 <b>${wLetters}</b></div>`;
-      }
-    } else {
-      html = bestOk
-        ? `<div class="pz-banner ok">✅ 答对了！与满血 Mortal 一致（${best.letter}: ${best.label}）</div>`
-        : `<div class="pz-banner no">❌ 选偏了！你选了 ${pickedBest.letter} (${pickedBest.label})，最优解是 <b>${best.letter} (${best.label})</b></div>`;
-    }
     if (pzData._imported && pzData.imported_prev_choice) {
       const pc = pzData.imported_prev_choice;
       const prevTxt = pc.best
         ? `最优 ${pc.best.letter}(${pc.best.label}) · 最差 ${pc.worst ? pc.worst.letter + "(" + pc.worst.label + ")" : "—"}`
         : `${pc.letter} · ${pc.label}`;
-      html += `<div style="font-size:11px;color:#c4b5fd;margin:-4px 0 8px;">📂 复刻题（存档记录曾选：${prevTxt}）</div>`;
+      html += `<div style="font-size:11px;color:#c4b5fd;margin:0 0 8px;">📂 复刻题（存档记录曾选：${prevTxt}）</div>`;
     }
     // Find highest (and for 4/6-choice, lowest) simulated EV across ranked options when analysis is ready
     let bestSimEv = null;
@@ -1935,7 +1922,7 @@ function renderPuzzle() {
       return `<div class="${itemCls}">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
-            <b>${i === 0 ? "★ " : ""}${lTag}${item.label}${simEvTag}${pickTag}</b>
+            <span class="hint-title-left"><span>${i === 0 ? "★ " : ""}${lTag}${item.label}</span>${simEvTag}${pickTag}</span>
             <span style="color:#7dd3fc;white-space:nowrap;">${item.rel_prob}% <small style="color:#94a3b8;">(${diffTxt})</small></span>
           </div>
           <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${barColor}"></div></div>
