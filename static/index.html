@@ -686,6 +686,12 @@
     display: inline-flex;
     background: rgba(153, 27, 27, 0.5); border: 1px solid #f87171; color: #fecaca;
   }
+  .pz-reset-btn {
+    background: transparent; border: 1px solid rgba(148, 163, 184, 0.3);
+    color: #94a3b8; border-radius: 5px; padding: 1px 6px; font-size: 10px;
+    cursor: pointer; line-height: 1.4; transition: all 0.15s;
+  }
+  .pz-reset-btn:hover { color: #fecaca; border-color: rgba(248, 113, 113, 0.65); background: rgba(153, 27, 27, 0.28); }
   .sim-best-badge {
     display: inline-flex; align-items: center; line-height: 1;
     padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
@@ -1029,7 +1035,13 @@
   <!-- Puzzle Sidebar -->
   <div class="sidebar">
     <div class="side-card pz-stats-card">
-      <h3><span>📊 判断力战绩</span><span id="pzVerdictPill" class="verdict-pill"></span></h3>
+      <h3>
+        <span>📊 判断力战绩</span>
+        <span style="display:inline-flex;align-items:center;gap:6px;">
+          <span id="pzVerdictPill" class="verdict-pill"></span>
+          <button class="pz-reset-btn" onclick="resetPuzzleStats()" title="清空本地保存的战绩与段位记录">重置</button>
+        </span>
+      </h3>
       <div id="pzStageStats"></div>
     </div>
 
@@ -1615,12 +1627,76 @@ let pzBestPick = null;
 let pzWorstPick = null;
 let pzRevealed = false;
 let pzLoading = false;
-const pzStats = {
-  total: 0, correct: 0,
-  simTotal: 0, simCorrect: 0,
-  byStage: { early: { t: 0, c: 0 }, mid: { t: 0, c: 0 }, late: { t: 0, c: 0 } },
-  history: [], // { puzzleId, stage, modeN, aiOk, aiHalf, simDone, simOk, bestActionIdx, worstActionIdx }
-};
+const PZ_STATS_KEY = "wanpai_dojo_pz_stats_v1";
+const RANK_MIN_PUZZLES = 20;
+const RANK_WINDOW_SIZE = 50;
+
+function createEmptyPzStats() {
+  return {
+    total: 0, correct: 0,
+    simTotal: 0, simCorrect: 0,
+    byStage: { early: { t: 0, c: 0 }, mid: { t: 0, c: 0 }, late: { t: 0, c: 0 } },
+    history: [], // { puzzleId, stage, modeN, aiOk, aiHalf, simDone, simOk, bestActionIdx, worstActionIdx }
+  };
+}
+
+let pzStats = createEmptyPzStats();
+
+function savePuzzleStats() {
+  try {
+    const trimmed = {
+      ...pzStats,
+      history: pzStats.history.slice(-300),
+    };
+    localStorage.setItem(PZ_STATS_KEY, JSON.stringify(trimmed));
+  } catch (e) {
+    console.warn("savePuzzleStats failed:", e);
+  }
+}
+
+function loadPuzzleStats() {
+  try {
+    const raw = localStorage.getItem(PZ_STATS_KEY);
+    if (!raw) return;
+    const d = JSON.parse(raw);
+    if (!d || typeof d !== "object") return;
+    const base = createEmptyPzStats();
+    base.total = Number(d.total) || 0;
+    base.correct = Number(d.correct) || 0;
+    base.simTotal = Number(d.simTotal) || 0;
+    base.simCorrect = Number(d.simCorrect) || 0;
+    if (d.byStage && typeof d.byStage === "object") {
+      for (const k of ["early", "mid", "late"]) {
+        if (d.byStage[k]) {
+          base.byStage[k] = {
+            t: Number(d.byStage[k].t) || 0,
+            c: Number(d.byStage[k].c) || 0,
+          };
+        }
+      }
+    }
+    if (Array.isArray(d.history)) {
+      base.history = d.history.slice(-300);
+    }
+    pzStats = base;
+  } catch (e) {
+    console.warn("loadPuzzleStats failed:", e);
+  }
+}
+
+function resetPuzzleStats() {
+  if (pzStats.total === 0 && pzStats.history.length === 0) {
+    showToast("当前暂无战绩记录");
+    return;
+  }
+  if (!confirm("确定清空所有本地战绩与段位进度，重新开始计数吗？")) return;
+  pzStats = createEmptyPzStats();
+  try { localStorage.removeItem(PZ_STATS_KEY); } catch (e) {}
+  renderPuzzleStats();
+  showToast("已重置战绩与段位记录");
+}
+
+loadPuzzleStats();
 
 function _checkSimHitForRecord(rec, pzRef) {
   if (!rec || rec.simDone || !pzRef || !pzRef.analysis || !pzRef.ranked) return false;
@@ -1667,10 +1743,12 @@ function getRankEligibleHistory() {
 
 function computePredictedRank() {
   const eligible = getRankEligibleHistory();
-  if (eligible.length < 20) return null;
+  if (eligible.length < RANK_MIN_PUZZLES) return null;
 
+  // Use sliding window of the latest 50 eligible puzzles so recent improvement reflects promptly
+  const win = eligible.slice(-RANK_WINDOW_SIZE);
   let effSum = 0;
-  for (const r of eligible) {
+  for (const r of win) {
     let pts = 0;
     if (r.aiOk) {
       pts = 1.0;
@@ -1681,7 +1759,7 @@ function computePredictedRank() {
     }
     effSum += pts;
   }
-  const effPct = Math.min(100, Math.round((effSum / eligible.length) * 100));
+  const effPct = Math.min(100, Math.round((effSum / win.length) * 100));
 
   let title = "雀杰以下", color = "#94a3b8";
   if (effPct >= 85) { title = "魂天·极"; color = "#fde047"; }
@@ -1689,7 +1767,7 @@ function computePredictedRank() {
   else if (effPct >= 65) { title = "雀圣"; color = "#f472b6"; }
   else if (effPct >= 55) { title = "雀豪"; color = "#fb923c"; }
   else if (effPct >= 45) { title = "雀杰"; color = "#38bdf8"; }
-  return { title, color, effPct };
+  return { title, color, effPct, winSize: win.length, totalEligible: eligible.length };
 }
 
 function isBestWorstPuzzle() {
@@ -1759,6 +1837,7 @@ function pollPuzzleAnalysis(puzzleId, attempt = 0) {
         // Update async 实战正确率 if the user already answered this puzzle!
         const rec = pzStats.history.find(r => r.puzzleId === puzzleId && !r.simDone);
         if (rec && _checkSimHitForRecord(rec, pzData)) {
+          savePuzzleStats();
           renderPuzzleStats();
         }
         if (pzRevealed) renderPuzzle();
@@ -1815,8 +1894,8 @@ function renderPuzzleStats() {
   const rankCnt = getRankEligibleHistory().length;
   const rank = computePredictedRank();
   const rankHtml = rank
-    ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="仅统计 4选1 与 6选2，综合 AI 正确率与实战最佳认可">有效率 ${rank.effPct}%</div>`
-    : `<b style="color:#94a3b8;">${rankCnt}/20</b><div class="pz-kpi-sub">解锁</div>`;
+    ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="仅统计 4选1 与 6选2（超过 50 题自动按近 50 题滑动窗口计算）">${rank.totalEligible > RANK_WINDOW_SIZE ? `近${rank.winSize}题 ` : "有效率 "}${rank.effPct}%</div>`
+    : `<b style="color:#94a3b8;">${rankCnt}/${RANK_MIN_PUZZLES}</b><div class="pz-kpi-sub">解锁</div>`;
 
   const stagePill = (k, shortName) => {
     const o = pzStats.byStage[k];
@@ -2562,6 +2641,7 @@ function answerPuzzle(letter) {
       };
       pzStats.history.push(rec);
       _checkSimHitForRecord(rec, pzData);
+      savePuzzleStats();
       renderPuzzleStats();
     }
     renderPuzzle();
@@ -2591,6 +2671,7 @@ function answerPuzzle(letter) {
     };
     pzStats.history.push(rec);
     _checkSimHitForRecord(rec, pzData);
+    savePuzzleStats();
     renderPuzzleStats();
   }
   renderPuzzle();
