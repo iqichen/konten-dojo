@@ -1868,9 +1868,6 @@ function renderPuzzle() {
       const letter = letterObj ? letterObj.letter : null;
       const lTag = letter ? `[${letter}] ` : "";
       const diffTxt = i === 0 ? "最优" : `Q差 ${item.q_diff}`;
-      const tierTag = (bwMode && item.is_best)
-        ? `<span class="best-badge">优</span>`
-        : ((bwMode && item.is_worst) ? `<span class="worst-badge">劣</span>` : "");
 
       let itemCls = "hint-item";
       let pickTag = "";
@@ -1938,7 +1935,7 @@ function renderPuzzle() {
       return `<div class="${itemCls}">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
-            <b>${i === 0 ? "★ " : ""}${lTag}${item.label}${tierTag}${simEvTag}${pickTag}</b>
+            <b>${i === 0 ? "★ " : ""}${lTag}${item.label}${simEvTag}${pickTag}</b>
             <span style="color:#7dd3fc;white-space:nowrap;">${item.rel_prob}% <small style="color:#94a3b8;">(${diffTxt})</small></span>
           </div>
           <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${barColor}"></div></div>
