@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>王牌道场 · 日麻决策与实战训练台</title>
+<title>魂天道场 · 日麻决策与实战训练台</title>
 <style>
   :root {
     --bg: #0b1915;
@@ -787,7 +787,7 @@
 <div id="dropOverlay" class="drop-overlay">📂 松开鼠标即可导入 JSON 复刻局面</div>
 
 <div class="topbar">
-  <div class="brand" title="王牌道场 · Wanpai Dojo">
+  <div class="brand" title="魂天道场">
     <svg class="brand-emblem" viewBox="0 0 26 30" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <defs>
         <linearGradient id="wpTileBg" x1="13" y1="1" x2="13" y2="27" gradientUnits="userSpaceOnUse">
@@ -806,12 +806,11 @@
       <rect x="1.5" y="1" width="23" height="25.5" rx="5" fill="url(#wpTileBg)" stroke="url(#wpGold)" stroke-width="1.3"/>
       <!-- Subtle inner frame -->
       <rect x="4" y="3.5" width="18" height="20.5" rx="3" stroke="#f5c542" stroke-opacity="0.28" stroke-width="0.8"/>
-      <!-- Calligraphic geometric 王 mark -->
-      <path d="M7.5 8.2H18.5M8.7 13.8H17.3M6.8 19.6H19.2M13 8.2V19.6" stroke="url(#wpGold)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Calligraphic 魂 mark -->
+      <text x="13" y="18.6" text-anchor="middle" fill="url(#wpGold)" font-size="13.5" font-weight="900" font-family="'Microsoft YaHei','PingFang SC',serif">魂</text>
     </svg>
     <div class="brand-text">
-      <span class="brand-title">王牌道场</span>
-      <span class="brand-sub">WANPAI DOJO</span>
+      <span class="brand-title">魂天道场</span>
     </div>
   </div>
   <span class="brand-sep"></span>
@@ -1036,7 +1035,7 @@
   <div class="sidebar">
     <div class="side-card pz-stats-card">
       <h3>
-        <span>📊 王牌战力</span>
+        <span>📊 王座战力</span>
         <span style="display:inline-flex;align-items:center;gap:6px;">
           <span id="pzVerdictPill" class="verdict-pill"></span>
           <button class="pz-reset-btn" onclick="resetPuzzleStats()" title="清空本地保存的战绩与段位记录">重置</button>
@@ -2364,7 +2363,7 @@ function exportCurrentJson() {
         ? { letter: pickedBestObj.letter, label: pickedBestObj.label, is_best: !!pickedBestObj.is_best }
         : null;
     }
-    filename = `王牌道场_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
+    filename = `魂天道场_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
   } else {
     if (!gState) {
       alert("牌局尚未加载完成，请稍候再导出。");
@@ -2384,7 +2383,7 @@ function exportCurrentJson() {
     });
     payload.game_mode = gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场";
     payload.mortal_hint = gState.hint && gState.hint.available ? gState.hint.top : null;
-    filename = `王牌道场_${gState.round_label}_第${turnNum}巡_${tsFile}.json`;
+    filename = `魂天道场_${gState.round_label}_第${turnNum}巡_${tsFile}.json`;
   }
 
   const jsonStr = JSON.stringify(payload, null, 2);

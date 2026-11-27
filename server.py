@@ -714,7 +714,7 @@ class GameSession:
         }
 
 
-app = FastAPI(title="王牌道场 · 本地日麻决策与实战训练台")
+app = FastAPI(title="魂天道场 · 本地日麻决策与实战训练台")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 _session: Optional[GameSession] = None

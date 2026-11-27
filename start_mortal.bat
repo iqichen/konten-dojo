@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
-title 王牌道场
+title 榄傚ぉ閬撳満
 cd /d "%~dp0"
-echo 正在启动 王牌道场 (Powered by Mortal v3) ...
+echo 姝ｅ湪鍚姩 榄傚ぉ閬撳満 (Powered by Mortal v3) ...
 ".venv\Scripts\python.exe" server.py --open
 pause
