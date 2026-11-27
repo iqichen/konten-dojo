@@ -1039,8 +1039,11 @@
   <div class="sidebar">
     <div class="side-card pz-stats-card">
       <h3>
-        <span>📊 王座战力</span>
-        <span style="display:inline-flex;align-items:center;gap:6px;">
+        <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+          <span>📊 王座战力</span>
+          <span id="pzWarmupNote" style="display:none;font-size:10px;font-weight:500;color:#94a3b8;white-space:nowrap;">热身模式不计入段位</span>
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
           <span id="pzVerdictPill" class="verdict-pill"></span>
           <button class="pz-reset-btn" onclick="resetPuzzleStats()" title="清空本地保存的战绩与段位记录">重置</button>
         </span>
@@ -1821,6 +1824,8 @@ function setPuzzleChoices(n) {
   document.querySelectorAll("#choiceGroup .seg-btn").forEach(b => {
     b.className = "seg-btn" + (parseInt(b.dataset.n, 10) === n ? " active" : "");
   });
+  const wn = document.getElementById("pzWarmupNote");
+  if (wn) wn.style.display = (n <= 2) ? "inline" : "none";
   loadPuzzle();
 }
 
@@ -2042,6 +2047,8 @@ function renderPuzzle() {
   const ansEl = document.getElementById("pzAnswerPanel");
   const hintLbl = document.getElementById("pzIntentHint");
   const verdictEl = document.getElementById("pzVerdictPill");
+  const warmupNote = document.getElementById("pzWarmupNote");
+  if (warmupNote) warmupNote.style.display = (pzData.options.length <= 2) ? "inline" : "none";
   const expectedRollouts = pzData.n_rollouts || (pzData.options.length >= 6 ? 30 : (pzData.options.length <= 2 ? 50 : 40));
   if (!pzRevealed) {
     if (hintLbl) hintLbl.textContent = "";
@@ -2056,7 +2063,6 @@ function renderPuzzle() {
       : `<div style="color:#89aba0;line-height:1.55;">
           请从选项卡片（或直接点手牌上方带 <b style="color:#f5c542;">${letterRange}</b> 标牌的牌）选出最优解。<br>
           <small style="color:#6d9487;">快捷键：1~${maxNum} 或 A~${pzData.options[maxNum - 1]?.letter || "D"} 选择，空格/回车进入下一题</small>
-          ${maxNum <= 2 ? `<div style="margin-top:6px;font-size:11px;color:#94a3b8;">💡 2 选 1 为热身练习模式，不计入段位评定</div>` : ""}
         </div>`;
   } else {
     const pickedBest = pzData.options.find(o => o.letter === pzBestPick);
