@@ -709,6 +709,10 @@
     margin-bottom: 8px;
     border-radius: 7px;
   }
+  #pzAnswerPanel .hint-item:first-child {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid transparent;
+  }
   #pzAnswerPanel .hint-item:last-child { margin-bottom: 0; }
   #pzAnswerPanel .intent-box { margin-top: 6px; padding-top: 6px; gap: 5px; }
   .hint-title-left {
@@ -1627,7 +1631,7 @@ let pzWorstPick = null;
 let pzRevealed = false;
 let pzLoading = false;
 const PZ_STATS_KEY = "konten_dojo_pz_stats_v1";
-const RANK_MIN_PUZZLES = 20;
+const RANK_MIN_PUZZLES = 10;
 const RANK_WINDOW_SIZE = 50;
 
 function createEmptyPzStats() {
@@ -1923,7 +1927,7 @@ function renderPuzzleStats() {
         <b style="color:#f5c542;">${simPct}</b>
         <div class="pz-kpi-sub">${pzStats.simCorrect}/${pzStats.simTotal}</div>
       </div>
-      <div class="eval-kpi" title="仅统计 4选1 与 6选2，答满 20 题后结合 AI 吻合率与实战最佳率综合评定段位（2选1 不计入）">
+      <div class="eval-kpi" title="仅统计 4选1 与 6选2，答满 10 题后结合 AI 吻合率与实战最佳率综合评定段位（2选1 不计入）">
         <small>段位评定</small>
         ${rankHtml}
       </div>
