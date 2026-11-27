@@ -441,6 +441,11 @@ def analyze_puzzle_options(
                 det_env, world_events = _perturb_opponents_minimal(base_env, kyoku_events, pov_seat, rng_r)
                 world_ev_strs = _serialize_events_by_seat(world_events)
             # Share the exact same world (hands + shuffled wall) across all options (Common Random Numbers)
+            world_log_len = len(det_env.mjai_log)
+            world_round_key = (int(det_env.round_wind), int(det_env.kyoku_idx), int(det_env.honba))
+            world_init_score = int(det_env.scores()[pov_seat])
+            world_init_riichi = bool(det_env.riichi_declared[pov_seat])
+            world_init_calls = len(det_env.melds[pov_seat])
             for opt_i, opt in enumerate(ranked_options):
                 g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
                 g_states = _build_states_from_serialized(world_ev_strs)
@@ -455,14 +460,13 @@ def analyze_puzzle_options(
                     "env": g_env,
                     "obs_map": obs_map,
                     "states": g_states,
-                    "log_cursor": len(g_env.mjai_log),
+                    "init_log_len": world_log_len,
+                    "init_round_key": world_round_key,
                     "forced_mjai": forced_mjai,
                     "done": False,
-                    "init_score": int(g_env.scores()[pov_seat]),
-                    "pov_riichi": bool(g_env.riichi_declared[pov_seat]),
-                    "pov_called": len(g_env.melds[pov_seat]) > 0,
-                    "init_calls": len(g_env.melds[pov_seat]),
-                    "init_riichi": bool(g_env.riichi_declared[pov_seat]),
+                    "init_score": world_init_score,
+                    "init_calls": world_init_calls,
+                    "init_riichi": world_init_riichi,
                 })
 
         # 3) Step all games in this chunk together using batched Mortal v3 GPU/CPU inference!
@@ -506,30 +510,49 @@ def analyze_puzzle_options(
 
             for gi, g in enumerate(active):
                 env = g["env"]
-                pre_hand = list(env.hands[pov_seat])
-                pre_melds = list(env.melds[pov_seat])
-                pre_dora = list(env.dora_indicators)
-                pre_riichi = bool(env.riichi_declared[pov_seat])
-                pre_oya = int(env.oya)
-                pre_round_wind = int(env.round_wind)
-                pre_last_tile = env.last_discard
-                pre_drawn = env.drawn_tile
+                acts = step_actions[gi]
+                pov_act = acts.get(pov_seat)
+                pov_winning = (
+                    pov_act is not None
+                    and pov_act.action_type in (riichienv.ActionType.TSUMO, riichienv.ActionType.RON)
+                )
+                if pov_winning:
+                    pre_hand = list(env.hands[pov_seat])
+                    pre_melds = list(env.melds[pov_seat])
+                    pre_dora = list(env.dora_indicators)
+                    pre_riichi = bool(env.riichi_declared[pov_seat])
+                    pre_oya = int(env.oya)
+                    pre_round_wind = int(env.round_wind)
+                    pre_last_tile = env.last_discard
+                    pre_drawn = env.drawn_tile
 
-                g["obs_map"] = env.step(step_actions[gi])
-                new_evs = env.mjai_log[g["log_cursor"]:]
-                g["log_cursor"] = len(env.mjai_log)
+                g["obs_map"] = env.step(acts)
 
+                # O(1) Rust integer check for round end (avoids 20,000 full Rust->Python mjai_log copies!)
+                round_ended = (
+                    env.done()
+                    or bool(env.needs_initialize_next_round)
+                    or (int(env.round_wind), int(env.kyoku_idx), int(env.honba)) != g["init_round_key"]
+                )
+                if not round_ended:
+                    continue
+
+                g["done"] = True
                 st = stats[g["opt_idx"]]
-                round_ended = False
+                new_evs = env.mjai_log[g["init_log_len"]:]
                 ura_noise_excess = 0
+                pov_riichi = g["init_riichi"]
+                pov_called = g["init_calls"] > 0
+
                 for ev in new_evs:
                     et = ev.get("type")
+                    if et == "end_kyoku":
+                        break
                     if et == "reach" and ev.get("actor") == pov_seat:
-                        g["pov_riichi"] = True
+                        pov_riichi = True
                     elif et in ("pon", "chi", "daiminkan") and ev.get("actor") == pov_seat:
-                        g["pov_called"] = True
+                        pov_called = True
                     elif et == "hora":
-                        round_ended = True
                         actor = ev["actor"]
                         target = ev["target"]
                         deltas = ev.get("deltas", [0, 0, 0, 0])
@@ -537,43 +560,40 @@ def analyze_puzzle_options(
                             st["wins"] += 1
                             raw_pts = max(0, int(deltas[pov_seat]))
                             bare_pts = raw_pts
-                            is_tsumo = (actor == target)
-                            raw_last = pre_last_tile[1] if isinstance(pre_last_tile, (tuple, list)) else pre_last_tile
-                            raw_drawn = pre_drawn[1] if isinstance(pre_drawn, (tuple, list)) else pre_drawn
-                            win_tid = raw_drawn if (is_tsumo and raw_drawn is not None) else raw_last
-                            if win_tid is not None:
-                                p_wind = (pov_seat - pre_oya) % 4
-                                yakus, bare_pts = _extract_win_yaku_and_bare_pts(
-                                    pre_hand,
-                                    pre_melds,
-                                    int(win_tid),
-                                    pre_dora,
-                                    is_tsumo,
-                                    pre_riichi,
-                                    p_wind,
-                                    pre_round_wind,
-                                    raw_pts,
-                                )
-                                for yid in yakus:
-                                    if yid in YAKU_CN:
-                                        st["yaku_cnt"][yid] += 1
+                            if pov_winning:
+                                is_tsumo = (actor == target)
+                                raw_last = pre_last_tile[1] if isinstance(pre_last_tile, (tuple, list)) else pre_last_tile
+                                raw_drawn = pre_drawn[1] if isinstance(pre_drawn, (tuple, list)) else pre_drawn
+                                win_tid = raw_drawn if (is_tsumo and raw_drawn is not None) else raw_last
+                                if win_tid is not None:
+                                    p_wind = (pov_seat - pre_oya) % 4
+                                    yakus, bare_pts = _extract_win_yaku_and_bare_pts(
+                                        pre_hand,
+                                        pre_melds,
+                                        int(win_tid),
+                                        pre_dora,
+                                        is_tsumo,
+                                        pre_riichi,
+                                        p_wind,
+                                        pre_round_wind,
+                                        raw_pts,
+                                    )
+                                    for yid in yakus:
+                                        if yid in YAKU_CN:
+                                            st["yaku_cnt"][yid] += 1
                             st["win_pts_list"].append(bare_pts)
                             if raw_pts > bare_pts:
                                 ura_noise_excess += (raw_pts - bare_pts)
                         elif target == pov_seat and actor != pov_seat:
                             st["deal_ins"] += 1
-                    elif et in ("ryukyoku", "end_kyoku"):
-                        round_ended = True
 
-                if round_ended or env.done():
-                    g["done"] = True
-                    st["n"] += 1
-                    true_delta = int(env.scores()[pov_seat]) - g["init_score"] - ura_noise_excess
-                    st["round_deltas"].append(true_delta)
-                    if g["pov_riichi"] and not g["init_riichi"]:
-                        st["riichis"] += 1
-                    if g["pov_called"] and g["init_calls"] == 0:
-                        st["calls"] += 1
+                st["n"] += 1
+                true_delta = int(env.scores()[pov_seat]) - g["init_score"] - ura_noise_excess
+                st["round_deltas"].append(true_delta)
+                if pov_riichi and not g["init_riichi"]:
+                    st["riichis"] += 1
+                if pov_called and g["init_calls"] == 0:
+                    st["calls"] += 1
 
         # Count any rare unfinished games cleanly
         for g in games:

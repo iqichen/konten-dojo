@@ -257,7 +257,7 @@ class PuzzleBank:
                 "states": [libriichi.state.PlayerState(i) for i in range(4)],
                 "step_id": 0,
                 "synced_step": [-1, -1, -1, -1],
-                "kyoku_start": 0,
+                "init_round_key": (int(env.round_wind), int(env.kyoku_idx), int(env.honba)),
                 "replay_steps": [],
                 "done": False,
             })
@@ -278,13 +278,14 @@ class PuzzleBank:
             step_actions = [{} for _ in active]
 
             for ri, r in enumerate(active):
-                log = r["env"].mjai_log
-                if any(ev.get("type") in ("hora", "ryukyoku", "end_kyoku") for ev in log[r["kyoku_start"]:]):
+                env = r["env"]
+                if (
+                    env.done()
+                    or bool(env.needs_initialize_next_round)
+                    or (int(env.round_wind), int(env.kyoku_idx), int(env.honba)) != r["init_round_key"]
+                ):
                     r["done"] = True
                     continue
-                for idx_l in range(r["kyoku_start"], len(log)):
-                    if log[idx_l].get("type") == "start_kyoku":
-                        r["kyoku_start"] = idx_l
 
                 for p, obs in r["obs_map"].items():
                     if r["synced_step"][p] != r["step_id"]:
@@ -311,11 +312,15 @@ class PuzzleBank:
                         turn = max(1, int(r["states"][p].at_turn))
                         if turn > 15:
                             continue
-                        kyoku_slice = list(r["env"].mjai_log[r["kyoku_start"]:])
-                        any_opp_r = any(
-                            ev.get("type") == "reach" and ev.get("actor") != p
-                            for ev in kyoku_slice
-                        )
+                        env = r["env"]
+                        log = env.mjai_log
+                        k_start = 0
+                        for idx_l in range(len(log) - 1, -1, -1):
+                            if log[idx_l].get("type") == "start_kyoku":
+                                k_start = idx_l
+                                break
+                        kyoku_slice = list(log[k_start:])
+                        any_opp_r = any(bool(env.riichi_declared[s]) for s in range(4) if s != p)
                         st_key = self._classify_stage(turn, any_opp_r)
                         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
                         sh = int(r["states"][p].shanten)

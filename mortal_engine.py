@@ -218,6 +218,7 @@ def action_idx_to_mjai(action_idx: int, state, actor: int, kan_tile_idx: Optiona
 
 class MortalModel:
     _instance = None
+    _CUDA_GRAPH_BUCKETS = (1, 16, 48, 96, 192)
 
     def __init__(self, weights_path: str = WEIGHTS_PATH):
         env_dev = os.environ.get("MORTAL_DEVICE", "").strip().lower()
@@ -232,10 +233,12 @@ class MortalModel:
 
         self.is_cuda = self.device.type == "cuda"
         self._infer_lock = threading.Lock()
+        self._cuda_graphs: Dict[int, Dict[str, Any]] = {}
+        self._graph_amp = False
 
         if self.is_cuda:
-            # IMPORTANT: rollout batch sizes vary dynamically every tick (games finish asynchronously),
-            # so cudnn.benchmark MUST be False to avoid cuDNN re-autotuning conv1d kernels on every batch size!
+            # Dynamic batch sizes in eager fallback must not trigger cuDNN re-autotuning;
+            # fixed CUDA Graph buckets eliminate WDDM per-kernel launch overhead (~10x faster!).
             torch.backends.cudnn.benchmark = False
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.backends.cudnn.allow_tf32 = True
@@ -272,17 +275,85 @@ class MortalModel:
         self.dqn.to(self.device)
 
         if self.is_cuda:
-            # Warm up CUDA context & cuDNN kernels once at startup
-            in_ch = libriichi.consts.obs_shape(self.version)[0]
-            dummy_obs = np.zeros((1, in_ch, 34), dtype=np.float32)
-            dummy_mask = np.ones((1, libriichi.consts.ACTION_SPACE), dtype=np.bool_)
-            self._forward_q_cpu(dummy_obs, dummy_mask)
+            if os.environ.get("MORTAL_NO_CUDAGRAPH", "").strip() != "1":
+                self._init_cuda_graphs()
+            else:
+                in_ch = libriichi.consts.obs_shape(self.version)[0]
+                dummy_obs = np.zeros((1, in_ch, 34), dtype=np.float32)
+                dummy_mask = np.ones((1, libriichi.consts.ACTION_SPACE), dtype=np.bool_)
+                self._forward_q_cpu(dummy_obs, dummy_mask)
 
         print(f"[Mortal] 模型 {self.tag} 已就绪 -> {self.device_label}", flush=True)
+
+    def _init_cuda_graphs(self):
+        """Capture fixed-batch CUDA Graphs to eliminate ~400/step Windows WDDM kernel-launch overhead."""
+        in_ch = libriichi.consts.obs_shape(self.version)[0]
+        act_dim = libriichi.consts.ACTION_SPACE
+        try:
+            s = torch.cuda.Stream(device=self.device)
+            s.wait_stream(torch.cuda.current_stream(self.device))
+            with torch.inference_mode():
+                for cap in self._CUDA_GRAPH_BUCKETS:
+                    static_obs = torch.zeros((cap, in_ch, 34), dtype=torch.float32, device=self.device)
+                    # All-True padding mask guarantees mask_sum >= 1 so DQN never divides by zero
+                    static_mask = torch.ones((cap, act_dim), dtype=torch.bool, device=self.device)
+                    host_obs = torch.zeros((cap, in_ch, 34), dtype=torch.float32, pin_memory=True)
+                    host_mask = torch.ones((cap, act_dim), dtype=torch.bool, pin_memory=True)
+
+                    with torch.cuda.stream(s):
+                        for _ in range(3):
+                            with torch.amp.autocast(device_type="cuda", dtype=self.amp_dtype, enabled=self.use_amp):
+                                _ = self.dqn(self.brain(static_obs), static_mask).float()
+                    torch.cuda.current_stream(self.device).wait_stream(s)
+
+                    g = torch.cuda.CUDAGraph()
+                    with torch.cuda.graph(g):
+                        with torch.amp.autocast(device_type="cuda", dtype=self.amp_dtype, enabled=self.use_amp):
+                            phi = self.brain(static_obs)
+                            static_q = self.dqn(phi, static_mask).float()
+
+                    self._cuda_graphs[cap] = {
+                        "graph": g,
+                        "obs": static_obs,
+                        "mask": static_mask,
+                        "q": static_q,
+                        "host_obs": host_obs,
+                        "host_mask": host_mask,
+                        "host_obs_np": host_obs.numpy(),
+                        "host_mask_np": host_mask.numpy(),
+                    }
+            torch.cuda.synchronize(self.device)
+            self._graph_amp = self.use_amp
+            self.device_label = self.device_label.replace(")", " · CUDAGraph)")
+        except Exception as exc:
+            self._cuda_graphs.clear()
+            print(f"[Mortal] CUDA Graph 初始化降级为普通 CUDA: {exc}", flush=True)
+
+    def _run_graph_chunk(self, obs_np: np.ndarray, mask_np: np.ndarray) -> torch.Tensor:
+        n = obs_np.shape[0]
+        cap = next(c for c in self._CUDA_GRAPH_BUCKETS if c >= n)
+        entry = self._cuda_graphs[cap]
+        entry["host_obs_np"][:n] = obs_np
+        entry["host_mask_np"][:n] = mask_np
+        entry["obs"][:n].copy_(entry["host_obs"][:n], non_blocking=True)
+        entry["mask"][:n].copy_(entry["host_mask"][:n], non_blocking=True)
+        entry["graph"].replay()
+        return entry["q"][:n].cpu()
 
     def _forward_q_cpu(self, obs_np: np.ndarray, mask_np: np.ndarray) -> torch.Tensor:
         """Thread-safe forward pass returning FP32 Q-values on CPU in a single transfer."""
         with self._infer_lock, torch.inference_mode():
+            if self.is_cuda and self._cuda_graphs and self.use_amp == self._graph_amp:
+                n = obs_np.shape[0]
+                max_cap = self._CUDA_GRAPH_BUCKETS[-1]
+                if n <= max_cap:
+                    return self._run_graph_chunk(obs_np, mask_np)
+                parts = [
+                    self._run_graph_chunk(obs_np[i:i + max_cap], mask_np[i:i + max_cap])
+                    for i in range(0, n, max_cap)
+                ]
+                return torch.cat(parts, dim=0)
+
             obs_t = torch.from_numpy(np.ascontiguousarray(obs_np, dtype=np.float32))
             mask_t = torch.from_numpy(np.ascontiguousarray(mask_np, dtype=np.bool_))
             if self.is_cuda:
