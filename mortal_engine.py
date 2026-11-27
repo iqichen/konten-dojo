@@ -1,29 +1,27 @@
 import json
 import os
 import random
-import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-import torch
-import mjai.mlibriichi as libriichi
+import riichi
 import riichienv
-
-# Alias mjai.mlibriichi as libriichi so upstream mortal/model.py imports seamlessly
-sys.modules["libriichi"] = libriichi
-sys.modules["libriichi.consts"] = libriichi.consts
+import torch
+from torch import Tensor, nn
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-UPSTREAM_MORTAL_DIR = os.path.join(BASE_DIR, "upstream", "mortal")
-if UPSTREAM_MORTAL_DIR not in sys.path:
-    sys.path.append(UPSTREAM_MORTAL_DIR)
+WEIGHTS_PATH = os.path.join(BASE_DIR, "weights", "s42-inference.pth")
 
-from model import Brain, DQN  # noqa: E402
-from engine import sample_top_p  # noqa: E402
-
-WEIGHTS_PATH = os.path.join(BASE_DIR, "weights", "mortal_v3.pth")
+# Pure Mortal-S42 (v4) architecture constants
+OBS_CHANNELS = 1012
+OBS_WIDTH = 34
+ACTION_SPACE = 46
+CONV_CHANNELS = 192
+NUM_BLOCKS = 40
+DISP_TEMP = 0.85  # Softmax display temperature calibrated for Mortal-S42 Q-scale
 
 # 37 tile names matching libriichi action indices 0..36
 TILE_NAMES_37 = (
@@ -46,36 +44,341 @@ TILE_CN = {
 
 DIFFICULTY_PRESETS = {
     "konten": {
-        "label": "魂天 (满血 Mortal v3)",
+        "label": "魂天 (满血 Mortal-S42)",
         "short": "魂天",
         "epsilon": 0.0,
-        "temp": 0.10,
+        "temp": 0.15,
         "top_p": 1.0,
     },
     "saint": {
         "label": "雀圣 (微扰动)",
         "short": "雀圣",
         "epsilon": 0.30,
-        "temp": 0.45,
+        "temp": 0.60,
         "top_p": 0.88,
     },
     "master": {
         "label": "雀豪 (中等难度)",
         "short": "雀豪",
         "epsilon": 0.55,
-        "temp": 0.90,
+        "temp": 1.20,
         "top_p": 0.90,
     },
     "expert": {
         "label": "雀杰 (入门难度)",
         "short": "雀杰",
         "epsilon": 0.80,
-        "temp": 1.60,
+        "temp": 2.10,
         "top_p": 0.92,
     },
 }
 
 
+# ---------------------------------------------------------------------------
+# Standalone Mortal-S42 (v4) PyTorch network (zero upstream/mortal dependency)
+# ---------------------------------------------------------------------------
+class _ChannelAttention(nn.Module):
+    def __init__(self, channels: int = CONV_CHANNELS, ratio: int = 16):
+        super().__init__()
+        self.shared_mlp = nn.Sequential(
+            nn.Linear(channels, channels // ratio, bias=True),
+            nn.Mish(inplace=True),
+            nn.Linear(channels // ratio, channels, bias=True),
+        )
+
+    def forward(self, x: Tensor) -> Tensor:
+        avg_out = self.shared_mlp(x.mean(-1))
+        max_out = self.shared_mlp(x.amax(-1))
+        weight = (avg_out + max_out).sigmoid()
+        return weight.unsqueeze(-1) * x
+
+
+class _ResBlock(nn.Module):
+    def __init__(self, channels: int = CONV_CHANNELS):
+        super().__init__()
+        self.res_unit = nn.Sequential(
+            nn.BatchNorm1d(channels, momentum=0.01, eps=1e-3),
+            nn.Mish(inplace=True),
+            nn.Conv1d(channels, channels, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm1d(channels, momentum=0.01, eps=1e-3),
+            nn.Mish(inplace=True),
+            nn.Conv1d(channels, channels, kernel_size=3, padding=1, bias=False),
+        )
+        self.ca = _ChannelAttention(channels)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.ca(self.res_unit(x)) + x
+
+
+class _ResNet(nn.Module):
+    def __init__(self):
+        super().__init__()
+        blocks = [_ResBlock(CONV_CHANNELS) for _ in range(NUM_BLOCKS)]
+        layers = [
+            nn.Conv1d(OBS_CHANNELS, CONV_CHANNELS, kernel_size=3, padding=1, bias=False),
+            *blocks,
+            nn.BatchNorm1d(CONV_CHANNELS, momentum=0.01, eps=1e-3),
+            nn.Mish(inplace=True),
+            nn.Conv1d(CONV_CHANNELS, 32, kernel_size=3, padding=1),
+            nn.Mish(inplace=True),
+            nn.Flatten(),
+            nn.Linear(32 * OBS_WIDTH, 1024),
+        ]
+        self.net = nn.Sequential(*layers)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.net(x)
+
+
+class S42Brain(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.encoder = _ResNet()
+        self.actv = nn.Mish(inplace=True)
+
+    def forward(self, obs: Tensor) -> Tensor:
+        return self.actv(self.encoder(obs))
+
+
+class S42DQN(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.net = nn.Linear(1024, 1 + ACTION_SPACE)
+
+    def forward(self, phi: Tensor, mask: Tensor) -> Tensor:
+        v, a = self.net(phi).split((1, ACTION_SPACE), dim=-1)
+        a_sum = a.masked_fill(~mask, 0.0).sum(-1, keepdim=True)
+        mask_sum = mask.sum(-1, keepdim=True)
+        a_mean = a_sum / mask_sum
+        return (v + a - a_mean).masked_fill(~mask, -torch.inf)
+
+
+def _sample_top_p(logits: Tensor, p: float) -> int:
+    if p >= 1.0:
+        return int(torch.distributions.Categorical(logits=logits).sample().item())
+    if p <= 0.0:
+        return int(logits.argmax(-1).item())
+    probs = logits.softmax(-1)
+    probs_sort, probs_idx = probs.sort(-1, descending=True)
+    probs_sum = probs_sort.cumsum(-1)
+    probs_sort[probs_sum - probs_sort > p] = 0.0
+    sampled = probs_idx.gather(-1, probs_sort.multinomial(1)).squeeze(-1)
+    return int(sampled.item())
+
+
+# ---------------------------------------------------------------------------
+# Ultra-fast Rust v4 observation capture wrapper (releases GIL for threading)
+# ---------------------------------------------------------------------------
+_ZERO_Q = [0.0] * ACTION_SPACE
+_FALSE_MASK = [False] * ACTION_SPACE
+
+
+class _CaptureEngine:
+    engine_type = "mortal"
+    version = 4
+    is_oracle = False
+    enable_rule_based_agari_guard = False
+    name = "s42-cap"
+
+    __slots__ = ("enable_quick_eval", "obs", "mask", "kan_obs", "kan_mask")
+
+    def __init__(self, quick_eval: bool = True):
+        self.enable_quick_eval = quick_eval
+        self.obs: Optional[np.ndarray] = None
+        self.mask: Optional[np.ndarray] = None
+        self.kan_obs: Optional[np.ndarray] = None
+        self.kan_mask: Optional[np.ndarray] = None
+
+    def react_batch(self, obs, masks, _invisible_obs):
+        n = len(obs)
+        if n == 1:
+            self.kan_obs = None
+            self.kan_mask = None
+            self.obs = obs[0]
+            self.mask = masks[0]
+        else:
+            # Rust packs [kan_select, normal] when 2+ kan choices exist
+            self.kan_obs = obs[0]
+            self.kan_mask = masks[0]
+            self.obs = obs[-1]
+            self.mask = masks[-1]
+        acts = [45 if m[45] else int(np.argmax(m)) for m in masks]
+        return acts, [_ZERO_Q] * n, [_FALSE_MASK] * n, [True] * n
+
+
+class V4PlayerState:
+    """High-performance Mortal v4 PlayerState wrapper backed by prebuilt Rust riichi.mjai.Bot.
+
+    - Non-acting updates run with can_act=False (<0.004ms pure Rust, zero SinglePlayerTables cost).
+    - Acting events can be queued via queue_events() and encoded in parallel across CPU cores
+      (Rust releases the Python GIL during v4 SinglePlayerTables feature computation!).
+    """
+
+    __slots__ = ("_cap", "_bot", "_pending_evs", "last_discard_actor")
+
+    def __init__(self, seat: int, quick_eval: bool = True):
+        self._cap = _CaptureEngine(quick_eval=quick_eval)
+        self._bot = riichi.mjai.Bot(self._cap, int(seat))
+        self._pending_evs: List[str] = []
+        self.last_discard_actor: int = 0
+
+    def _track_actor(self, ev_str: str):
+        if '"dahai"' in ev_str:
+            pos = ev_str.find('"actor"')
+            if pos >= 0:
+                colon = ev_str.find(":", pos + 7)
+                if colon >= 0:
+                    j = colon + 1
+                    while j < len(ev_str) and ev_str[j] == " ":
+                        j += 1
+                    if j < len(ev_str) and "0" <= ev_str[j] <= "3":
+                        self.last_discard_actor = ord(ev_str[j]) - 48
+
+    def update(self, ev_str: str):
+        """Immediately update Rust state WITHOUT v4 feature encoding."""
+        if self._pending_evs:
+            self.flush_only()
+        self._track_actor(ev_str)
+        self._cap.obs = None
+        self._cap.mask = None
+        self._cap.kan_obs = None
+        self._cap.kan_mask = None
+        self._bot.react(ev_str, can_act=False)
+
+    def update_events(self, ev_strs: List[str], encode_last: bool = False):
+        """Feed a sequence of MJAI JSON strings, encoding ONLY the final event when encode_last=True."""
+        if self._pending_evs:
+            ev_strs = self._pending_evs + list(ev_strs)
+            self._pending_evs = []
+        if not ev_strs:
+            return
+        bot = self._bot
+        last_i = len(ev_strs) - 1
+        for i, s in enumerate(ev_strs):
+            self._track_actor(s)
+            if i < last_i or not encode_last:
+                bot.react(s, can_act=False)
+            else:
+                self._cap.obs = None
+                self._cap.mask = None
+                self._cap.kan_obs = None
+                self._cap.kan_mask = None
+                bot.react(s, can_act=True)
+        if not encode_last:
+            self._cap.obs = None
+            self._cap.mask = None
+            self._cap.kan_obs = None
+            self._cap.kan_mask = None
+
+    def queue_events(self, ev_strs: List[str]):
+        """Defer event ingestion + v4 feature encoding to the parallel thread pool in evaluate_batch."""
+        if ev_strs:
+            self._pending_evs.extend(ev_strs)
+
+    def flush_only(self):
+        if not self._pending_evs:
+            return
+        evs = self._pending_evs
+        self._pending_evs = []
+        bot = self._bot
+        for s in evs:
+            self._track_actor(s)
+            bot.react(s, can_act=False)
+        self._cap.obs = None
+        self._cap.mask = None
+        self._cap.kan_obs = None
+        self._cap.kan_mask = None
+
+    def flush_and_encode(self) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+        """Run any queued events and capture the v4 (1012, 34) feature tensor (GIL released in Rust)."""
+        if self._pending_evs:
+            evs = self._pending_evs
+            self._pending_evs = []
+            bot = self._bot
+            last_i = len(evs) - 1
+            for i, s in enumerate(evs):
+                self._track_actor(s)
+                if i < last_i:
+                    bot.react(s, can_act=False)
+                else:
+                    self._cap.obs = None
+                    self._cap.mask = None
+                    self._cap.kan_obs = None
+                    self._cap.kan_mask = None
+                    bot.react(s, can_act=True)
+        return self._cap.obs, self._cap.mask
+
+    @property
+    def has_pending(self) -> bool:
+        return bool(self._pending_evs)
+
+    @property
+    def cached_obs(self) -> Optional[np.ndarray]:
+        return self._cap.obs
+
+    @property
+    def cached_mask(self) -> Optional[np.ndarray]:
+        return self._cap.mask
+
+    @property
+    def cached_kan_obs(self) -> Optional[np.ndarray]:
+        return self._cap.kan_obs
+
+    @property
+    def cached_kan_mask(self) -> Optional[np.ndarray]:
+        return self._cap.kan_mask
+
+    # Transparent proxy to underlying Rust PlayerState properties/methods
+    @property
+    def _rs(self):
+        if self._pending_evs:
+            self.flush_only()
+        return self._bot.state
+
+    @property
+    def akas_in_hand(self):
+        return self._rs.akas_in_hand
+
+    @property
+    def shanten(self) -> int:
+        return int(self._rs.shanten)
+
+    @property
+    def waits(self):
+        return self._rs.waits
+
+    @property
+    def at_furiten(self) -> bool:
+        return bool(self._rs.at_furiten)
+
+    @property
+    def at_turn(self) -> int:
+        return int(self._rs.at_turn)
+
+    @property
+    def self_riichi_accepted(self) -> bool:
+        return bool(self._rs.self_riichi_accepted)
+
+    @property
+    def self_riichi_declared(self) -> bool:
+        return bool(self._rs.self_riichi_declared)
+
+    def last_self_tsumo(self):
+        return self._rs.last_self_tsumo()
+
+    def last_kawa_tile(self):
+        return self._rs.last_kawa_tile()
+
+    def ankan_candidates(self):
+        return self._rs.ankan_candidates()
+
+    def kakan_candidates(self):
+        return self._rs.kakan_candidates()
+
+
+# ---------------------------------------------------------------------------
+# Tile & action conversion helpers
+# ---------------------------------------------------------------------------
 def tile136_to_mjai(tid: int) -> str:
     if tid == 16:
         return "5mr"
@@ -87,27 +390,21 @@ def tile136_to_mjai(tid: int) -> str:
 
 
 def mjai_to_deaka(s: str) -> str:
-    if s.endswith("r"):
-        return s[:-1]
-    return s
+    return s[:-1] if s.endswith("r") else s
 
 
 def tile_next(s: str) -> str:
     d = mjai_to_deaka(s)
-    num = int(d[0])
-    return f"{num + 1}{d[1]}"
+    return f"{int(d[0]) + 1}{d[1]}"
 
 
 def tile_prev(s: str) -> str:
     d = mjai_to_deaka(s)
-    num = int(d[0])
-    return f"{num - 1}{d[1]}"
+    return f"{int(d[0]) - 1}{d[1]}"
 
 
 def akaize_if_5(s: str) -> str:
-    if s in ("5m", "5p", "5s"):
-        return s + "r"
-    return s
+    return (s + "r") if s in ("5m", "5p", "5s") else s
 
 
 def action_idx_to_label(idx: int, state) -> str:
@@ -132,15 +429,20 @@ def action_idx_to_label(idx: int, state) -> str:
     return "跳过"
 
 
-def action_idx_to_mjai(action_idx: int, state, actor: int, kan_tile_idx: Optional[int] = None) -> dict:
-    cans = state.last_cans
+def action_idx_to_mjai(
+    action_idx: int,
+    state: V4PlayerState,
+    actor: int,
+    kan_tile_idx: Optional[int] = None,
+    mask_row: Optional[np.ndarray] = None,
+) -> dict:
     akas = state.akas_in_hand  # [bool, bool, bool] for 5m, 5p, 5s
+    target_actor = state.last_discard_actor
 
     if 0 <= action_idx <= 36:
         pai = TILE_NAMES_37[action_idx]
         last_tsumo = state.last_self_tsumo()
-        tsumogiri = (last_tsumo == pai)
-        return {"type": "dahai", "actor": actor, "pai": pai, "tsumogiri": tsumogiri}
+        return {"type": "dahai", "actor": actor, "pai": pai, "tsumogiri": (last_tsumo == pai)}
 
     if action_idx == 37:
         return {"type": "reach", "actor": actor}
@@ -152,7 +454,7 @@ def action_idx_to_mjai(action_idx: int, state, actor: int, kan_tile_idx: Optiona
         d = mjai_to_deaka(pai)
         use_aka = (d in ("3m", "4m") and akas[0]) or (d in ("3p", "4p") and akas[1]) or (d in ("3s", "4s") and akas[2])
         consumed = [akaize_if_5(first), akaize_if_5(second)] if use_aka else [first, second]
-        return {"type": "chi", "actor": actor, "target": cans.target_actor, "pai": pai, "consumed": consumed}
+        return {"type": "chi", "actor": actor, "target": target_actor, "pai": pai, "consumed": consumed}
 
     if action_idx == 39:  # chi mid
         pai = state.last_kawa_tile()
@@ -161,7 +463,7 @@ def action_idx_to_mjai(action_idx: int, state, actor: int, kan_tile_idx: Optiona
         d = mjai_to_deaka(pai)
         use_aka = (d in ("4m", "6m") and akas[0]) or (d in ("4p", "6p") and akas[1]) or (d in ("4s", "6s") and akas[2])
         consumed = [akaize_if_5(prev_t), akaize_if_5(next_t)] if use_aka else [prev_t, next_t]
-        return {"type": "chi", "actor": actor, "target": cans.target_actor, "pai": pai, "consumed": consumed}
+        return {"type": "chi", "actor": actor, "target": target_actor, "pai": pai, "consumed": consumed}
 
     if action_idx == 40:  # chi high
         pai = state.last_kawa_tile()
@@ -170,46 +472,48 @@ def action_idx_to_mjai(action_idx: int, state, actor: int, kan_tile_idx: Optiona
         d = mjai_to_deaka(pai)
         use_aka = (d in ("6m", "7m") and akas[0]) or (d in ("6p", "7p") and akas[1]) or (d in ("6s", "7s") and akas[2])
         consumed = [akaize_if_5(first), akaize_if_5(last)] if use_aka else [first, last]
-        return {"type": "chi", "actor": actor, "target": cans.target_actor, "pai": pai, "consumed": consumed}
+        return {"type": "chi", "actor": actor, "target": target_actor, "pai": pai, "consumed": consumed}
 
     if action_idx == 41:  # pon
         pai = state.last_kawa_tile()
         d = mjai_to_deaka(pai)
         use_aka = (pai == "5m" and akas[0]) or (pai == "5p" and akas[1]) or (pai == "5s" and akas[2])
         consumed = [akaize_if_5(d), d] if use_aka else [d, d]
-        return {"type": "pon", "actor": actor, "target": cans.target_actor, "pai": pai, "consumed": consumed}
+        return {"type": "pon", "actor": actor, "target": target_actor, "pai": pai, "consumed": consumed}
 
-    if action_idx == 42:  # kan
+    if action_idx == 42:  # kan (daiminkan if pass is legal, else ankan/kakan)
+        is_reaction = bool(mask_row[45]) if mask_row is not None else False
         ankans = state.ankan_candidates()
         kakans = state.kakan_candidates()
+        if is_reaction:
+            tile = state.last_kawa_tile()
+            d = mjai_to_deaka(tile)
+            consumed = [d, d, d] if tile.endswith("r") else [akaize_if_5(d), d, d]
+            return {"type": "daiminkan", "actor": actor, "target": target_actor, "pai": tile, "consumed": consumed}
+
         if kan_tile_idx is not None and 0 <= kan_tile_idx <= 36:
             tile = mjai_to_deaka(TILE_NAMES_37[kan_tile_idx])
-        elif cans.can_daiminkan:
-            tile = state.last_kawa_tile()
-        elif cans.can_ankan and ankans:
+        elif ankans:
             tile = ankans[0]
         elif kakans:
             tile = kakans[0]
         else:
             return {"type": "none"}
 
-        if cans.can_daiminkan:
-            d = mjai_to_deaka(tile)
-            consumed = [d, d, d] if tile.endswith("r") else [akaize_if_5(d), d, d]
-            return {"type": "daiminkan", "actor": actor, "target": cans.target_actor, "pai": tile, "consumed": consumed}
-        elif cans.can_ankan and mjai_to_deaka(tile) in [mjai_to_deaka(x) for x in ankans]:
+        if mjai_to_deaka(tile) in [mjai_to_deaka(x) for x in ankans]:
             d = mjai_to_deaka(tile)
             consumed = [akaize_if_5(d), d, d, d] if d in ("5m", "5p", "5s") else [d, d, d, d]
             return {"type": "ankan", "actor": actor, "consumed": consumed}
-        else:
-            d = mjai_to_deaka(tile)
-            use_aka = (d == "5m" and akas[0]) or (d == "5p" and akas[1]) or (d == "5s" and akas[2])
-            if use_aka:
-                return {"type": "kakan", "actor": actor, "pai": akaize_if_5(d), "consumed": [d, d, d]}
-            return {"type": "kakan", "actor": actor, "pai": d, "consumed": [akaize_if_5(d), d, d] if d in ("5m", "5p", "5s") else [d, d, d]}
+
+        d = mjai_to_deaka(tile)
+        use_aka = (d == "5m" and akas[0]) or (d == "5p" and akas[1]) or (d == "5s" and akas[2])
+        if use_aka:
+            return {"type": "kakan", "actor": actor, "pai": akaize_if_5(d), "consumed": [d, d, d]}
+        return {"type": "kakan", "actor": actor, "pai": d, "consumed": [akaize_if_5(d), d, d] if d in ("5m", "5p", "5s") else [d, d, d]}
 
     if action_idx == 43:
-        return {"type": "hora", "actor": actor, "target": cans.target_actor}
+        is_reaction = bool(mask_row[45]) if mask_row is not None else False
+        return {"type": "hora", "actor": actor, "target": target_actor if is_reaction else actor}
 
     if action_idx == 44:
         return {"type": "ryukyoku"}
@@ -217,9 +521,12 @@ def action_idx_to_mjai(action_idx: int, state, actor: int, kan_tile_idx: Optiona
     return {"type": "none"}
 
 
+# ---------------------------------------------------------------------------
+# Pure Mortal-S42 (v4) High-Performance Inference Engine
+# ---------------------------------------------------------------------------
 class MortalModel:
     _instance = None
-    _CUDA_GRAPH_BUCKETS = (1, 16, 48, 96, 192)
+    _CUDA_GRAPH_BUCKETS = (1, 32, 96, 192)
 
     def __init__(self, weights_path: str = WEIGHTS_PATH):
         env_dev = os.environ.get("MORTAL_DEVICE", "").strip().lower()
@@ -236,23 +543,30 @@ class MortalModel:
         self._infer_lock = threading.Lock()
         self._cuda_graphs: Dict[int, Dict[str, Any]] = {}
         self._graph_amp = False
-        # Single source of truth for CPU vs GPU batch/prefetch sizing across all modules
+        self.version = 4
+        self.tag = "Mortal-S42"
+
+        n_cpu = os.cpu_count() or 4
+        self._enc_workers = min(12, max(4, n_cpu // 2)) if n_cpu >= 8 else max(2, n_cpu)
+        self._encode_pool = ThreadPoolExecutor(max_workers=self._enc_workers, thread_name_prefix="s42-enc")
+
+        # Hardware-adaptive batch/prefetch profile
         self.hw_profile = {
             "batch_rounds": 24 if self.is_cuda else 8,
             "prefetch_depth": 3 if self.is_cuda else 2,
-            "rollout_chunk_cap": 0 if self.is_cuda else 90,  # 0 = full GPU single-chunk rollout
+            "rollout_chunk_cap": 0 if self.is_cuda else 90,
         }
 
+        self.pure_bf16 = False
         if self.is_cuda:
-            # Dynamic batch sizes in eager fallback must not trigger cuDNN re-autotuning;
-            # fixed CUDA Graph buckets eliminate WDDM per-kernel launch overhead (~10x faster!).
             torch.backends.cudnn.benchmark = False
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.backends.cudnn.allow_tf32 = True
             self.use_amp = os.environ.get("MORTAL_FP32", "").strip() != "1"
             self.amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            self.pure_bf16 = bool(self.use_amp and self.amp_dtype == torch.bfloat16)
             gpu_name = torch.cuda.get_device_name(self.device)
-            prec = ("BF16" if self.amp_dtype == torch.bfloat16 else "FP16") if self.use_amp else "FP32"
+            prec = ("BF16" if self.pure_bf16 else "FP16") if self.use_amp else "FP32"
             self.device_label = f"{gpu_name} (CUDA {prec})"
         else:
             self.use_amp = False
@@ -261,66 +575,69 @@ class MortalModel:
             if req_t.isdigit() and int(req_t) > 0:
                 torch.set_num_threads(int(req_t))
             else:
-                n_cpu = os.cpu_count() or 4
                 opt_t = min(12, max(4, n_cpu // 2)) if n_cpu >= 12 else n_cpu
                 torch.set_num_threads(opt_t)
             self.device_label = f"CPU (FP32, {torch.get_num_threads()} 线程)"
 
-        ckpt = torch.load(weights_path, map_location="cpu", weights_only=False)
-        cfg = ckpt["config"]
-        self.version = cfg["control"].get("version", 3)
-        self.tag = ckpt.get("tag", f"mortal-v{self.version}")
-        self.brain = Brain(
-            version=self.version,
-            conv_channels=cfg["resnet"]["conv_channels"],
-            num_blocks=cfg["resnet"]["num_blocks"],
-        ).eval()
-        self.dqn = DQN(version=self.version).eval()
-        self.brain.load_state_dict(ckpt["mortal"])
-        self.dqn.load_state_dict(ckpt["current_dqn"])
-        self.brain.to(self.device)
-        self.dqn.to(self.device)
+        if not os.path.isfile(weights_path):
+            raise FileNotFoundError(
+                f"未找到 Mortal-S42 模型权重：{weights_path}\n"
+                "请从 https://huggingface.co/haor/Mortal-S42 下载 weights/s42-inference.pth"
+            )
+
+        state = torch.load(weights_path, map_location="cpu", weights_only=True)
+        self.brain = S42Brain().eval()
+        self.dqn = S42DQN().eval()
+        self.brain.load_state_dict(state["mortal"], strict=True)
+        self.dqn.load_state_dict(state["current_dqn"], strict=True)
+
+        if self.pure_bf16:
+            self.brain.to(device=self.device, dtype=torch.bfloat16)
+            self.dqn.to(device=self.device, dtype=torch.bfloat16)
+        else:
+            self.brain.to(self.device)
+            self.dqn.to(self.device)
 
         if self.is_cuda:
             if os.environ.get("MORTAL_NO_CUDAGRAPH", "").strip() != "1":
                 self._init_cuda_graphs()
             else:
-                in_ch = libriichi.consts.obs_shape(self.version)[0]
-                dummy_obs = np.zeros((1, in_ch, 34), dtype=np.float32)
-                dummy_mask = np.ones((1, libriichi.consts.ACTION_SPACE), dtype=np.bool_)
+                dummy_obs = np.zeros((1, OBS_CHANNELS, OBS_WIDTH), dtype=np.float32)
+                dummy_mask = np.ones((1, ACTION_SPACE), dtype=np.bool_)
                 self._forward_q_cpu(dummy_obs, dummy_mask)
 
-        print(f"[Mortal] 模型 {self.tag} 已就绪 -> {self.device_label}", flush=True)
+        print(f"[Mortal-S42] 模型已就绪 -> {self.device_label} (Rust v4 并行编码: {self._enc_workers} 线程)", flush=True)
+
+    def _forward_module(self, obs_t: Tensor, mask_t: Tensor) -> Tensor:
+        if self.pure_bf16:
+            return self.dqn(self.brain(obs_t.to(torch.bfloat16)), mask_t).float()
+        if self.is_cuda:
+            with torch.amp.autocast(device_type="cuda", dtype=self.amp_dtype, enabled=self.use_amp):
+                return self.dqn(self.brain(obs_t), mask_t).float()
+        return self.dqn(self.brain(obs_t), mask_t)
 
     def _init_cuda_graphs(self):
-        """Capture fixed-batch CUDA Graphs with cuDNN autotuned kernels to eliminate WDDM launch overhead."""
-        in_ch = libriichi.consts.obs_shape(self.version)[0]
-        act_dim = libriichi.consts.ACTION_SPACE
+        """Capture fixed-batch CUDA Graphs with cuDNN autotuned kernels (~8,500 pos/s on BF16)."""
         prev_bench = torch.backends.cudnn.benchmark
         try:
-            # Autotune cuDNN ONCE per fixed bucket size before capturing into the static CUDA Graph
             torch.backends.cudnn.benchmark = True
             s = torch.cuda.Stream(device=self.device)
             s.wait_stream(torch.cuda.current_stream(self.device))
             with torch.inference_mode():
                 for cap in self._CUDA_GRAPH_BUCKETS:
-                    static_obs = torch.zeros((cap, in_ch, 34), dtype=torch.float32, device=self.device)
-                    # All-True padding mask guarantees mask_sum >= 1 so DQN never divides by zero
-                    static_mask = torch.ones((cap, act_dim), dtype=torch.bool, device=self.device)
-                    host_obs = torch.zeros((cap, in_ch, 34), dtype=torch.float32, pin_memory=True)
-                    host_mask = torch.ones((cap, act_dim), dtype=torch.bool, pin_memory=True)
+                    static_obs = torch.zeros((cap, OBS_CHANNELS, OBS_WIDTH), dtype=torch.float32, device=self.device)
+                    static_mask = torch.ones((cap, ACTION_SPACE), dtype=torch.bool, device=self.device)
+                    host_obs = torch.zeros((cap, OBS_CHANNELS, OBS_WIDTH), dtype=torch.float32, pin_memory=True)
+                    host_mask = torch.ones((cap, ACTION_SPACE), dtype=torch.bool, pin_memory=True)
 
                     with torch.cuda.stream(s):
-                        for _ in range(3):
-                            with torch.amp.autocast(device_type="cuda", dtype=self.amp_dtype, enabled=self.use_amp):
-                                _ = self.dqn(self.brain(static_obs), static_mask).float()
+                        for _ in range(2):
+                            _ = self._forward_module(static_obs, static_mask)
                     torch.cuda.current_stream(self.device).wait_stream(s)
 
                     g = torch.cuda.CUDAGraph()
                     with torch.cuda.graph(g):
-                        with torch.amp.autocast(device_type="cuda", dtype=self.amp_dtype, enabled=self.use_amp):
-                            phi = self.brain(static_obs)
-                            static_q = self.dqn(phi, static_mask).float()
+                        static_q = self._forward_module(static_obs, static_mask)
 
                     self._cuda_graphs[cap] = {
                         "graph": g,
@@ -337,14 +654,14 @@ class MortalModel:
             self.device_label = self.device_label.replace(")", " · CUDAGraph)")
         except Exception as exc:
             self._cuda_graphs.clear()
-            print(f"[Mortal] CUDA Graph 初始化降级为普通 CUDA: {exc}", flush=True)
+            print(f"[Mortal-S42] CUDA Graph 初始化降级为普通 CUDA: {exc}", flush=True)
         finally:
             torch.backends.cudnn.benchmark = prev_bench
 
     def _can_use_graphs(self) -> bool:
         return bool(self.is_cuda and self._cuda_graphs and self.use_amp == self._graph_amp)
 
-    def _run_graph_chunk(self, obs_np: np.ndarray, mask_np: np.ndarray) -> torch.Tensor:
+    def _run_graph_chunk(self, obs_np: np.ndarray, mask_np: np.ndarray) -> Tensor:
         n = obs_np.shape[0]
         cap = next(c for c in self._CUDA_GRAPH_BUCKETS if c >= n)
         entry = self._cuda_graphs[cap]
@@ -355,8 +672,7 @@ class MortalModel:
         entry["graph"].replay()
         return entry["q"][:n].cpu()
 
-    def _forward_q_cpu(self, obs_np: np.ndarray, mask_np: np.ndarray) -> torch.Tensor:
-        """Thread-safe forward pass returning FP32 Q-values on CPU in a single transfer."""
+    def _forward_q_cpu(self, obs_np: np.ndarray, mask_np: np.ndarray) -> Tensor:
         with self._infer_lock, torch.inference_mode():
             if self._can_use_graphs():
                 n = obs_np.shape[0]
@@ -374,15 +690,40 @@ class MortalModel:
             if self.is_cuda:
                 obs_t = obs_t.to(self.device, non_blocking=True)
                 mask_t = mask_t.to(self.device, non_blocking=True)
-                with torch.amp.autocast(device_type="cuda", dtype=self.amp_dtype, enabled=self.use_amp):
-                    phi = self.brain(obs_t)
-                    q_out = self.dqn(phi, mask_t)
-                return q_out.float().cpu()
-            phi = self.brain(obs_t)
-            return self.dqn(phi, mask_t)
+                return self._forward_module(obs_t, mask_t).cpu()
+            return self._forward_module(obs_t, mask_t)
 
-    def _encode_and_forward(self, states: List[Any]) -> Tuple[torch.Tensor, np.ndarray]:
-        """Encode states directly into pinned staging memory (zero intermediate np.stack copy) and run inference."""
+    def _parallel_encode_into(
+        self,
+        states: List[V4PlayerState],
+        dst_obs: np.ndarray,
+        dst_mask: np.ndarray,
+    ):
+        """Encode all pending v4 states AND copy (1012, 34) tensors into dst buffers in parallel."""
+        n = len(states)
+
+        def _work(indices):
+            for idx in indices:
+                st = states[idx]
+                obs, mask = st.flush_and_encode()
+                if obs is not None and mask is not None:
+                    dst_obs[idx] = obs
+                    dst_mask[idx] = mask
+                else:
+                    # Safety fallback if Rust quick-eval skipped a forced 1-move turn
+                    dst_obs[idx].fill(0.0)
+                    dst_mask[idx].fill(False)
+                    dst_mask[idx, 45] = True
+
+        if n >= 4:
+            k = min(self._enc_workers, n)
+            chunks = [range(i, n, k) for i in range(k)]
+            list(self._encode_pool.map(_work, chunks))
+        else:
+            _work(range(n))
+
+    def _encode_and_forward(self, states: List[V4PlayerState]) -> Tuple[Tensor, np.ndarray]:
+        """Parallel Rust v4 encoding + zero-intermediate-copy pinned CUDA Graph inference."""
         n = len(states)
         if self._can_use_graphs() and n <= self._CUDA_GRAPH_BUCKETS[-1]:
             cap = next(c for c in self._CUDA_GRAPH_BUCKETS if c >= n)
@@ -390,56 +731,51 @@ class MortalModel:
                 entry = self._cuda_graphs[cap]
                 h_obs = entry["host_obs_np"]
                 h_mask = entry["host_mask_np"]
-                for i, st in enumerate(states):
-                    obs, mask = st.encode_obs(self.version, False)
-                    h_obs[i] = obs
-                    h_mask[i] = mask
+                self._parallel_encode_into(states, h_obs, h_mask)
                 mask_copy = h_mask[:n].copy()
                 entry["obs"][:n].copy_(entry["host_obs"][:n], non_blocking=True)
                 entry["mask"][:n].copy_(entry["host_mask"][:n], non_blocking=True)
                 entry["graph"].replay()
                 return entry["q"][:n].cpu(), mask_copy
 
-        in_ch = libriichi.consts.obs_shape(self.version)[0]
-        obs_np = np.empty((n, in_ch, 34), dtype=np.float32)
-        mask_np = np.empty((n, libriichi.consts.ACTION_SPACE), dtype=np.bool_)
-        for i, st in enumerate(states):
-            obs, mask = st.encode_obs(self.version, False)
-            obs_np[i] = obs
-            mask_np[i] = mask
+        obs_np = np.empty((n, OBS_CHANNELS, OBS_WIDTH), dtype=np.float32)
+        mask_np = np.empty((n, ACTION_SPACE), dtype=np.bool_)
+        self._parallel_encode_into(states, obs_np, mask_np)
         return self._forward_q_cpu(obs_np, mask_np), mask_np
 
     def _sample_action_idx(
         self,
-        q_row: torch.Tensor,
-        mask_row: torch.Tensor,
+        q_row: Tensor,
+        mask_row: Tensor,
         greedy_idx: int,
         num_legal: int,
         difficulty: str,
     ) -> int:
-        """Shared epsilon + top-p difficulty sampling (always preserves Mortal greedy hora)."""
         preset = DIFFICULTY_PRESETS.get(difficulty, DIFFICULTY_PRESETS["konten"])
         eps = preset["epsilon"]
         if eps > 0 and greedy_idx != 43 and num_legal > 1 and random.random() < eps:
             logits = (q_row / preset["temp"]).masked_fill(~mask_row, -torch.inf)
-            return int(sample_top_p(logits.unsqueeze(0), preset["top_p"]).item())
+            return _sample_top_p(logits.unsqueeze(0), preset["top_p"])
         return greedy_idx
 
-    def _resolve_kan_tile_idx(self, state, chosen_idx: int, mask_row: np.ndarray, force_check: bool = False) -> Optional[int]:
+    def _resolve_kan_tile_idx(
+        self,
+        state: V4PlayerState,
+        chosen_idx: int,
+        mask_row: np.ndarray,
+        force_check: bool = False,
+    ) -> Optional[int]:
         if chosen_idx != 42 and not (force_check and bool(mask_row[42])):
             return None
-        cans = state.last_cans
-        if (cans.can_ankan or cans.can_kakan) and (
-            len(state.ankan_candidates()) + len(state.kakan_candidates()) > 1
-        ):
-            kf, km = state.encode_obs(self.version, True)
+        kf, km = state.cached_kan_obs, state.cached_kan_mask
+        if kf is not None and km is not None and int(km.sum()) > 1:
             k_q = self._forward_q_cpu(np.expand_dims(kf, axis=0), np.expand_dims(km, axis=0))[0]
             return int(k_q.argmax(-1).item())
         return None
 
     @staticmethod
     def _build_candidates(
-        state,
+        state: V4PlayerState,
         actor: int,
         q_list: List[float],
         prob_list: List[float],
@@ -447,12 +783,12 @@ class MortalModel:
         kan_tile_idx: Optional[int],
     ) -> List[dict]:
         cands = []
-        for idx in range(46):
+        for idx in range(ACTION_SPACE):
             if mask_row[idx]:
                 cands.append({
                     "idx": idx,
                     "label": action_idx_to_label(idx, state),
-                    "mjai": action_idx_to_mjai(idx, state, actor, kan_tile_idx),
+                    "mjai": action_idx_to_mjai(idx, state, actor, kan_tile_idx, mask_row),
                     "q": round(float(q_list[idx]), 3),
                     "prob": round(float(prob_list[idx]) * 100, 1),
                 })
@@ -465,7 +801,7 @@ class MortalModel:
             cls._instance = cls()
         return cls._instance
 
-    def evaluate_state(self, state, actor: int, difficulty: str = "konten") -> Dict[str, Any]:
+    def evaluate_state(self, state: V4PlayerState, actor: int, difficulty: str = "konten") -> Dict[str, Any]:
         q_cpu, mask_np = self._encode_and_forward([state])
         q_out = q_cpu[0]
         mask = mask_np[0]
@@ -475,7 +811,7 @@ class MortalModel:
         chosen_idx = self._sample_action_idx(q_out, mask_cpu, greedy_idx, num_legal, difficulty)
         kan_tile_idx = self._resolve_kan_tile_idx(state, chosen_idx, mask, force_check=True)
 
-        disp_logits = (q_out / 0.65).masked_fill(~mask_cpu, -torch.inf)
+        disp_logits = (q_out / DISP_TEMP).masked_fill(~mask_cpu, -torch.inf)
         disp_probs = torch.softmax(disp_logits, dim=-1).tolist()
         q_list = q_out.tolist()
         candidates = self._build_candidates(state, actor, q_list, disp_probs, mask, kan_tile_idx)
@@ -488,7 +824,7 @@ class MortalModel:
             "q_all": q_list,
             "mask": [bool(x) for x in mask],
             "num_legal": num_legal,
-            "mjai": action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx),
+            "mjai": action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx, mask),
             "top": candidates[:5],
             "candidates": candidates,
         }
@@ -512,7 +848,7 @@ class MortalModel:
         return out
 
     def evaluate_batch(self, items: List[tuple], return_full: bool = False) -> List[dict]:
-        """Unified batched inference (auto GPU CUDAGraph / CPU) for rollouts and batched puzzle generation."""
+        """Unified batched inference (parallel Rust v4 encode + BF16 CUDAGraph / CPU)."""
         if not items:
             return []
         states = [x[0] for x in items]
@@ -520,7 +856,7 @@ class MortalModel:
         mask_cpu = torch.as_tensor(mask_np, dtype=torch.bool)
         greedy_all = q_cpu.argmax(dim=-1).tolist()
         if return_full:
-            disp_logits = (q_cpu / 0.65).masked_fill(~mask_cpu, -torch.inf)
+            disp_logits = (q_cpu / DISP_TEMP).masked_fill(~mask_cpu, -torch.inf)
             disp_probs_all = torch.softmax(disp_logits, dim=-1).tolist()
             q_all_list = q_cpu.tolist()
 
@@ -530,7 +866,7 @@ class MortalModel:
             num_legal = int(mask_np[i].sum())
             chosen_idx = self._sample_action_idx(q_cpu[i], mask_cpu[i], greedy_idx, num_legal, difficulty)
             kan_tile_idx = self._resolve_kan_tile_idx(state, chosen_idx, mask_np[i], force_check=return_full)
-            chosen_mjai = action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx)
+            chosen_mjai = action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx, mask_np[i])
             if not return_full:
                 results.append(chosen_mjai)
             else:
@@ -577,7 +913,14 @@ def riichienv_action_to_mortal_idx(act) -> int:
     return 45
 
 
-def match_idx_to_legal(legal: list, chosen_idx: int, kan_tile_idx: Optional[int] = None, obs=None, state=None, actor: int = 0):
+def match_idx_to_legal(
+    legal: list,
+    chosen_idx: int,
+    kan_tile_idx: Optional[int] = None,
+    obs=None,
+    state: Optional[V4PlayerState] = None,
+    actor: int = 0,
+):
     """Direct O(len(legal)) integer action matching (avoids MJAI dict + JSON dumps/parse in rollouts)."""
     if chosen_idx == 42 and kan_tile_idx is not None and 0 <= kan_tile_idx <= 36:
         want_t34 = TILE_NAMES_37.index(mjai_to_deaka(TILE_NAMES_37[kan_tile_idx]))
@@ -591,14 +934,13 @@ def match_idx_to_legal(legal: list, chosen_idx: int, kan_tile_idx: Optional[int]
         if riichienv_action_to_mortal_idx(a) == chosen_idx:
             return a
 
-    # Fallback: deaka match for red/black 5 discards or full MJAI fallback
     if 0 <= chosen_idx <= 36:
         want_d = mjai_to_deaka(TILE_NAMES_37[chosen_idx])
         for a in legal:
             if a.action_type == riichienv.ActionType.DISCARD and mjai_to_deaka(tile136_to_mjai(a.tile)) == want_d:
                 return a
     if obs is not None and state is not None:
-        return match_mjai_to_legal(obs, action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx))
+        return match_mjai_to_legal(obs, action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx, state.cached_mask))
     for a in legal:
         if a.action_type == riichienv.ActionType.PASS:
             return a
@@ -612,7 +954,6 @@ def match_mjai_to_legal(obs, mjai_dict: dict):
     if act is not None:
         return act
 
-    # Fallback matching by action_type + tile
     legal = obs.legal_actions()
     mtype = mjai_dict.get("type")
     if mtype == "hora":
@@ -659,7 +1000,6 @@ def match_mjai_to_legal(obs, mjai_dict: dict):
             if a.action_type == riichienv.ActionType.KYUSHU_KYUHAI:
                 return a
 
-    # Ultimate safe fallback: PASS if available else first legal
     for a in legal:
         if a.action_type == riichienv.ActionType.PASS:
             return a
@@ -667,38 +1007,34 @@ def match_mjai_to_legal(obs, mjai_dict: dict):
 
 
 def _self_test():
-    """Run 1 complete 4-player East game with 4 Mortal agents at different difficulties."""
+    """Run 1 complete 4-player East game with 4 Mortal-S42 agents at different difficulties."""
     model = MortalModel.get()
     env = riichienv.RiichiEnv(game_mode="4p-red-east")
     obs_map = env.reset()
-    states = [libriichi.state.PlayerState(i) for i in range(4)]
-    step_id = 0
-    synced_step = [-1, -1, -1, -1]
+    states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
     diffs = ["konten", "saint", "master", "expert"]
-
-    def sync_player(p: int, obs):
-        if synced_step[p] == step_id:
-            return
-        for ev_str in obs.new_events():
-            states[p].update(ev_str)
-        synced_step[p] = step_id
 
     steps = 0
     t0 = time.time()
     while not env.done():
         actions = {}
         for p, obs in obs_map.items():
-            sync_player(p, obs)
-            res = model.evaluate_state(states[p], p, diffs[p])
-            actions[p] = match_mjai_to_legal(obs, res["mjai"])
+            evs = list(obs.new_events())
+            legal = obs.legal_actions()
+            if len(legal) == 1:
+                states[p].update_events(evs, encode_last=False)
+                actions[p] = legal[0]
+            else:
+                states[p].update_events(evs, encode_last=True)
+                res = model.evaluate_state(states[p], p, diffs[p])
+                actions[p] = match_idx_to_legal(legal, res["chosen_idx"], obs=obs, state=states[p], actor=p)
         obs_map = env.step(actions)
-        step_id += 1
         steps += 1
         if steps > 5000:
             raise RuntimeError("Game exceeded 5000 steps")
 
     dt = time.time() - t0
-    print(f"4xMortal East game finished cleanly in {steps} steps ({dt:.2f}s)!")
+    print(f"4xMortal-S42 East game finished cleanly in {steps} steps ({dt:.2f}s)!")
     print("Final scores:", env.scores(), "ranks:", env.ranks())
 
 

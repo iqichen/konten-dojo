@@ -146,166 +146,348 @@
     .bar-sep { display: none; }
   }
 
-  /* Main layout */
+  /* Main layout: Wide 16:9 balanced table + spacious right sidebar */
   .main {
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(256px, 23vw, 312px);
-    gap: 8px;
-    padding: 8px;
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 27vw, 435px);
+    gap: 10px;
+    padding: 8px 10px;
     width: 100%;
     overflow: hidden;
   }
 
-  /* Table felt */
+  /* Tile-back color switcher in topbar */
+  .back-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #0a1713;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 99px;
+    padding: 3px 8px;
+    flex-shrink: 0;
+  }
+  .back-picker-lbl { font-size: 11px; color: #8fb8aa; margin-right: 1px; }
+  .back-dot {
+    width: 15px; height: 15px; border-radius: 50%;
+    padding: 0; border: 1.5px solid rgba(255,255,255,0.38);
+    cursor: pointer; transition: transform 0.12s, box-shadow 0.12s;
+  }
+  .back-dot:hover { transform: scale(1.18); }
+  .back-dot.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(245,197,66,0.85); transform: scale(1.12); }
+  .back-dot.c-red    { background: linear-gradient(135deg, #dc2626, #7f1d1d); }
+  .back-dot.c-green  { background: linear-gradient(135deg, #278a63, #0e402c); }
+  .back-dot.c-amber  { background: linear-gradient(135deg, #f5bd33, #b36b00); }
+  .back-dot.c-blue   { background: linear-gradient(135deg, #2e77c2, #123462); }
+  .back-dot.c-black  { background: linear-gradient(135deg, #2d313a, #0d0f13); border-color: #d4a63e; }
+
+  /* Table felt (Wide-optimized Tenhou 2D Arena) */
   .table-wrap {
-    background: radial-gradient(circle at center, var(--felt-1) 0%, var(--felt-2) 100%);
-    border: 2px solid #235344;
+    background: radial-gradient(ellipse at 50% 44%, #155340 0%, #0d392c 58%, #072219 100%);
+    border: 1.5px solid rgba(245, 197, 66, 0.28);
     border-radius: 14px;
-    padding: clamp(6px, 1.1cqh, 10px) clamp(8px, 1.2cqw, 14px);
+    padding: clamp(6px, 0.9cqh, 10px) clamp(10px, 1.2cqw, 16px);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: clamp(2px, 0.5cqh, 4px);
     height: 100%;
     min-width: 0;
     min-height: 0;
     overflow: hidden;
     position: relative;
     container-type: size;
-    --lg-w: clamp(36px, min(5.9cqw, 10.2cqh), 73px);
-    --sm-w: clamp(23px, min(3.45cqw, 5.4cqh), 45px);
-    --back-w: clamp(11px, min(1.45cqw, 2.7cqh), 22px);
-    --river-w: clamp(160px, 29.5cqw, 396px);
-    --compass-w: clamp(146px, 20cqw, 230px);
-    box-shadow: inset 0 0 60px rgba(0,0,0,0.45);
+    --lg-w: clamp(42px, min(6.1cqw, 8.6cqh), 71px);
+    --sm-w: clamp(26px, min(3.2cqw, 4.4cqh), 38px);
+    --rtb-w: clamp(28px, min(3.75cqw, 5.1cqh), 42px);
+    --rtb-h: calc(var(--rtb-w) * 1.355);
+    --rlr-w: clamp(26px, min(3.55cqw, 4.9cqh), 40px);
+    --rlr-h: calc(var(--rlr-w) * 1.355);
+    --core-w: calc(var(--rtb-w) * 6 + 16px);
+    --core-h: clamp(150px, 25.5cqh, 212px);
+    --opp-w: clamp(26px, min(3.4cqw, 4.7cqh), 40px);
+    --dora-w: clamp(24px, min(3.0cqw, 4.2cqh), 36px);
+    box-shadow: inset 0 0 70px rgba(0,0,0,0.45);
   }
 
-  /* Seat info pill */
+  /* Compact top-left 4-tile Dora Indicator box */
+  .corner-dora {
+    position: absolute;
+    top: clamp(8px, 1.2cqh, 12px);
+    left: clamp(10px, 1.2cqw, 14px);
+    z-index: 5;
+    background: rgba(6, 20, 16, 0.86);
+    border: 1px solid rgba(245, 197, 66, 0.36);
+    border-radius: 9px;
+    padding: 5px 7px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+  }
+  .tile.dora-sm {
+    width: var(--dora-w);
+    height: calc(var(--dora-w) * 1.36);
+    border-bottom-width: 2.5px;
+    border-radius: 4px;
+    padding: 1.5px;
+  }
+
+  /* Tenhou Wide Arena */
+  .arena {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+  }
+
+  /* Opponent outer wraps */
+  .opp-top-wrap {
+    position: absolute;
+    top: clamp(4px, 0.9cqh, 10px);
+    left: calc(50% + 42px);
+    transform: translateX(-50%);
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    z-index: 3;
+    max-width: calc(100% - 190px);
+  }
+  .opp-top-hand { display: flex; gap: 2px; align-items: center; flex-shrink: 0; }
+
+  .opp-left-wrap {
+    position: absolute;
+    left: clamp(12px, 3.2cqw, 38px);
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    z-index: 3;
+  }
+  .opp-right-wrap {
+    position: absolute;
+    right: clamp(12px, 3.2cqw, 38px);
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+    z-index: 3;
+  }
+  .opp-side-hand { display: flex; flex-direction: column; gap: 2px; }
+
+  .seat-chip {
+    background: rgba(6, 22, 17, 0.85);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 6px;
+    padding: 2px 9px;
+    font-size: clamp(10.5px, 1.05cqw, 12.5px);
+    font-weight: 700;
+    color: #bfe0d3;
+    white-space: nowrap;
+  }
+  .seat-chip.riichi-on {
+    border-color: rgba(239,68,68,0.75);
+    color: #fecaca;
+    box-shadow: 0 0 10px rgba(239,68,68,0.32);
+  }
+  .seat-chip.active-turn {
+    border-color: rgba(56,189,248,0.7);
+    color: #bae6fd;
+  }
+
+  /* Side melds (clean tiles directly on felt, outer-edge aligned, safe for 3-4 melds) */
+  .side-melds { display: flex; flex-direction: column; gap: 7px; }
+  .opp-left-wrap .side-melds, .opp-left-wrap .meld-col { align-items: flex-start; }
+  .opp-right-wrap .side-melds, .opp-right-wrap .meld-col { align-items: flex-end; }
+  .meld-col {
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .tile.meld-v {
+    width: calc(var(--opp-w) * 1.34);
+    height: calc(var(--opp-w) * 0.94);
+    padding: 1.5px;
+    border-bottom-width: 2px;
+    border-radius: 4px;
+  }
+  .tile.meld-v img {
+    width: calc(var(--opp-w) * 0.88);
+    height: calc(var(--opp-w) * 1.24);
+    transform: rotate(-90deg);
+  }
+  .tile.meld-v.left-rot img { transform: rotate(90deg); }
+  .tile.meld-v.called-upright {
+    width: calc(var(--opp-w) * 0.96);
+    height: calc(var(--opp-w) * 1.30);
+  }
+  .tile.meld-v.called-upright img {
+    width: 100%; height: 100%; transform: none;
+  }
+  .tile.meld-h {
+    width: calc(var(--opp-w) * 0.98);
+    height: calc(var(--opp-w) * 1.34);
+    padding: 1.5px;
+    border-bottom-width: 2px;
+    border-radius: 4px;
+  }
+  .tile.meld-h.called-side {
+    width: calc(var(--opp-w) * 1.32);
+    height: calc(var(--opp-w) * 0.96);
+  }
+  .tile.meld-h.called-side img {
+    width: calc(var(--opp-w) * 0.90);
+    height: calc(var(--opp-w) * 1.24);
+    transform: rotate(90deg);
+  }
+  .tile.sm.called-side {
+    width: calc(var(--sm-w) * 1.34);
+    height: calc(var(--sm-w) * 0.98);
+  }
+  .tile.sm.called-side img {
+    width: calc(var(--sm-w) * 0.90);
+    height: calc(var(--sm-w) * 1.24);
+    transform: rotate(90deg);
+  }
+
+  /* Wide Center Core + 4 Flush 6-per-Row Rivers (symmetric gap between top & bottom!) */
+  .square-core {
+    position: relative;
+    width: var(--core-w);
+    height: var(--core-h);
+    margin-top: calc(var(--opp-w) * 1.35 + 8px);
+    flex-shrink: 0;
+  }
+  .center-box {
+    width: 100%;
+    height: 100%;
+    border-radius: 14px;
+    background: linear-gradient(145deg, #071b15, #0a241c);
+    border: 2px solid rgba(245, 197, 66, 0.52);
+    box-shadow: 0 0 32px rgba(0,0,0,0.58), inset 0 0 22px rgba(245,197,66,0.09);
+    position: relative;
+  }
+  .center-info {
+    position: absolute;
+    inset: clamp(34px, 5.4cqh, 46px) clamp(44px, 5.2cqw, 58px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: rgba(16, 48, 38, 0.54);
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.08);
+  }
+  .round-title { font-size: clamp(19px, 2.5cqw, 29px); font-weight: 900; color: #fde68a; letter-spacing: 1px; line-height: 1.1; }
+  .round-meta { font-size: clamp(11px, 1.25cqw, 14.5px); color: #a7d5c5; margin-top: 3px; font-weight: 700; }
+  .sticks-row {
+    display: flex; gap: 12px; margin-top: 5px;
+    font-size: clamp(11px, 1.15cqw, 13.5px); color: #cbd5e1;
+    align-items: center; font-weight: 700;
+  }
+  .stick-1000 {
+    display: inline-block; width: 26px; height: 6px; background: #f8fafc; border-radius: 2px;
+    position: relative; vertical-align: 1px; margin-right: 4px; border: 0.5px solid #94a3b8;
+  }
+  .stick-1000::after {
+    content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    width: 4.5px; height: 4.5px; border-radius: 50%; background: #ef4444;
+  }
+  .stick-100 {
+    display: inline-block; width: 24px; height: 6px; background: #f8fafc; border-radius: 2px;
+    position: relative; vertical-align: 1px; margin-right: 4px; border: 0.5px solid #94a3b8;
+    background-image: radial-gradient(#1e293b 1px, transparent 1px);
+    background-size: 4px 4px;
+  }
+
+  /* 4 Seat Score Edges inside Center Box */
+  .seat-edge {
+    position: absolute;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: clamp(12px, 1.35cqw, 16px); font-weight: 800; color: #e2f5ee;
+  }
+  .seat-edge.bottom { bottom: clamp(5px, 1cqh, 9px); left: 0; right: 0; }
+  .seat-edge.top    { top: clamp(5px, 1cqh, 9px); left: 0; right: 0; }
+  .seat-edge.right  { right: calc(var(--core-h) * -0.30); top: 50%; width: calc(var(--core-h) * 0.80); transform: translateY(-50%) rotate(-90deg); }
+  .seat-edge.left   { left: calc(var(--core-h) * -0.30); top: 50%; width: calc(var(--core-h) * 0.80); transform: translateY(-50%) rotate(90deg); }
+  .wind-badge {
+    width: clamp(19px, 2cqw, 24px); height: clamp(19px, 2cqw, 24px);
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 5px; font-weight: 900; font-size: clamp(11px, 1.15cqw, 13.5px);
+    background: rgba(255,255,255,0.13); color: #d1fae5; flex-shrink: 0;
+  }
+  .wind-badge.oya { background: #dc2626; color: #fff; box-shadow: 0 0 8px rgba(239,68,68,0.65); }
+  .score-val { font-weight: 800; color: #eef5f2; font-variant-numeric: tabular-nums; }
+
+  /* 1000-pt Riichi bars embedded on each active riichi seat's edge */
+  .riichi-bar {
+    display: none;
+    position: absolute;
+    width: clamp(64px, 8cqw, 94px); height: 6.5px;
+    background: #f8fafc; border-radius: 3px;
+    border: 1px solid #94a3b8;
+    box-shadow: 0 0 10px rgba(239,68,68,0.75);
+    z-index: 2;
+  }
+  .riichi-bar.show { display: block; }
+  .riichi-bar::after {
+    content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    width: 5px; height: 5px; border-radius: 50%; background: #ef4444;
+  }
+  .riichi-bar.on-bottom { bottom: clamp(32px, 4.6cqh, 40px); left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-top    { top: clamp(32px, 4.6cqh, 40px); left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-right  { right: 2px; top: 50%; transform: translateY(-50%) rotate(-90deg); }
+  .riichi-bar.on-left   { left: 2px; top: 50%; transform: translateY(-50%) rotate(90deg); }
+
+  /* 4 Rotated 6-per-Row Rivers hugging the Center Box */
+  .river-box {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .river-row { display: flex; gap: 3px; align-items: center; }
+  .river-bottom { top: calc(var(--core-h) + 9px); left: 0; }
+  .river-top    { bottom: calc(var(--core-h) + 9px); right: 0; transform: rotate(180deg); }
+  .river-right  {
+    left: calc(var(--core-w) + 9px);
+    top: calc(var(--core-h) / 2 + var(--rlr-w) * 3 + 7.5px);
+    transform: rotate(-90deg);
+    transform-origin: 0 0;
+  }
+  .river-left   {
+    left: -9px;
+    top: calc(var(--core-h) / 2 - var(--rlr-w) * 3 - 7.5px);
+    transform: rotate(90deg);
+    transform-origin: 0 0;
+  }
+  .tile.river-tb { width: var(--rtb-w); height: var(--rtb-h); border-bottom-width: 2.5px; border-radius: 5px; padding: 1.5px; }
+  .tile.river-lr { width: var(--rlr-w); height: var(--rlr-h); border-bottom-width: 2.5px; border-radius: 5px; padding: 1.5px; }
+
+  /* Seat info pill (bottom self strip) */
   .seat-bar {
     display: inline-flex;
     align-items: center;
-    gap: clamp(4px, 0.5cqw, 6px);
+    gap: 7px;
     background: rgba(0,0,0,0.44);
-    padding: clamp(2px, 0.35cqh, 3px) clamp(6px, 0.7cqw, 9px);
+    padding: 3px 10px;
     border-radius: 8px;
-    font-size: clamp(10.5px, 1.05cqw, 12px);
+    font-size: clamp(12px, 1.2cqw, 14px);
     white-space: nowrap;
     border: 1px solid rgba(255,255,255,0.12);
   }
-  .wind-badge {
-    width: 22px; height: 22px;
-    display: inline-flex; align-items: center; justify-content: center;
-    border-radius: 5px;
-    font-weight: 700;
-    background: #24483c;
-    color: #fff;
-    flex-shrink: 0;
-  }
-  .wind-badge.oya { background: #c53030; color: #fff; }
-  .score-val { font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; }
   .riichi-tag {
     background: #e53e3e; color: #fff; font-size: 10px; font-weight: 700;
     padding: 1px 6px; border-radius: 99px; letter-spacing: 1px;
   }
-
-  /* Top Seat (对家) */
-  .top-zone {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-  }
-  .opp-backs-row {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex-wrap: nowrap;
-  }
-  .opp-info-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-  .hand-cnt-tag {
-    font-size: 11px;
-    color: #9ec4b6;
-    background: rgba(0,0,0,0.35);
-    padding: 1px 6px;
-    border-radius: 5px;
-    margin: 0 3px;
-    white-space: nowrap;
-  }
-
-  /* Middle row: Full-width Center Pond */
-  .mid-zone {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: 1;
-    min-height: 0;
-    width: 100%;
-  }
-
-  /* Center Pond: Left Seat (上家) | Center Compass + 自家牌河 | Right Seat (下家) */
-  .pond-grid {
-    display: grid;
-    grid-template-columns: auto auto auto;
-    grid-template-rows: auto auto;
-    gap: clamp(5px, 0.9cqh, 10px) clamp(6px, 1.3cqw, 20px);
-    align-items: center;
-    justify-items: center;
-    margin: 0 auto;
-    max-width: 100%;
-  }
-  .pond-left   { grid-column: 1; grid-row: 1 / 3; align-self: center; justify-self: end; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: var(--river-w); min-width: 0; }
-  .pond-center { grid-column: 2; grid-row: 1; align-self: end; }
-  .pond-right  { grid-column: 3; grid-row: 1 / 3; align-self: center; justify-self: start; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: var(--river-w); min-width: 0; }
-  .pond-bottom { grid-column: 2; grid-row: 2; align-self: start; }
-
-  .compass {
-    background: rgba(7, 20, 16, 0.9);
-    border: 1px solid rgba(245, 197, 66, 0.45);
-    border-radius: 12px;
-    padding: clamp(5px, 0.9cqh, 9px) clamp(8px, 1cqw, 14px);
-    text-align: center;
-    min-width: var(--compass-w);
-    box-shadow: 0 6px 22px rgba(0,0,0,0.45);
-  }
-  .round-title { font-size: clamp(13px, 1.45cqw, 17px); font-weight: 700; color: var(--gold); }
-  .round-meta { font-size: clamp(10.5px, 1.05cqw, 12px); color: #a7c9bd; margin-top: 2px; display: flex; justify-content: center; gap: clamp(8px, 1cqw, 14px); }
-  .dora-row {
-    display: flex; align-items: center; justify-content: center; gap: clamp(3px, 0.5cqw, 6px);
-    margin-top: clamp(4px, 0.7cqh, 7px); font-size: 12px; color: #d1e8df;
-  }
-  .dora-row .tile.sm {
-    width: clamp(22px, min(2.8cqw, 5.2cqh), 42px);
-    height: calc(clamp(22px, min(2.8cqw, 5.2cqh), 42px) * 1.35);
-  }
-  .dora-lbl {
-    font-weight: 700; font-size: clamp(10px, 1cqw, 12px); padding: 2px 5px; border-radius: 5px;
-    background: rgba(255,255,255,0.12); color: #cde6dd;
-  }
-  .dora-lbl.gold { background: rgba(245, 197, 66, 0.24); color: var(--gold); }
-
-  /* Fluid discard rivers */
-  .river {
-    display: flex;
-    flex-wrap: wrap;
-    gap: clamp(1.5px, 0.22cqw, 3px);
-    width: var(--river-w);
-    min-height: clamp(42px, 7.5cqh, 70px);
-    padding: clamp(3px, 0.45cqh, 4px) clamp(3px, 0.45cqw, 5px);
-    background: rgba(0,0,0,0.2);
-    border-radius: 8px;
-    align-content: flex-start;
-  }
-  .river.river-top { align-content: flex-end; }
-  .river.river-left { justify-content: flex-start; }
 
   /* Mahjong Tiles (fluid container-aware sizing) */
   .tile {
@@ -326,9 +508,9 @@
   }
   .tile img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block; }
   .tile.xs { width: 24px; height: 33px; border-bottom-width: 2px; border-radius: 4px; padding: 1px; }
-  .tile.sm { width: var(--sm-w); height: calc(var(--sm-w) * 1.35); border-bottom-width: clamp(2px, 0.35cqw, 4px); border-radius: 5px; padding: 1.5px; }
+  .tile.sm { width: var(--sm-w); height: calc(var(--sm-w) * 1.35); border-bottom-width: 2.5px; border-radius: 5px; padding: 1.5px; }
   .tile.md { width: 51px; height: 68px; border-bottom-width: 5px; border-radius: 6px; padding: 2px; }
-  .tile.lg { width: var(--lg-w); height: calc(var(--lg-w) * 1.356); border-bottom-width: clamp(4px, 0.55cqw, 7px); border-radius: clamp(5px, 0.6cqw, 8px); padding: clamp(1.5px, 0.25cqw, 3px); }
+  .tile.lg { width: var(--lg-w); height: calc(var(--lg-w) * 1.36); border-bottom-width: clamp(4px, 0.5cqw, 6px); border-radius: clamp(5px, 0.6cqw, 8px); padding: clamp(1.5px, 0.25cqw, 3px); }
   .tile.red5 {
     border-color: #f43f5e;
     box-shadow: 0 2px 8px rgba(244, 63, 94, 0.45);
@@ -337,34 +519,67 @@
     background: linear-gradient(180deg, #fffdf0 0%, #fef0c7 100%);
     box-shadow: inset 0 0 0 2px #eab308, 0 0 12px rgba(234, 179, 8, 0.72);
   }
-  .tile.tsumogiri { filter: brightness(0.84) saturate(0.85); }
+  .tile.tsumogiri { filter: brightness(0.75) saturate(0.72); background: #cfd8d5; }
   .tile.riichi-tile {
     transform: rotate(90deg);
-    margin: 0 clamp(4px, 0.6cqw, 8px);
+    margin: 0 clamp(6px, 0.8cqw, 10px);
     border-color: #ef4444;
   }
   .tile.latest { outline: 2px solid var(--cyan); z-index: 2; }
   .tile.called-away { opacity: 0.35; }
+
+  /* Pattern E (素面双菱暗印) + 5 Switchable Colors (红/绿/黄/蓝/黑) */
   .tile.back {
-    width: var(--back-w); height: calc(var(--back-w) * 1.45);
-    background: linear-gradient(135deg, #328c68, #19543d);
-    border: 1px solid #52b890; border-bottom: 2.5px solid #0d3223;
-    border-radius: 4px;
+    border-radius: 5px;
     padding: 0;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.34), inset 0 -2px 3px rgba(0,0,0,0.28), 0 2.5px 0 #e2e8f0, 0 4px 7px rgba(0,0,0,0.42);
+    background: linear-gradient(155deg, #c82323 0%, #961414 58%, #6c0b0b 100%);
+    border: 1px solid #e06d53;
+    border-bottom: 1px solid #e06d53;
   }
+  .tile.back::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(135deg, rgba(255,255,255,0.20) 0%, transparent 48%, rgba(0,0,0,0.12) 100%);
+  }
+  .tile.back::after {
+    content: ""; position: absolute; width: 54%; height: 42%; pointer-events: none;
+    background-repeat: no-repeat; background-position: center; background-size: contain;
+    opacity: 0.34;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpolygon points='20,3 37,20 20,37 3,20' fill='none' stroke='%23fff8dc' stroke-width='2.4'/%3E%3Cpolygon points='20,10 30,20 20,30 10,20' fill='%23fff8dc' opacity='0.55'/%3E%3C/svg%3E");
+  }
+  body[data-tile-back="green"] .tile.back {
+    background: linear-gradient(155deg, #278a63 0%, #176144 58%, #0e402c 100%);
+    border-color: #46b588;
+  }
+  body[data-tile-back="amber"] .tile.back {
+    background: linear-gradient(155deg, #f5bd33 0%, #d88d0a 58%, #b36b00 100%);
+    border-color: #fcd34d;
+  }
+  body[data-tile-back="blue"] .tile.back {
+    background: linear-gradient(155deg, #2e77c2 0%, #1c508f 58%, #123462 100%);
+    border-color: #63b3ed;
+  }
+  body[data-tile-back="black"] .tile.back {
+    background: linear-gradient(155deg, #2d313a 0%, #191c22 58%, #0d0f13 100%);
+    border-color: rgba(245,197,66,0.55);
+  }
+  .tile.opp-back-h { width: var(--opp-w); height: calc(var(--opp-w) * 1.32); }
+  .tile.opp-back-v { width: calc(var(--opp-w) * 1.30); height: calc(var(--opp-w) * 0.84); }
 
   /* Human Hand Zone */
   .bottom-zone {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: clamp(3px, 0.75cqh, 8px);
+    gap: clamp(4px, 0.7cqh, 8px);
     padding-top: 2px;
     max-width: 100%;
+    position: relative;
+    z-index: 4;
   }
   .status-strip {
     display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center;
-    font-size: 12px;
+    font-size: 13px;
   }
   .tenpai-pill {
     background: rgba(245, 197, 66, 0.2);
@@ -379,8 +594,14 @@
     padding: 2px 8px; border-radius: 99px; font-weight: 700;
   }
   .action-bar {
-    display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; min-height: 36px; align-items: center;
+    position: absolute;
+    bottom: calc(var(--lg-w) * 1.36 + 38px);
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex; flex-wrap: nowrap; gap: 10px; justify-content: center; align-items: center;
+    z-index: 8;
   }
+  .action-bar:empty { display: none; }
   .act-btn {
     padding: 7px 16px; font-size: 14px; font-weight: 700; border-radius: 8px; border: 2px solid transparent;
   }
@@ -419,11 +640,9 @@
     transform: translateY(-6px);
   }
 
-  .melds-wrap { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .melds-wrap { display: flex; gap: 8px; flex-wrap: nowrap; align-items: flex-end; flex-shrink: 0; }
   .meld-group {
-    display: inline-flex; gap: 1px;
-    background: rgba(0,0,0,0.28); padding: 2px 3px; border-radius: 5px;
-    border: 1px solid rgba(255,255,255,0.12);
+    display: inline-flex; gap: 1.5px; align-items: flex-end; flex-shrink: 0;
   }
 
   /* Sidebar */
@@ -572,33 +791,30 @@
     color: #fecdd3;
   }
   .pz-options {
-    display: flex; flex-wrap: wrap; gap: clamp(6px, 1cqw, 14px); justify-content: center; min-height: 0; align-items: center;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+    margin-bottom: 12px;
   }
-  .pz-options.compact-6 { gap: clamp(4px, 0.65cqw, 10px); }
-  .pz-options.compact-6 .pz-card {
-    min-width: clamp(88px, 10.2cqw, 122px);
-    padding: clamp(2.5px, 0.45cqh, 4px) clamp(6px, 0.75cqw, 10px);
-    gap: clamp(4px, 0.5cqw, 7px);
-  }
-  .pz-options.compact-6 .pz-card .tile.sm {
-    width: clamp(22px, min(2.4cqw, 4.4cqh), 30px);
-    height: calc(clamp(22px, min(2.4cqw, 4.4cqh), 30px) * 1.35);
-  }
+  .pz-options.compact-6 { gap: 7px; }
+  .pz-options.hidden-opts { display: none; }
   .pz-card {
-    display: inline-flex; align-items: center; gap: clamp(5px, 0.7cqw, 8px);
-    padding: clamp(3px, 0.55cqh, 5px) clamp(8px, 1cqw, 12px); border-radius: 9px;
-    background: rgba(15, 36, 30, 0.92);
-    border: 2px solid rgba(245, 197, 66, 0.35);
-    color: #eef5f2; font-size: clamp(11.5px, 1.15cqw, 13px); font-weight: 700;
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 11px; border-radius: 10px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1.5px solid rgba(245, 197, 66, 0.36);
+    color: #eef5f2; font-size: 13.5px; font-weight: 700;
     cursor: pointer; transition: all 0.14s;
-    min-width: clamp(106px, 12cqw, 132px);
+    min-width: 0;
   }
-  .pz-card .tile.sm { width: clamp(24px, min(2.8cqw, 5cqh), 34px); height: calc(clamp(24px, min(2.8cqw, 5cqh), 34px) * 1.35); }
+  .pz-card .tile.sm { width: 34px; height: 46px; }
+  .pz-options.compact-6 .pz-card { padding: 7px 9px; gap: 8px; font-size: 12.5px; }
+  .pz-options.compact-6 .pz-card .tile.sm { width: 30px; height: 41px; }
   .pz-card:hover:not(.locked) {
-    transform: translateY(-3px);
-    border-color: var(--gold);
-    background: rgba(26, 66, 54, 0.96);
-    box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+    transform: translateY(-2px);
+    border-color: var(--cyan);
+    background: rgba(56, 189, 248, 0.12);
+    box-shadow: 0 5px 14px rgba(0,0,0,0.35);
   }
   .pz-card.locked { cursor: default; }
   .pz-card.pick-best { border-color: #34d399; background: rgba(16, 185, 129, 0.28); box-shadow: 0 0 14px rgba(52, 211, 153, 0.45); }
@@ -842,6 +1058,14 @@
     <button class="primary" onclick="startNewGame()">开新局</button>
     <div class="spacer"></div>
     <div class="io-group">
+      <div class="back-picker" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）">
+        <span class="back-picker-lbl">牌背</span>
+        <button class="back-dot c-red" data-back="red" onclick="setTileBack('red')" title="朱红"></button>
+        <button class="back-dot c-green" data-back="green" onclick="setTileBack('green')" title="翡翠绿"></button>
+        <button class="back-dot c-amber" data-back="amber" onclick="setTileBack('amber')" title="琥珀黄"></button>
+        <button class="back-dot c-blue" data-back="blue" onclick="setTileBack('blue')" title="宝蓝"></button>
+        <button class="back-dot c-black" data-back="black" onclick="setTileBack('black')" title="黑金"></button>
+      </div>
       <button class="export-btn" onclick="exportCurrentJson()">📥 导出JSON</button>
       <button class="import-btn" onclick="triggerImportJson()">📂 导入JSON</button>
     </div>
@@ -863,6 +1087,14 @@
     <button class="import-btn" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="直接带着本局面进入实战练习亲手打完">🀄 亲手打</button>
     <div class="spacer"></div>
     <div class="io-group">
+      <div class="back-picker" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）">
+        <span class="back-picker-lbl">牌背</span>
+        <button class="back-dot c-red" data-back="red" onclick="setTileBack('red')" title="朱红"></button>
+        <button class="back-dot c-green" data-back="green" onclick="setTileBack('green')" title="翡翠绿"></button>
+        <button class="back-dot c-amber" data-back="amber" onclick="setTileBack('amber')" title="琥珀黄"></button>
+        <button class="back-dot c-blue" data-back="blue" onclick="setTileBack('blue')" title="宝蓝"></button>
+        <button class="back-dot c-black" data-back="black" onclick="setTileBack('black')" title="黑金"></button>
+      </div>
       <button class="export-btn" id="exportPzBtn" onclick="exportCurrentJson()">📥 导出JSON</button>
       <button class="import-btn" id="importPzBtn" onclick="triggerImportJson()">📂 导入JSON</button>
     </div>
@@ -871,51 +1103,56 @@
 
 <div class="main" id="playView">
   <div class="table-wrap">
-    <!-- Top Seat (对家: 手牌 -> 名字 -> 牌河) -->
-    <div class="top-zone">
-      <div id="oppBacks2" class="opp-backs-row"></div>
-      <div class="opp-info-row">
-        <div id="seatInfo2"></div>
-        <div id="melds2" class="melds-wrap"></div>
-      </div>
-      <div id="river2" class="river"></div>
-    </div>
+    <!-- Top-left compact 4-tile Dora Indicator box -->
+    <div class="corner-dora" id="doraBox" title="宝牌指示牌（共4枚槽位）"></div>
 
-    <!-- Full-Width Center Pond (上家/下家名字留在左右中间，手牌在各自名字上方，牌河紧接下方) -->
-    <div class="mid-zone">
-      <div class="pond-grid">
-        <div class="pond-left">
-          <div id="oppBacks3" class="opp-backs-row"></div>
-          <div class="opp-info-row" style="justify-content:flex-start;">
-            <div id="seatInfo3"></div>
-            <div id="melds3" class="melds-wrap"></div>
-          </div>
-          <div id="river3" class="river river-left"></div>
-        </div>
-        <div class="pond-center">
-          <div class="compass">
-            <div class="round-title" id="roundTitle">东1局 0本场</div>
-            <div class="round-meta">
-              <span>余 <b id="liveLeft">70</b> 枚</span>
-              <span>供托 <b id="kyotaku">0</b></span>
+    <!-- Wide Tenhou 2D Arena -->
+    <div class="arena">
+      <!-- Opposite (Seat 2) -->
+      <div class="opp-top-wrap">
+        <div id="oppBacks2" class="opp-top-hand"></div>
+        <div id="melds2" class="melds-wrap"></div>
+        <div id="seatInfo2"></div>
+      </div>
+
+      <!-- Left (Seat 3: 上家) -->
+      <div class="opp-left-wrap">
+        <div id="seatInfo3"></div>
+        <div id="oppBacks3" class="opp-side-hand"></div>
+        <div id="melds3" class="side-melds"></div>
+      </div>
+
+      <!-- Right (Seat 1: 下家) -->
+      <div class="opp-right-wrap">
+        <div id="melds1" class="side-melds"></div>
+        <div id="oppBacks1" class="opp-side-hand"></div>
+        <div id="seatInfo1"></div>
+      </div>
+
+      <!-- Wide Center Box + 4 Flush 6-per-Row Rivers -->
+      <div class="square-core">
+        <div class="center-box">
+          <div class="center-info">
+            <div class="round-title" id="roundTitle">东1局</div>
+            <div class="round-meta">余 <b id="liveLeft">70</b> 枚</div>
+            <div class="sticks-row">
+              <span title="立直供托棒"><i class="stick-1000"></i><b id="kyotaku">0</b></span>
+              <span title="本场棒"><i class="stick-100"></i><b id="honbaVal">0</b></span>
             </div>
-            <div class="dora-row">
-              <span class="dora-lbl">指</span>
-              <span id="doraMarkers" style="display:inline-flex;gap:3px;"></span>
-              <span class="dora-lbl gold" style="margin-left:6px;">宝</span>
-              <span id="doraRealTiles" style="display:inline-flex;gap:3px;"></span>
-            </div>
           </div>
+          <div class="seat-edge bottom" id="seatEdge0"></div>
+          <div class="seat-edge right" id="seatEdge1"></div>
+          <div class="seat-edge top" id="seatEdge2"></div>
+          <div class="seat-edge left" id="seatEdge3"></div>
+          <div class="riichi-bar on-bottom" id="riichiBar0"></div>
+          <div class="riichi-bar on-right" id="riichiBar1"></div>
+          <div class="riichi-bar on-top" id="riichiBar2"></div>
+          <div class="riichi-bar on-left" id="riichiBar3"></div>
         </div>
-        <div class="pond-right">
-          <div id="oppBacks1" class="opp-backs-row"></div>
-          <div class="opp-info-row" style="justify-content:flex-end;">
-            <div id="melds1" class="melds-wrap"></div>
-            <div id="seatInfo1"></div>
-          </div>
-          <div id="river1" class="river"></div>
-        </div>
-        <div class="pond-bottom"><div id="river0" class="river"></div></div>
+        <div class="river-box river-bottom" id="river0"></div>
+        <div class="river-box river-right" id="river1"></div>
+        <div class="river-box river-top" id="river2"></div>
+        <div class="river-box river-left" id="river3"></div>
       </div>
     </div>
 
@@ -971,59 +1208,62 @@
 <!-- 一念之间 (Decision Training View) -->
 <div class="main" id="puzzleView" style="display:none;">
   <div class="table-wrap">
-    <!-- Top Seat (对家: 手牌 -> 名字 -> 牌河) -->
-    <div class="top-zone">
-      <div id="pzOppBacks2" class="opp-backs-row"></div>
-      <div class="opp-info-row">
-        <div id="pzSeatInfo2"></div>
+    <!-- Top-left compact 4-tile Dora Indicator box -->
+    <div class="corner-dora" id="pzDoraBox" title="宝牌指示牌（共4枚槽位）"></div>
+
+    <!-- Wide Tenhou 2D Arena -->
+    <div class="arena">
+      <!-- Opposite (Seat 2) -->
+      <div class="opp-top-wrap">
+        <div id="pzOppBacks2" class="opp-top-hand"></div>
         <div id="pzMelds2" class="melds-wrap"></div>
+        <div id="pzSeatInfo2"></div>
       </div>
-      <div id="pzRiver2" class="river"></div>
+
+      <!-- Left (Seat 3: 上家) -->
+      <div class="opp-left-wrap">
+        <div id="pzSeatInfo3"></div>
+        <div id="pzOppBacks3" class="opp-side-hand"></div>
+        <div id="pzMelds3" class="side-melds"></div>
+      </div>
+
+      <!-- Right (Seat 1: 下家) -->
+      <div class="opp-right-wrap">
+        <div id="pzMelds1" class="side-melds"></div>
+        <div id="pzOppBacks1" class="opp-side-hand"></div>
+        <div id="pzSeatInfo1"></div>
+      </div>
+
+      <!-- Wide Center Box + 4 Flush 6-per-Row Rivers -->
+      <div class="square-core">
+        <div class="center-box">
+          <div class="center-info">
+            <div class="round-title" id="pzRoundTitle">加载中...</div>
+            <div class="round-meta">余 <b id="pzLiveLeft">--</b> 枚</div>
+            <div class="sticks-row">
+              <span title="立直供托棒"><i class="stick-1000"></i><b id="pzKyotaku">0</b></span>
+              <span title="本场棒"><i class="stick-100"></i><b id="pzHonbaVal">0</b></span>
+            </div>
+          </div>
+          <div class="seat-edge bottom" id="pzSeatEdge0"></div>
+          <div class="seat-edge right" id="pzSeatEdge1"></div>
+          <div class="seat-edge top" id="pzSeatEdge2"></div>
+          <div class="seat-edge left" id="pzSeatEdge3"></div>
+          <div class="riichi-bar on-bottom" id="pzRiichiBar0"></div>
+          <div class="riichi-bar on-right" id="pzRiichiBar1"></div>
+          <div class="riichi-bar on-top" id="pzRiichiBar2"></div>
+          <div class="riichi-bar on-left" id="pzRiichiBar3"></div>
+        </div>
+        <div class="river-box river-bottom" id="pzRiver0"></div>
+        <div class="river-box river-right" id="pzRiver1"></div>
+        <div class="river-box river-top" id="pzRiver2"></div>
+        <div class="river-box river-left" id="pzRiver3"></div>
+      </div>
     </div>
 
-    <!-- Full-Width Center Pond (上家/下家名字留在左右中间，手牌在各自名字上方) -->
-    <div class="mid-zone">
-      <div class="pond-grid">
-        <div class="pond-left">
-          <div id="pzOppBacks3" class="opp-backs-row"></div>
-          <div class="opp-info-row" style="justify-content:flex-start;">
-            <div id="pzSeatInfo3"></div>
-            <div id="pzMelds3" class="melds-wrap"></div>
-          </div>
-          <div id="pzRiver3" class="river river-left"></div>
-        </div>
-        <div class="pond-center">
-          <div class="compass">
-            <div class="round-title" id="pzRoundTitle">加载题目中...</div>
-            <div class="round-meta">
-              <span>余 <b id="pzLiveLeft">--</b> 枚</span>
-              <span>供托 <b id="pzKyotaku">0</b></span>
-            </div>
-            <div class="dora-row">
-              <span class="dora-lbl">指</span>
-              <span id="pzDoraMarkers" style="display:inline-flex;gap:3px;"></span>
-              <span class="dora-lbl gold" style="margin-left:6px;">宝</span>
-              <span id="pzDoraRealTiles" style="display:inline-flex;gap:3px;"></span>
-            </div>
-          </div>
-        </div>
-        <div class="pond-right">
-          <div id="pzOppBacks1" class="opp-backs-row"></div>
-          <div class="opp-info-row" style="justify-content:flex-end;">
-            <div id="pzMelds1" class="melds-wrap"></div>
-            <div id="pzSeatInfo1"></div>
-          </div>
-          <div id="pzRiver1" class="river"></div>
-        </div>
-        <div class="pond-bottom"><div id="pzRiver0" class="river"></div></div>
-      </div>
-    </div>
-
-    <!-- Bottom Hand + Choices -->
+    <!-- Clean Bottom Self Hand (options moved into right sidebar!) -->
     <div class="bottom-zone">
-      <div class="pz-step-pill" id="pzStepPill"></div>
-      <div class="pz-options" id="pzOptions"></div>
-      <div class="hand-wrap" style="margin-top:clamp(10px, 1.8cqh, 16px);">
+      <div class="hand-wrap" style="margin-top:clamp(10px, 1.8cqh, 18px);">
         <div class="hand-tiles" id="pzHumanHand"></div>
         <div id="pzMelds0" class="melds-wrap"></div>
       </div>
@@ -1035,7 +1275,7 @@
     </div>
   </div>
 
-  <!-- Puzzle Sidebar -->
+  <!-- Puzzle Sidebar (王座战力 + 候选选项 / Mortal-S42 答案解析) -->
   <div class="sidebar">
     <div class="side-card pz-stats-card">
       <h3>
@@ -1052,7 +1292,9 @@
     </div>
 
     <div class="side-card" style="flex:1;min-height:0;display:flex;flex-direction:column;">
-      <h3><span>🎯 Mortal v3 答案解析</span><span id="pzIntentHint" style="font-size:10.5px;color:#8fb8aa;font-weight:400;"></span></h3>
+      <h3><span id="pzCardTitle">🎯 请选择最优打法</span><span id="pzIntentHint" style="font-size:11px;color:#8fb8aa;font-weight:400;"></span></h3>
+      <div class="pz-step-pill" id="pzStepPill" style="margin-bottom:8px;"></div>
+      <div class="pz-options" id="pzOptions"></div>
       <div id="pzAnswerPanel" style="color:#89aba0;line-height:1.5;overflow-y:auto;flex:1;padding-right:2px;">
         请从选项卡片（或直接点手牌中带 A/B/C/D 标签的牌）选出最优解。<br>
         <small style="color:#6d9487;">支持快捷键：1~4 / A~D 答题，空格或回车下一题</small>
@@ -1078,7 +1320,7 @@ const DIFF_OPTS = [
 let gState = null;
 let hoveredPlayPai = null;
 const playPanels = { ukeire: true, eval: true, hint: false };
-let modelTagStr = "mortal3-b40c192-t23032505";
+let modelTagStr = "Mortal-S42";
 let busy = false;
 let botTimer = null;
 
@@ -1135,47 +1377,122 @@ function tileHtml(pai, size="sm", extraCls="", onClickJs="", skipDoraGlow=false)
   return tileHtmlForBoard(pai, dt, size, extraCls, onClickJs, skipDoraGlow);
 }
 
-/** Shared table renderer used by BOTH 实战练习 (prefix="") and 一念之间 (prefix="pz"). */
+const TILE_BACK_KEY = "konten_dojo_tile_back_v1";
+function setTileBack(color) {
+  const valid = ["red", "green", "amber", "blue", "black"];
+  const c = valid.includes(color) ? color : "red";
+  document.body.dataset.tileBack = c;
+  try { localStorage.setItem(TILE_BACK_KEY, c); } catch (_) {}
+  document.querySelectorAll(".back-dot").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.back === c);
+  });
+}
+function initTileBack() {
+  let saved = "red";
+  try { saved = localStorage.getItem(TILE_BACK_KEY) || "red"; } catch (_) {}
+  setTileBack(saved);
+}
+
+/** Shared Tenhou-style wide table renderer used by BOTH 实战练习 (prefix="") and 一念之间 (prefix="pz"). */
 function renderSharedTable(prefix, board, shanten, waits, atFuriten) {
   const id = (base) => prefix ? prefix + base[0].toUpperCase() + base.slice(1) : base;
   const dt = board.dora_tiles || [];
 
-  document.getElementById(id("roundTitle")).textContent = `${board.round_label} ${board.honba}本场`;
+  document.getElementById(id("roundTitle")).textContent = board.round_label;
   document.getElementById(id("liveLeft")).textContent = board.live_left;
   document.getElementById(id("kyotaku")).textContent = board.kyotaku;
-  document.getElementById(id("doraMarkers")).innerHTML = (board.dora_markers || []).map(m => tileHtmlForBoard(m, dt, "sm", "", "", true)).join("");
-  document.getElementById(id("doraRealTiles")).innerHTML = dt.map(t => tileHtmlForBoard(t, dt, "sm", "dora", "", true)).join("");
+  const honbaEl = document.getElementById(id("honbaVal"));
+  if (honbaEl) honbaEl.textContent = board.honba;
+
+  // Compact top-left 4-tile Dora Indicator strip (revealed markers + tile backs up to 4)
+  const markers = (board.dora_markers || []).slice(0, 4);
+  let doraHtml = markers.map(m => tileHtmlForBoard(m, dt, "dora-sm", "", "", true)).join("");
+  for (let i = markers.length; i < 4; i++) {
+    doraHtml += `<div class="tile dora-sm back"></div>`;
+  }
+  document.getElementById(id("doraBox")).innerHTML = doraHtml;
+
+  // Helper: render meld with authentic called-tile rotation & ankan hidden ends
+  const renderMeld = (m, seat) => {
+    const isSide = (seat === 1 || seat === 3);
+    const isAnkan = m.type === "ankan";
+    const calledPai = m.called || null;
+    let calledMarked = false;
+    const tilesHtml = (m.tiles || []).map((t, idx, arr) => {
+      if (isAnkan && (idx === 0 || idx === arr.length - 1)) {
+        return `<div class="tile ${isSide ? 'meld-v' : 'meld-h'} back"></div>`;
+      }
+      const isCalled = !isAnkan && !calledMarked && calledPai && t === calledPai;
+      if (isCalled) calledMarked = true;
+      if (isSide) {
+        const cls = isCalled ? "meld-v called-upright" : (seat === 3 ? "meld-v left-rot" : "meld-v");
+        return tileHtmlForBoard(t, dt, cls);
+      }
+      return tileHtmlForBoard(t, dt, seat === 0 ? "sm" : "meld-h", isCalled ? "called-side" : "");
+    }).join("");
+    return isSide ? `<div class="meld-col">${tilesHtml}</div>` : `<div class="meld-group">${tilesHtml}</div>`;
+  };
 
   for (let s = 0; s < 4; s++) {
     const isOya = s === board.oya;
-    const rTag = board.riichi_declared[s] ? `<span class="riichi-tag">立直</span>` : "";
-    const activeBorder = board.last_actor === s ? "border-color:rgba(56,189,248,0.6);" : "";
-    document.getElementById(id("seatInfo") + s).innerHTML = `<div class="seat-bar" style="${activeBorder}">
-      <span class="wind-badge ${isOya ? 'oya' : ''}">${board.seat_winds[s]}</span>
-      <span>${board.names[s]}</span>
-      <span class="score-val">${board.scores[s]}</span>
-      ${rTag}
-    </div>`;
-    document.getElementById(id("melds") + s).innerHTML = (board.melds[s] || []).map(m =>
-      `<div class="meld-group">${m.tiles.map(t => tileHtmlForBoard(t, dt, "sm")).join("")}</div>`
-    ).join("");
-    document.getElementById(id("river") + s).innerHTML = (board.discards[s] || []).map((d, i, arr) => {
+    const isRiichi = !!board.riichi_declared[s];
+    // Center Box embedded wind + score + 1000-pt Riichi bar
+    const edgeEl = document.getElementById(id("seatEdge") + s);
+    if (edgeEl) {
+      edgeEl.innerHTML = `<span class="wind-badge ${isOya ? 'oya' : ''}">${board.seat_winds[s]}</span><span class="score-val">${board.scores[s]}</span>`;
+    }
+    const rBar = document.getElementById(id("riichiBar") + s);
+    if (rBar) rBar.classList.toggle("show", isRiichi);
+
+    // Seat info chip
+    if (s === 0) {
+      const rTag = isRiichi ? `<span class="riichi-tag">立直</span>` : "";
+      document.getElementById(id("seatInfo") + "0").innerHTML = `<div class="seat-bar">
+        <span class="wind-badge ${isOya ? 'oya' : ''}">${board.seat_winds[0]}</span>
+        <span>${board.names[0]}</span>
+        <span class="score-val">${board.scores[0]}</span>
+        ${rTag}
+      </div>`;
+    } else {
+      const cnt = board.opp_hand_counts[s];
+      const chipCls = "seat-chip" + (isRiichi ? " riichi-on" : "") + (board.last_actor === s ? " active-turn" : "");
+      const rTxt = isRiichi ? " · 立直" : "";
+      document.getElementById(id("seatInfo") + s).innerHTML = `<div class="${chipCls}">${board.names[s]}${rTxt} · ${cnt}枚</div>`;
+    }
+
+    // Melds
+    document.getElementById(id("melds") + s).innerHTML = (board.melds[s] || []).map(m => renderMeld(m, s)).join("");
+
+    // Rivers: strictly 6 tiles/row (rows 0, 1, and row 2 holds 12..end)
+    const discs = board.discards[s] || [];
+    const rSize = (s === 0 || s === 2) ? "river-tb" : "river-lr";
+    const rows = [];
+    for (let i = 0; i < discs.length; i++) {
+      const rIdx = Math.min(2, Math.floor(i / 6));
+      if (!rows[rIdx]) rows[rIdx] = [];
+      const d = discs[i];
       let ex = "";
       if (d.tsumogiri) ex += "tsumogiri ";
       if (d.riichi) ex += "riichi-tile ";
       if (d.called) ex += "called-away ";
-      if (s === board.last_actor && i === arr.length - 1 && !d.called) ex += "latest ";
-      return tileHtmlForBoard(d.pai, dt, "sm", ex);
-    }).join("");
+      if (s === board.last_actor && i === discs.length - 1 && !d.called) ex += "latest ";
+      rows[rIdx].push(tileHtmlForBoard(d.pai, dt, rSize, ex));
+    }
+    document.getElementById(id("river") + s).innerHTML = rows.map(r => `<div class="river-row">${r.join("")}</div>`).join("");
   }
-  const mkBacks = (n) => Array(n).fill(`<div class="tile back"></div>`).join("") + `<span class="hand-cnt-tag">${n}枚</span>`;
-  document.getElementById(id("oppBacks") + "2").innerHTML = mkBacks(board.opp_hand_counts[2]);
-  document.getElementById(id("oppBacks") + "3").innerHTML = mkBacks(board.opp_hand_counts[3]);
-  document.getElementById(id("oppBacks") + "1").innerHTML = mkBacks(board.opp_hand_counts[1]);
+
+  // Opponent hand backs
+  document.getElementById(id("oppBacks") + "2").innerHTML = Array(board.opp_hand_counts[2]).fill(`<div class="tile back opp-back-h"></div>`).join("");
+  document.getElementById(id("oppBacks") + "3").innerHTML = Array(board.opp_hand_counts[3]).fill(`<div class="tile back opp-back-v"></div>`).join("");
+  document.getElementById(id("oppBacks") + "1").innerHTML = Array(board.opp_hand_counts[1]).fill(`<div class="tile back opp-back-v"></div>`).join("");
 
   const shEl = document.getElementById(id("shantenBadge"));
-  if (shanten === 0 && waits && waits.length > 0) {
+  if (shanten < 0) {
+    shEl.innerHTML = `<span class="tenpai-pill" style="background:rgba(34,197,94,0.22);border-color:rgba(74,222,128,0.65);color:#86efac;">可和牌</span>`;
+  } else if (shanten === 0 && waits && waits.length > 0) {
     shEl.innerHTML = `<span class="tenpai-pill">听牌：${waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
+  } else if (shanten === 0) {
+    shEl.innerHTML = `<span class="tenpai-pill">0 向听 (可听牌)</span>`;
   } else {
     shEl.innerHTML = `<span style="color:#9ec4b6;">当前 ${shanten} 向听</span>`;
   }
@@ -1304,7 +1621,8 @@ function renderUkeirePanel() {
       `<div class="mini-tile-item">${tileHtml(w.pai, "xs")}<span class="mini-tile-cnt ${w.rem === 0 ? 'zero' : ''}">剩${w.rem}</span></div>`
     ).join("") + `</div>`;
   } else {
-    html += `<div style="color:#89aba0;">当前 ${gState.shanten} 向听（轮到你切牌时悬停手牌看进张）。</div>`;
+    const shDesc = gState.shanten < 0 ? "可和牌" : (gState.shanten === 0 ? "0 向听 (可听牌)" : `当前 ${gState.shanten} 向听`);
+    html += `<div style="color:#89aba0;">${shDesc}（轮到你切牌时悬停手牌看进张）。</div>`;
   }
 
   // Always show Riichi Genbutsu (现物) defense quick-check when any opponent is in Riichi!
@@ -1883,7 +2201,9 @@ async function loadPuzzle() {
   btn.disabled = true;
   const pill = document.getElementById("pzStepPill");
   if (pill) pill.className = "pz-step-pill";
-  document.getElementById("pzOptions").innerHTML = `<span style="color:#fde68a;font-size:13px;">⏳ 正在从满血 Mortal 实战中抽取高质量抉择局面...</span>`;
+  const optsEl = document.getElementById("pzOptions");
+  optsEl.className = "pz-options";
+  optsEl.innerHTML = `<span style="grid-column:1/-1;color:#fde68a;font-size:13px;">⏳ 正在从满血 Mortal-S42 实战中抽取高质量抉择局面...</span>`;
   try {
     const res = await fetch("/api/puzzle", {
       method: "POST",
@@ -2009,31 +2329,30 @@ function renderPuzzle() {
     return `<div class="hand-slot">${tagHtml}${tileHtmlForBoard(pai, dt, "lg", extra, clickJs)}</div>`;
   }).join("");
 
-  // Render Option Cards
+  // Render Option Cards inside right sidebar (hidden once revealed so analysis cards get 100% height!)
   const optsEl = document.getElementById("pzOptions");
-  optsEl.className = "pz-options" + (pzData.options.length >= 6 ? " compact-6" : "");
-  optsEl.innerHTML = pzData.options.map(opt => {
+  const cardTitleEl = document.getElementById("pzCardTitle");
+  if (cardTitleEl) {
+    cardTitleEl.textContent = pzRevealed
+      ? "🎯 Mortal-S42 答案解析"
+      : (bwMode ? "🎯 请选出最优与最差" : "🎯 请选择最优打法");
+  }
+  optsEl.className = "pz-options"
+    + (pzData.options.length >= 6 ? " compact-6" : "")
+    + (pzRevealed ? " hidden-opts" : "");
+  optsEl.innerHTML = pzRevealed ? "" : pzData.options.map((opt, idx) => {
     let cls = "pz-card";
     let roleTag = "";
-    if (pzRevealed) {
-      cls += " locked";
-      if (opt.letter === pzBestPick && opt.is_best) { cls += " correct"; roleTag = "⭐ 你选最优✓"; }
-      else if (opt.letter === pzBestPick && !opt.is_best) { cls += " wrong"; roleTag = "你选最优✗"; }
-      else if (bwMode && opt.letter === pzWorstPick && opt.is_worst) { cls += " worst-hit"; roleTag = "💀 你选最差✓"; }
-      else if (bwMode && opt.letter === pzWorstPick && !opt.is_worst) { cls += " wrong"; roleTag = "你选最差✗"; }
-      else if (opt.is_best) { roleTag = "★ 最优解"; }
-      else if (bwMode && opt.is_worst) { roleTag = "💀 恶手"; }
-    } else if (bwMode && opt.letter === pzBestPick) {
+    if (bwMode && opt.letter === pzBestPick) {
       cls += " pick-best";
       roleTag = "⭐ 已选最优";
     }
     const visual = opt.pai ? tileHtmlForBoard(opt.pai, dt, "sm") : "";
-    const shortTitle = opt.mjai_type === "dahai" ? "切出此牌" : opt.label;
-    const clickAttr = !pzRevealed ? `onclick="answerPuzzle('${opt.letter}')"` : "";
-    const subLine = pzRevealed
-      ? `<div style="font-size:10.5px;color:#9ec4b6;">${roleTag ? `<b style="color:#fde68a;">${roleTag}</b> · ` : ""}Q=${opt.q}</div>`
-      : (roleTag ? `<div style="font-size:10.5px;color:#6ee7b7;">${roleTag}</div>` : "");
-    return `<div class="${cls}" ${clickAttr}>
+    const shortTitle = opt.mjai_type === "dahai" ? opt.label.replace(/\s*\([^)]*\)$/, "") : opt.label;
+    const subLine = roleTag
+      ? `<div style="font-size:11px;color:#6ee7b7;margin-top:2px;">${roleTag}</div>`
+      : `<div style="font-size:11px;color:#8fb8aa;font-weight:400;margin-top:2px;">快捷键 ${idx + 1} / ${opt.letter}</div>`;
+    return `<div class="${cls}" onclick="answerPuzzle('${opt.letter}')">
       <span class="pz-letter">${opt.letter}</span>
       ${visual}
       <div style="text-align:left;min-width:0;">
@@ -2732,6 +3051,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+initTileBack();
 initSelectors();
 fetchState();
 switchTab("puzzle");

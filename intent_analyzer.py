@@ -4,12 +4,12 @@ import random
 from collections import Counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import mjai.mlibriichi as libriichi
 import riichienv
 
 from mortal_engine import (
     MortalModel,
     TILE_NAMES_37,
+    V4PlayerState,
     match_idx_to_legal,
     match_mjai_to_legal,
     mjai_to_deaka,
@@ -162,12 +162,19 @@ def _serialize_events_by_seat(kyoku_events: List[dict]) -> List[List[str]]:
     return by_seat
 
 
-def _build_states_from_serialized(ev_strs_by_seat: List[List[str]]) -> List[Any]:
-    states = [libriichi.state.PlayerState(i) for i in range(4)]
+def _build_states_from_serialized(
+    ev_strs_by_seat: List[List[str]],
+    defer_last_seats: Optional[set] = None,
+) -> List[V4PlayerState]:
+    states = [V4PlayerState(i, quick_eval=True) for i in range(4)]
     for p in range(4):
-        st = states[p]
-        for s in ev_strs_by_seat[p]:
-            st.update(s)
+        evs = ev_strs_by_seat[p]
+        if defer_last_seats and p in defer_last_seats and evs:
+            if len(evs) > 1:
+                states[p].update_events(evs[:-1], encode_last=False)
+            states[p].queue_events([evs[-1]])
+        else:
+            states[p].update_events(evs, encode_last=False)
     return states
 
 
@@ -370,7 +377,7 @@ def analyze_puzzle_options(
     n_rollouts: int = 50,
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Optional[Dict[int, Dict[str, Any]]]:
-    """Run batched Mortal v3 Monte Carlo rollouts with Common Random Numbers for each option.
+    """Run batched Mortal-S42 Monte Carlo rollouts with Common Random Numbers for each option.
 
     Supports immediate cancellation via cancel_check() and auto-scales batch size for GPU vs CPU.
     Returns dict keyed by action_idx (or None if cancelled).
@@ -435,11 +442,12 @@ def analyze_puzzle_options(
             world_init_calls = len(det_env.melds[pov_seat])
             for opt_i, opt in enumerate(ranked_options):
                 g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
-                g_states = _build_states_from_serialized(world_ev_strs)
-
                 obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
                 if pov_seat not in obs_map:
                     continue
+                # If any opponent also has >1 legal reaction at tick 0 (e.g. concurrent Pon/Ron), defer their last event for v4 encoding
+                defer_seats = {p for p, ob in obs_map.items() if p != pov_seat and len(ob.legal_actions()) > 1}
+                g_states = _build_states_from_serialized(world_ev_strs, defer_last_seats=defer_seats or None)
 
                 forced_mjai = _opt_to_mjai(opt, g_states[pov_seat], pov_seat)
                 games.append({
@@ -456,7 +464,7 @@ def analyze_puzzle_options(
                     "init_riichi": world_init_riichi,
                 })
 
-        # 3) Step all games in this chunk together using batched Mortal v3 GPU/CPU inference!
+        # 3) Step all games in this chunk together using batched Mortal-S42 GPU/CPU inference!
         for tick in range(max_ticks):
             if cancel_check is not None and cancel_check():
                 return None
@@ -471,9 +479,7 @@ def analyze_puzzle_options(
             for gi, g in enumerate(active):
                 obs_map = g["obs_map"]
                 for p, obs in obs_map.items():
-                    if tick > 0:
-                        for ev_str in obs.new_events():
-                            g["states"][p].update(ev_str)
+                    evs = list(obs.new_events()) if tick > 0 else []
 
                     if tick == 0 and p == pov_seat and g["forced_mjai"] is not None:
                         step_actions[gi][p] = match_mjai_to_legal(obs, g["forced_mjai"])
@@ -481,11 +487,17 @@ def analyze_puzzle_options(
 
                     legal = obs.legal_actions()
                     if not legal:
+                        if evs:
+                            g["states"][p].update_events(evs, encode_last=False)
                         continue
                     if len(legal) == 1:
+                        if evs:
+                            g["states"][p].update_events(evs, encode_last=False)
                         step_actions[gi][p] = legal[0]
                         continue
 
+                    if evs:
+                        g["states"][p].queue_events(evs)
                     diff = "konten" if p == pov_seat else "saint"
                     batch_items.append((g["states"][p], p, diff))
                     batch_refs.append((gi, p, obs, legal))

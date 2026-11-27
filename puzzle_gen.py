@@ -4,7 +4,6 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import mjai.mlibriichi as libriichi
 import riichienv
 
 from board_utils import (
@@ -16,9 +15,11 @@ from board_utils import (
 )
 from intent_analyzer import analyze_puzzle_options, compute_discard_ukeire
 from mortal_engine import (
+    DISP_TEMP,
     MortalModel,
     TILE_NAMES_37,
-    match_mjai_to_legal,
+    V4PlayerState,
+    match_idx_to_legal,
 )
 
 
@@ -194,7 +195,7 @@ class PuzzleBank:
     def _calc_rel_probs(cands: List[dict]) -> List[float]:
         qs = [c["q"] for c in cands]
         max_q = max(qs)
-        exps = [pow(2.718281828, (q - max_q) / 0.65) for q in qs]
+        exps = [pow(2.718281828, (q - max_q) / DISP_TEMP) for q in qs]
         s_exp = sum(exps) or 1.0
         return [round(100.0 * e / s_exp, 1) for e in exps]
 
@@ -205,25 +206,25 @@ class PuzzleBank:
         sub = all_cands[:num_choices]
 
         if num_choices == 2:
-            # Pure 2-way dilemma: Top2 covers >=80%, rel diff in (10%, 25%)
-            if (sub[0]["prob"] + sub[1]["prob"]) < 80.0:
+            # Pure 2-way dilemma: Top2 covers >=78%, rel diff in (10%, 25%)
+            if (sub[0]["prob"] + sub[1]["prob"]) < 78.0:
                 return False
             rels = cls._calc_rel_probs(sub)
             return 10.0 < round(rels[0] - rels[1], 1) < 25.0
 
         if num_choices == 4:
-            # Clean 4-way fight: Top4 covers >=75%, Q1-Q4<=2.2 (no filler), rel diff in (8%, 25%)
-            if sum(c["prob"] for c in sub) < 75.0 or (sub[0]["q"] - sub[3]["q"]) > 2.2:
+            # Clean 4-way fight calibrated for Mortal-S42 Q scale: Top4 covers >=75%, Q1-Q4<=3.2, rel diff in (8%, 25%)
+            if sum(c["prob"] for c in sub) < 75.0 or (sub[0]["q"] - sub[3]["q"]) > 3.2:
                 return False
             rels = cls._calc_rel_probs(sub)
             return 8.0 < round(rels[0] - rels[1], 1) < 25.0
 
         if num_choices == 6:
-            # 6选2 (#1/#2 best vs #5/#6 trap): #2>=10%, Q2-Q5>=0.6, Q1-Q6<=3.5
+            # 6选2 (#1/#2 best vs #5/#6 trap): #2>=10%, Q2-Q5>=0.7, Q1-Q6<=4.8
             return (
                 sub[1]["prob"] >= 10.0
-                and (sub[1]["q"] - sub[4]["q"]) >= 0.6
-                and (sub[0]["q"] - sub[5]["q"]) <= 3.5
+                and (sub[1]["q"] - sub[4]["q"]) >= 0.7
+                and (sub[0]["q"] - sub[5]["q"]) <= 4.8
             )
 
         if sub[0]["prob"] < 10.0 or sub[1]["prob"] < 10.0:
@@ -239,7 +240,7 @@ class PuzzleBank:
         min_turn: int = 1,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> List[tuple]:
-        """Play n_rounds (24 on GPU, 8 on CPU) in parallel with batched Mortal v3 inference
+        """Play n_rounds (24 on GPU, 8 on CPU) in parallel with batched Mortal-S42 inference
         and full replay step tracking for cross-mode import.
         """
         if n_rounds is None:
@@ -254,7 +255,7 @@ class PuzzleBank:
                 "seed": seed,
                 "env": env,
                 "obs_map": obs_map,
-                "states": [libriichi.state.PlayerState(i) for i in range(4)],
+                "states": [V4PlayerState(i, quick_eval=True) for i in range(4)],
                 "step_id": 0,
                 "synced_step": [-1, -1, -1, -1],
                 "init_round_key": (int(env.round_wind), int(env.kyoku_idx), int(env.honba)),
@@ -288,25 +289,31 @@ class PuzzleBank:
                     continue
 
                 for p, obs in r["obs_map"].items():
-                    if r["synced_step"][p] != r["step_id"]:
-                        for ev_str in obs.new_events():
-                            r["states"][p].update(ev_str)
-                        r["synced_step"][p] = r["step_id"]
+                    evs = list(obs.new_events()) if r["synced_step"][p] != r["step_id"] else []
+                    r["synced_step"][p] = r["step_id"]
                     legal = obs.legal_actions()
                     if not legal:
+                        if evs:
+                            r["states"][p].update_events(evs, encode_last=False)
                         continue
                     if len(legal) == 1:
+                        if evs:
+                            r["states"][p].update_events(evs, encode_last=False)
                         step_actions[ri][p] = legal[0]
                         continue
+                    if evs:
+                        r["states"][p].queue_events(evs)
                     diff = "saint" if p % 2 == 1 else "konten"
                     batch_items.append((r["states"][p], p, diff))
-                    batch_refs.append((ri, p, obs))
+                    batch_refs.append((ri, p, obs, legal))
 
             if batch_items:
                 batch_res = self.model.evaluate_batch(batch_items, return_full=True)
-                for (ri, p, obs), res in zip(batch_refs, batch_res):
+                for (ri, p, obs, legal), res in zip(batch_refs, batch_res):
                     r = active[ri]
-                    step_actions[ri][p] = match_mjai_to_legal(obs, res["mjai"])
+                    step_actions[ri][p] = match_idx_to_legal(
+                        legal, res["chosen_idx"], res["kan_tile_idx"], obs=obs, state=r["states"][p], actor=p
+                    )
                     all_cands = res["candidates"]
                     if len(all_cands) >= 2 and any(self._matches_window(all_cands, k) for k in (2, 4, 6)):
                         turn = max(1, int(r["states"][p].at_turn))
@@ -326,8 +333,13 @@ class PuzzleBank:
                                 break
                         kyoku_slice = list(log[k_start:])
                         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
-                        sh = int(r["states"][p].shanten)
-                        waits = [TILE_NAMES_37[i] for i, w in enumerate(list(r["states"][p].waits)) if w]
+                        hand_p = list(env.hands[p])
+                        sh = int(riichienv.calculate_shanten(hand_p))
+                        waits = (
+                            [TILE_NAMES_37[i] for i, w in enumerate(list(r["states"][p].waits)) if w]
+                            if (sh == 0 and len(hand_p) % 3 == 1)
+                            else []
+                        )
                         collected.append((
                             st_key,
                             {
@@ -560,8 +572,8 @@ class PuzzleBank:
     ) -> dict:
         """Convert ANY live-game replay snapshot into an interactive 一念之间 puzzle with 50-rollout analysis!"""
         self.start_worker()
-        env, obs_map, states, kyoku_start = replay_env_to_steps(seed, game_mode, steps)
         pov = int(pov_seat) % 4
+        env, obs_map, states, kyoku_start = replay_env_to_steps(seed, game_mode, steps, encode_seat=pov)
         if env.done() or pov not in obs_map:
             raise ValueError("该局面当前不是可操作回合，无法转为一念之间题目")
 
@@ -581,7 +593,13 @@ class PuzzleBank:
         any_opp_r = any(ev.get("type") == "reach" and ev.get("actor") != pov for ev in kyoku_slice)
         stage = self._classify_stage(turn, any_opp_r)
         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), pov)
-        waits = [TILE_NAMES_37[i] for i, w in enumerate(list(states[pov].waits)) if w]
+        hand_pov = list(env.hands[pov])
+        sh_pov = int(riichienv.calculate_shanten(hand_pov))
+        waits = (
+            [TILE_NAMES_37[i] for i, w in enumerate(list(states[pov].waits)) if w]
+            if (sh_pov == 0 and len(hand_pov) % 3 == 1)
+            else []
+        )
 
         replay_info = {
             "seed": int(seed),
@@ -593,7 +611,7 @@ class PuzzleBank:
         pz_obj, job_meta = self._finalize_puzzle_obj(
             stage=stage,
             turn=turn,
-            shanten=int(states[pov].shanten),
+            shanten=sh_pov,
             waits=waits,
             at_furiten=bool(states[pov].at_furiten),
             board=board,

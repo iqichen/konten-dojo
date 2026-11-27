@@ -13,7 +13,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-import mjai.mlibriichi as libriichi
 import riichienv
 
 from board_utils import (
@@ -30,8 +29,9 @@ from mortal_engine import (
     DIFFICULTY_PRESETS,
     MortalModel,
     TILE_NAMES_37,
+    V4PlayerState,
     action_idx_to_label,
-    match_mjai_to_legal,
+    match_idx_to_legal,
     mjai_to_deaka,
     riichienv_action_to_mortal_idx,
     tile136_to_mjai,
@@ -92,7 +92,7 @@ class GameSession:
         self.obs_map = self.env.reset()
         self._step_id = 0
         self._synced_step = [-1, -1, -1, -1]
-        self.states = [libriichi.state.PlayerState(i) for i in range(4)]
+        self.states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
         self.mjai_cursor = 0
         self.kyoku_start_idx = 0
         self.pending_round_summary: Optional[dict] = None
@@ -194,7 +194,7 @@ class GameSession:
         if start_ev is not None:
             for s in range(4):
                 try:
-                    ps = libriichi.state.PlayerState(s)
+                    ps = V4PlayerState(s, quick_eval=True)
                     ps.update(json.dumps(start_ev, separators=(",", ":")))
                     init_shantens[s] = int(ps.shanten)
                 except Exception:
@@ -307,22 +307,23 @@ class GameSession:
                         raise HTTPException(status_code=400, detail=f"回放步骤 {idx_s} 动作序号越界")
                     actions[p] = la[act_idx]
                 self._step_env(actions)
-                self._sync_all_present()
+                self._sync_all_present(fast_only=(idx_s < total - 1))
                 self._process_new_log_events()
                 if self.pending_round_summary is not None and idx_s < total - 1:
                     self.pending_round_summary = None
             return self.get_ui_state()
 
-    def _sync_player(self, p: int, obs):
+    def _sync_player(self, p: int, obs, fast_only: bool = False):
         if self._synced_step[p] == self._step_id:
             return
-        for ev_str in obs.new_events():
-            self.states[p].update(ev_str)
+        evs = list(obs.new_events())
+        do_enc = (not fast_only) and len(obs.legal_actions()) > 1
+        self.states[p].update_events(evs, encode_last=do_enc)
         self._synced_step[p] = self._step_id
 
-    def _sync_all_present(self):
+    def _sync_all_present(self, fast_only: bool = False):
         for p, obs in self.obs_map.items():
-            self._sync_player(p, obs)
+            self._sync_player(p, obs, fast_only=fast_only)
 
     def _process_new_log_events(self) -> bool:
         """Process new events from env.mjai_log. Returns True if a round just ended."""
@@ -468,9 +469,13 @@ class GameSession:
             for p, obs in self.obs_map.items():
                 if p == h:
                     continue
+                legal_p = obs.legal_actions()
+                if len(legal_p) == 1:
+                    actions[p] = legal_p[0]
+                    continue
                 res = self.model.evaluate_state(self.states[p], p, self.difficulties[p])
                 self._record_eval(p, res, res["chosen_idx"])
-                actions[p] = match_mjai_to_legal(obs, res["mjai"])
+                actions[p] = match_idx_to_legal(legal_p, res["chosen_idx"], obs=obs, state=self.states[p], actor=p)
             self._step_env(actions)
             self._sync_all_present()
             new_evs = self.env.mjai_log[log_before:]
@@ -503,20 +508,25 @@ class GameSession:
 
             self.last_hint = None
             chosen_act = legal_h[action_idx]
-            try:
-                human_res = self.model.evaluate_state(self.states[h], h, "konten")
-                human_idx = riichienv_action_to_mortal_idx(chosen_act)
-                self._record_eval(h, human_res, human_idx)
-            except Exception:
-                pass
+            if len(legal_h) > 1:
+                try:
+                    human_res = self.model.evaluate_state(self.states[h], h, "konten")
+                    human_idx = riichienv_action_to_mortal_idx(chosen_act)
+                    self._record_eval(h, human_res, human_idx)
+                except Exception:
+                    pass
             actions = {h: chosen_act}
             # Also get actions for any bots reacting simultaneously (e.g. concurrent Ron/Pon/Chi)
             for p, obs in self.obs_map.items():
                 if p == h:
                     continue
+                legal_p = obs.legal_actions()
+                if len(legal_p) == 1:
+                    actions[p] = legal_p[0]
+                    continue
                 res = self.model.evaluate_state(self.states[p], p, self.difficulties[p])
                 self._record_eval(p, res, res["chosen_idx"])
-                actions[p] = match_mjai_to_legal(obs, res["mjai"])
+                actions[p] = match_idx_to_legal(legal_p, res["chosen_idx"], obs=obs, state=self.states[p], actor=p)
 
             self._step_env(actions)
             self._sync_all_present()
@@ -538,11 +548,25 @@ class GameSession:
             if self.env.done() or h not in self.obs_map:
                 return {"available": False, "top": []}
             self._sync_player(h, self.obs_map[h])
+            legal_h = self.obs_map[h].legal_actions()
+            cur_sh = int(riichienv.calculate_shanten(list(self.env.hands[h])))
+            if len(legal_h) <= 1:
+                top = []
+                if legal_h:
+                    idx0 = riichienv_action_to_mortal_idx(legal_h[0])
+                    top = [{"idx": idx0, "label": action_idx_to_label(idx0, self.states[h]), "q": 0.0, "prob": 100.0}]
+                self.last_hint = {
+                    "available": True,
+                    "model_tag": self.model.tag,
+                    "shanten": cur_sh,
+                    "top": top,
+                }
+                return self.last_hint
             res = self.model.evaluate_state(self.states[h], h, "konten")
             self.last_hint = {
                 "available": True,
                 "model_tag": self.model.tag,
-                "shanten": int(self.states[h].shanten),
+                "shanten": cur_sh,
                 "top": res["top"],
             }
             return self.last_hint
@@ -566,9 +590,10 @@ class GameSession:
             for idx, act in enumerate(self.obs_map[h].legal_actions()):
                 legal_ui.append(action_to_ui(idx, act))
 
-        shanten = int(self.states[h].shanten)
+        hand_h = list(self.env.hands[h])
+        shanten = int(riichienv.calculate_shanten(hand_h))
         waits_bool = list(self.states[h].waits)
-        waits = [TILE_NAMES_37[i] for i, w in enumerate(waits_bool) if w]
+        waits = [TILE_NAMES_37[i] for i, w in enumerate(waits_bool) if w] if (shanten == 0 and len(hand_h) % 3 == 1) else []
 
         # 1) Live Mortal rating & stats for right sidebar
         d_h = self._round_eval["decisions"][h]
@@ -861,7 +886,7 @@ if __name__ == "__main__":
 
     logging.getLogger("uvicorn.access").addFilter(_QuietPollFilter())
     # Warm up Mortal weights BEFORE binding port and opening browser
-    print("正在加载 Mortal v3 模型权重，请稍候...", flush=True)
+    print("正在加载 Mortal-S42 (v4) 模型权重，请稍候...", flush=True)
     m = MortalModel.get()
     get_puzzle_bank().start_worker()
     print(f"模型加载完成 ({m.device_label})，正在启动本地服务 http://127.0.0.1:8765 ...", flush=True)

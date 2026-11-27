@@ -1,9 +1,8 @@
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-import mjai.mlibriichi as libriichi
 import riichienv
 
-from mortal_engine import mjai_to_deaka, tile136_to_mjai
+from mortal_engine import V4PlayerState, mjai_to_deaka, tile136_to_mjai
 
 WIND_CN = ["东", "南", "西", "北"]
 BAKAZE_MAP = {"E": "东", "S": "南", "W": "西", "N": "北"}
@@ -31,23 +30,26 @@ def replay_env_to_steps(
     seed: int,
     game_mode: str,
     steps: List[Dict[str, int]],
+    encode_seat: Optional[int] = None,
 ) -> Tuple[riichienv.RiichiEnv, dict, List[Any], int]:
-    """Deterministically recreate a RiichiEnv + 4 synced PlayerStates at the exact step."""
+    """Deterministically recreate a RiichiEnv + 4 synced V4PlayerStates at the exact step."""
     mode = game_mode if game_mode in ("4p-red-half", "4p-red-east") else "4p-red-half"
     env = riichienv.RiichiEnv(game_mode=mode, seed=int(seed))
     obs_map = env.reset()
-    states = [libriichi.state.PlayerState(i) for i in range(4)]
+    states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
     step_id = 0
     synced = [-1, -1, -1, -1]
+    total_steps = len(steps)
 
-    def sync_all():
+    def sync_all(is_final: bool = False):
         for p, obs in obs_map.items():
             if synced[p] != step_id:
-                for ev_str in obs.new_events():
-                    states[p].update(ev_str)
+                evs = list(obs.new_events())
+                do_enc = is_final and encode_seat is not None and p == encode_seat and len(obs.legal_actions()) > 1
+                states[p].update_events(evs, encode_last=do_enc)
                 synced[p] = step_id
 
-    sync_all()
+    sync_all(is_final=(total_steps == 0))
     for idx_s, sr in enumerate(steps):
         if env.done():
             break
@@ -62,7 +64,7 @@ def replay_env_to_steps(
             actions[p] = la[act_idx]
         obs_map = env.step(actions)
         step_id += 1
-        sync_all()
+        sync_all(is_final=(idx_s == total_steps - 1))
 
     kyoku_start_idx = 0
     for idx_l, ev in enumerate(env.mjai_log):
