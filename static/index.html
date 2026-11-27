@@ -1906,7 +1906,7 @@ function renderPuzzleStats() {
   const rankCnt = getRankEligibleHistory().length;
   const rank = computePredictedRank();
   const rankHtml = rank
-    ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="仅统计 4选1 与 6选2（超过 50 题自动按近 50 题滑动窗口计算）">${rank.totalEligible > RANK_WINDOW_SIZE ? `近${rank.winSize}题 ` : "有效率 "}${rank.effPct}%</div>`
+    ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="仅统计 4选1 与 6选2（当前基于近 ${rank.winSize} 题综合计算，满分 100）">评分 ${rank.effPct}</div>`
     : `<b style="color:#94a3b8;">${rankCnt}/${RANK_MIN_PUZZLES}</b><div class="pz-kpi-sub">解锁</div>`;
 
   const stagePill = (k, shortName) => {
