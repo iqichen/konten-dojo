@@ -1771,15 +1771,16 @@ function computePredictedRank() {
     }
     effSum += pts;
   }
-  const effPct = Math.max(0, Math.min(100, Math.round((effSum / win.length) * 100)));
+  const rawPct = Math.round((effSum / win.length) * 100);
+  const displayScore = Math.max(0, rawPct + 20);
 
   let title = "雀杰以下", color = "#94a3b8";
-  if (effPct >= 75) { title = "魂天·极"; color = "#fde047"; }
-  else if (effPct >= 65) { title = "魂天"; color = "#fde047"; }
-  else if (effPct >= 55) { title = "雀圣"; color = "#f472b6"; }
-  else if (effPct >= 45) { title = "雀豪"; color = "#fb923c"; }
-  else if (effPct >= 35) { title = "雀杰"; color = "#38bdf8"; }
-  return { title, color, effPct, winSize: win.length, totalEligible: eligible.length };
+  if (rawPct >= 75) { title = "魂天·极"; color = "#fde047"; }
+  else if (rawPct >= 65) { title = "魂天"; color = "#fde047"; }
+  else if (rawPct >= 55) { title = "雀圣"; color = "#f472b6"; }
+  else if (rawPct >= 45) { title = "雀豪"; color = "#fb923c"; }
+  else if (rawPct >= 35) { title = "雀杰"; color = "#38bdf8"; }
+  return { title, color, score: displayScore, winSize: win.length, totalEligible: eligible.length };
 }
 
 function isBestWorstPuzzle() {
@@ -1906,7 +1907,7 @@ function renderPuzzleStats() {
   const rankCnt = getRankEligibleHistory().length;
   const rank = computePredictedRank();
   const rankHtml = rank
-    ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="仅统计 4选1 与 6选2（当前基于近 ${rank.winSize} 题综合计算，满分 100）">评分 ${rank.effPct}</div>`
+    ? `<b style="color:${rank.color};">${rank.title}</b><div class="pz-kpi-sub" title="仅统计 4选1 与 6选2（当前基于近 ${rank.winSize} 题综合计算）">评分 ${rank.score}</div>`
     : `<b style="color:#94a3b8;">${rankCnt}/${RANK_MIN_PUZZLES}</b><div class="pz-kpi-sub">解锁</div>`;
 
   const stagePill = (k, shortName) => {
