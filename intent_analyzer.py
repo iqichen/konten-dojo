@@ -10,8 +10,10 @@ import riichienv
 from mortal_engine import (
     MortalModel,
     TILE_NAMES_37,
+    match_idx_to_legal,
     match_mjai_to_legal,
     mjai_to_deaka,
+    tile136_to_mjai,
 )
 
 # Concise Simplified Chinese yaku names (excluding raw dora/aka/ura so strategic yaku stand out)
@@ -173,18 +175,6 @@ def _build_states_from_events(kyoku_events: List[dict]) -> List[Any]:
     return _build_states_from_serialized(_serialize_events_by_seat(kyoku_events))
 
 
-def _tid_to_mjai(tid: int) -> str:
-    t34 = tid // 4
-    off = tid % 4
-    if t34 == 4 and off == 0:
-        return "5mr"
-    if t34 == 13 and off == 0:
-        return "5pr"
-    if t34 == 22 and off == 0:
-        return "5sr"
-    return TILE_NAMES_37[t34]
-
-
 def _is_non_furiten_tenpai(hand_tids: List[int], disc_t34: set) -> bool:
     """Verify a 0-shanten hand has no winning wait in the player's own discards."""
     if int(riichienv.calculate_shanten(hand_tids)) != 0:
@@ -278,8 +268,8 @@ def _perturb_opponents_minimal(
     for p in opp_seats:
         if new_hands[p] == old_hands[p]:
             continue
-        old_mjai = Counter(_tid_to_mjai(t) for t in old_hands[p])
-        repl_queue = [_tid_to_mjai(t) for t in new_hands[p]]
+        old_mjai = Counter(tile136_to_mjai(t) for t in old_hands[p])
+        repl_queue = [tile136_to_mjai(t) for t in new_hands[p]]
         r_idx = 0
         for ev in reversed(mod_events):
             if r_idx >= len(repl_queue):
@@ -418,11 +408,8 @@ def analyze_puzzle_options(
 
     # 30% original hidden hands + 70% minimalist same-shanten perturbed worlds (CRN across all options)
     n_orig = max(1, int(round(n_rollouts * 0.30)))
-    if model.is_cuda:
-        # On GPU, batching all rollouts x options (100~180 games) in one shot maximizes Tensor Core throughput
-        chunk_size = n_rollouts
-    else:
-        chunk_size = max(10, min(25, 90 // max(1, len(ranked_options))))
+    chunk_cap = model.hw_profile["rollout_chunk_cap"]
+    chunk_size = n_rollouts if chunk_cap <= 0 else max(10, min(25, chunk_cap // max(1, len(ranked_options))))
     max_ticks = 95
 
     for start_r in range(0, n_rollouts, chunk_size):
@@ -501,12 +488,12 @@ def analyze_puzzle_options(
 
                     diff = "konten" if p == pov_seat else "saint"
                     batch_items.append((g["states"][p], p, diff))
-                    batch_refs.append((gi, p, obs))
+                    batch_refs.append((gi, p, obs, legal))
 
             if batch_items:
-                mjai_results = model.evaluate_batch(batch_items)
-                for (gi, p, obs), mjai_act in zip(batch_refs, mjai_results):
-                    step_actions[gi][p] = match_mjai_to_legal(obs, mjai_act)
+                idx_results = model.evaluate_batch_indices(batch_items)
+                for (gi, p, obs, legal), (st_obj, actor, _), (chosen_idx, kan_tile_idx) in zip(batch_refs, batch_items, idx_results):
+                    step_actions[gi][p] = match_idx_to_legal(legal, chosen_idx, kan_tile_idx, obs=obs, state=st_obj, actor=actor)
 
             for gi, g in enumerate(active):
                 env = g["env"]

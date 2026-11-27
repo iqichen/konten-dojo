@@ -47,8 +47,8 @@ class PuzzleBank:
 
         # Background worker state: analyzes current puzzle first (with instant cancellation on next-puzzle),
         # then pre-warms a small queue of ready puzzles for the active (stage, num_choices)
-        self._prefetch_depth = 3 if self.model.is_cuda else 2
-        self._batch_rounds = 24 if self.model.is_cuda else 8
+        self._prefetch_depth = self.model.hw_profile["prefetch_depth"]
+        self._batch_rounds = self.model.hw_profile["batch_rounds"]
         self._worker_cv = threading.Condition()
         self._worker_started = False
         self._active_gen = 0
@@ -313,6 +313,11 @@ class PuzzleBank:
                         if turn > 15:
                             continue
                         env = r["env"]
+                        any_opp_r = any(bool(env.riichi_declared[s]) for s in range(4) if s != p)
+                        st_key = self._classify_stage(turn, any_opp_r)
+                        # Skip expensive snapshot cloning for non-target stages whose pool is already full
+                        if st_key != target_stage and len(self.pool[st_key]) >= self.POOL_CAP:
+                            continue
                         log = env.mjai_log
                         k_start = 0
                         for idx_l in range(len(log) - 1, -1, -1):
@@ -320,8 +325,6 @@ class PuzzleBank:
                                 k_start = idx_l
                                 break
                         kyoku_slice = list(log[k_start:])
-                        any_opp_r = any(bool(env.riichi_declared[s]) for s in range(4) if s != p)
-                        st_key = self._classify_stage(turn, any_opp_r)
                         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
                         sh = int(r["states"][p].shanten)
                         waits = [TILE_NAMES_37[i] for i, w in enumerate(list(r["states"][p].waits)) if w]
