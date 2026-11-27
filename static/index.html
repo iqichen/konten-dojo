@@ -852,7 +852,7 @@
     <div class="seg-group" id="stageGroup">
       <button class="seg-btn" data-stage="early" onclick="setPuzzleStage('early')">初盘 (1~5巡)</button>
       <button class="seg-btn active amber" data-stage="mid" onclick="setPuzzleStage('mid')">中盘 (6~10巡)</button>
-      <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">终盘 (11巡+/押引)</button>
+      <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">残局 (11巡+/押引)</button>
     </div>
     <div class="seg-group" id="choiceGroup">
       <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
@@ -1936,7 +1936,7 @@ function renderPuzzleStats() {
     <div class="pz-stage-row">
       ${stagePill("early", "初盘")}
       ${stagePill("mid", "中盘")}
-      ${stagePill("late", "终盘")}
+      ${stagePill("late", "残局")}
     </div>`;
 }
 

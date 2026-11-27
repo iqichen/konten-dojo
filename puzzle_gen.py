@@ -445,7 +445,7 @@ class PuzzleBank:
         for i, opt in enumerate(shuffled):
             opt["letter"] = letters[i]
 
-        stage_cn = {"early": "初盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "终盘 (11巡+/押引)"}[stage]
+        stage_cn = {"early": "初盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "残局 (11巡+/押引)"}[stage]
         puzzle_id = uuid.uuid4().hex[:12]
 
         pz_obj = {
