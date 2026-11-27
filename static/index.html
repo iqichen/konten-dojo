@@ -855,7 +855,7 @@
       <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">残局 (11巡+/押引)</button>
     </div>
     <div class="seg-group" id="choiceGroup">
-      <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
+      <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)" title="热身练习模式（不计入段位评定）">2 选 1</button>
       <button class="seg-btn active" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
       <button class="seg-btn" data-n="6" onclick="setPuzzleChoices(6)" title="从 6 张牌中选出最优 (#1/#2 均可) 与最差恶手 (#5/#6 均可)">6 选 2</button>
     </div>
@@ -1928,8 +1928,8 @@ function renderPuzzleStats() {
         <b style="color:#f5c542;">${simPct}</b>
         <div class="pz-kpi-sub">${pzStats.simCorrect}/${pzStats.simTotal}</div>
       </div>
-      <div class="eval-kpi" title="仅统计 4选1 与 6选2，答满 10 题后结合 AI 吻合率与实战最佳率综合评定段位（2选1 不计入）">
-        <small>段位评定</small>
+      <div class="eval-kpi" title="仅统计 4选1 与 6选2 · 答满 10 题解锁 · 满 50 题按近 50 题滑动窗口滚动评定（2选1 不计入）">
+        <small>段位评定 <span style="opacity:0.65;cursor:help;">ⓘ</span></small>
         ${rankHtml}
       </div>
     </div>
@@ -2056,6 +2056,7 @@ function renderPuzzle() {
       : `<div style="color:#89aba0;line-height:1.55;">
           请从选项卡片（或直接点手牌上方带 <b style="color:#f5c542;">${letterRange}</b> 标牌的牌）选出最优解。<br>
           <small style="color:#6d9487;">快捷键：1~${maxNum} 或 A~${pzData.options[maxNum - 1]?.letter || "D"} 选择，空格/回车进入下一题</small>
+          ${maxNum <= 2 ? `<div style="margin-top:6px;font-size:11px;color:#94a3b8;">💡 2 选 1 为热身练习模式，不计入段位评定</div>` : ""}
         </div>`;
   } else {
     const pickedBest = pzData.options.find(o => o.letter === pzBestPick);
