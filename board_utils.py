@@ -138,6 +138,12 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
             scores = list(ev.get("scores", [25000] * 4))
             dora_markers = [ev.get("dora_marker", "1m")]
             hands = [list(h) for h in ev.get("tehais", [[], [], [], []])]
+            melds = [[], [], [], []]
+            discards = [[], [], [], []]
+            riichi_idx = [-1, -1, -1, -1]
+            riichi_declared = [False, False, False, False]
+            reach_pending = [False, False, False, False]
+            last_drawn = [None, None, None, None]
             live_left = 70
         elif t == "tsumo":
             a = ev["actor"]
@@ -177,6 +183,10 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
                 remove_tile(a, c)
             if 0 <= target < 4 and discards[target]:
                 discards[target][-1]["called"] = True
+                if discards[target][-1].get("riichi"):
+                    # If the riichi declaration discard was called away, the next discard becomes sideways (Tenhou/Majsoul rule)
+                    discards[target][-1]["riichi"] = False
+                    reach_pending[target] = True
             tiles_all = sorted([pai] + list(consumed), key=sort_tile_key)
             melds[a].append({"type": t, "tiles": tiles_all, "called": pai, "from": target})
             last_actor = a
