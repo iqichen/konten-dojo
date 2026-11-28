@@ -702,12 +702,6 @@
   .hint-item:first-child { background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.4); }
   .hint-bar-bg { height: 4px; background: rgba(255,255,255,0.08); border-radius: 2px; margin-top: 3px; overflow: hidden; }
   .hint-bar-fill { height: 100%; background: var(--cyan); }
-  .review-pill {
-    padding: 6px 8px; border-radius: 6px; font-size: 11.5px; line-height: 1.45;
-    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
-  }
-  .review-pill.ok { background: rgba(22, 101, 52, 0.32); border-color: rgba(74, 222, 128, 0.45); color: #bbf7d0; }
-  .review-pill.warn { background: rgba(153, 27, 27, 0.32); border-color: rgba(248, 113, 113, 0.45); color: #fecaca; }
   .mini-tiles-grid {
     display: flex; flex-wrap: wrap; gap: 5px 6px; margin-top: 6px; align-items: center;
   }
@@ -824,13 +818,7 @@
     background: rgba(56, 189, 248, 0.12);
     box-shadow: 0 5px 14px rgba(0,0,0,0.35);
   }
-  .pz-card.locked { cursor: default; }
   .pz-card.pick-best { border-color: #34d399; background: rgba(16, 185, 129, 0.28); box-shadow: 0 0 14px rgba(52, 211, 153, 0.45); }
-  .pz-card.correct { border-color: #4ade80; background: rgba(22, 101, 52, 0.65); box-shadow: 0 0 16px rgba(74, 222, 128, 0.45); }
-  .pz-card.wrong { border-color: #f87171; background: rgba(153, 27, 27, 0.55); }
-  .pz-card.best-reveal { border-color: #4ade80; box-shadow: 0 0 12px rgba(74, 222, 128, 0.4); }
-  .pz-card.worst-reveal { border-color: rgba(251, 113, 133, 0.72); background: rgba(136, 19, 55, 0.32); }
-  .pz-card.worst-hit { border-color: #fb7185; background: rgba(159, 18, 57, 0.55); box-shadow: 0 0 14px rgba(251, 113, 133, 0.45); }
   .pz-letter {
     width: 24px; height: 24px; border-radius: 6px;
     background: rgba(245, 197, 66, 0.2); color: var(--gold);
@@ -849,24 +837,6 @@
   .tile-opt-tag.best { background: #16a34a; }
   .tile-opt-tag.wrong { background: #dc2626; }
   .tile-opt-tag.worst-ans { background: #be123c; }
-  .pz-banner {
-    padding: 10px 12px; border-radius: 8px; font-weight: 700; font-size: 13.5px; margin-bottom: 10px; line-height: 1.45;
-  }
-  .pz-banner.ok { background: rgba(22, 101, 52, 0.45); border: 1px solid #4ade80; color: #86efac; }
-  .pz-banner.partial { background: rgba(180, 83, 9, 0.38); border: 1px solid #fbbf24; color: #fde68a; }
-  .pz-banner.no { background: rgba(153, 27, 27, 0.4); border: 1px solid #f87171; color: #fca5a5; }
-  .best-badge {
-    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
-    background: linear-gradient(135deg, #22c55e, #15803d); color: #fff;
-    box-shadow: 0 1px 5px rgba(34, 197, 94, 0.35);
-    margin-left: 5px; vertical-align: middle;
-  }
-  .worst-badge {
-    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
-    background: linear-gradient(135deg, #f43f5e, #be123c); color: #fff;
-    box-shadow: 0 1px 5px rgba(244, 63, 94, 0.35);
-    margin-left: 5px; vertical-align: middle;
-  }
   .hint-item.picked-ok {
     background: rgba(22, 101, 52, 0.34) !important;
     border: 1.5px solid #4ade80 !important;
@@ -1152,19 +1122,6 @@
       <label>上家</label><select id="diff3"></select>
     </div>
     <button class="primary" onclick="startNewGame()">开新局</button>
-    <div class="spacer"></div>
-    <div class="io-group">
-      <div class="back-picker" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）">
-        <span class="back-picker-lbl">牌背</span>
-        <button class="back-dot c-red" data-back="red" onclick="setTileBack('red')" title="朱红"></button>
-        <button class="back-dot c-green" data-back="green" onclick="setTileBack('green')" title="翡翠绿"></button>
-        <button class="back-dot c-amber" data-back="amber" onclick="setTileBack('amber')" title="琥珀黄"></button>
-        <button class="back-dot c-blue" data-back="blue" onclick="setTileBack('blue')" title="宝蓝"></button>
-        <button class="back-dot c-black" data-back="black" onclick="setTileBack('black')" title="黑金"></button>
-      </div>
-      <button class="export-btn" onclick="exportCurrentJson()">📥 导出牌局</button>
-      <button class="import-btn" onclick="triggerImportJson()">📂 导入牌局</button>
-    </div>
   </div>
 
   <!-- Puzzle Mode Controls -->
@@ -1181,19 +1138,20 @@
     </div>
     <button class="primary" id="genPuzzleBtn" onclick="loadPuzzle()">🎲 下一题</button>
     <button class="import-btn" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="直接带着本局面进入实战练习亲手打完">🀄 亲手打</button>
-    <div class="spacer"></div>
-    <div class="io-group">
-      <div class="back-picker" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）">
-        <span class="back-picker-lbl">牌背</span>
-        <button class="back-dot c-red" data-back="red" onclick="setTileBack('red')" title="朱红"></button>
-        <button class="back-dot c-green" data-back="green" onclick="setTileBack('green')" title="翡翠绿"></button>
-        <button class="back-dot c-amber" data-back="amber" onclick="setTileBack('amber')" title="琥珀黄"></button>
-        <button class="back-dot c-blue" data-back="blue" onclick="setTileBack('blue')" title="宝蓝"></button>
-        <button class="back-dot c-black" data-back="black" onclick="setTileBack('black')" title="黑金"></button>
-      </div>
-      <button class="export-btn" id="exportPzBtn" onclick="exportCurrentJson()">📥 导出牌局</button>
-      <button class="import-btn" id="importPzBtn" onclick="triggerImportJson()">📂 导入牌局</button>
+  </div>
+
+  <div class="spacer"></div>
+  <div class="io-group">
+    <div class="back-picker" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）">
+      <span class="back-picker-lbl">牌背</span>
+      <button class="back-dot c-red" data-back="red" onclick="setTileBack('red')" title="朱红"></button>
+      <button class="back-dot c-green" data-back="green" onclick="setTileBack('green')" title="翡翠绿"></button>
+      <button class="back-dot c-amber" data-back="amber" onclick="setTileBack('amber')" title="琥珀黄"></button>
+      <button class="back-dot c-blue" data-back="blue" onclick="setTileBack('blue')" title="宝蓝"></button>
+      <button class="back-dot c-black" data-back="black" onclick="setTileBack('black')" title="黑金"></button>
     </div>
+    <button class="export-btn" onclick="exportCurrentJson()">📥 导出牌局</button>
+    <button class="import-btn" onclick="triggerImportJson()">📂 导入牌局</button>
   </div>
 </div>
 
@@ -1271,7 +1229,7 @@
   <div class="sidebar" style="overflow-y:auto;">
     <div class="side-card collapsible" id="cardEval">
       <h3 class="card-toggle" onclick="togglePlayPanel('eval')">
-        <span style="white-space:nowrap;">📊 实时评分 & 复盘</span>
+        <span style="white-space:nowrap;">📊 实时段位</span>
         <span class="toggle-meta" style="white-space:nowrap;flex-shrink:0;"><span id="liveRankBadge" style="color:#f5c542;font-weight:600;"></span><span class="chev" id="chevEval">▾</span></span>
       </h3>
       <div class="card-body" id="liveEvalPanel" style="color:#89aba0;">
@@ -1611,6 +1569,89 @@ function scoreToRankMeta(displayScore) {
   return { title, color, barBg, score: displayScore, nextTitle, nextGap, pctInTier, isMax };
 }
 
+function renderRankCardHtml({
+  heroTitle, heroTip, lockedTip,
+  count, minUnlock, unit, score, metaLeftUnlocked, metaLeftLocked, showReset,
+  hitCount, hitTotal, hitTip,
+  badCount, badTotal, badTip,
+  rightRowsHtml,
+  recent10, formLbl, formTip,
+}) {
+  const unlocked = count >= minUnlock && score !== null && score !== undefined;
+  const resetBtn = showReset
+    ? `<button class="pz-reset-btn" onclick="resetPuzzleStats()" title="清空本地保存的战绩与段位记录">重置</button>`
+    : "";
+  let heroHtml = "";
+  if (unlocked) {
+    const rk = scoreToRankMeta(score);
+    const heroCls = rk.title.startsWith("魂天") ? "rank-hero konten" : "rank-hero";
+    const metaRight = rk.isMax ? "已达巅峰" : `距${rk.nextTitle} +${rk.nextGap}`;
+    heroHtml = `<div class="${heroCls}" title="${heroTip}">
+      <div class="rank-hero-top"><span>${heroTitle} ⓘ</span><span class="rank-score-pill">评分 ${rk.score}</span></div>
+      <div class="rank-hero-mid">
+        <div class="rank-title-lg" style="color:${rk.color};">${rk.title}</div>
+        ${resetBtn}
+      </div>
+      <div class="rank-prog-wrap">
+        <div class="rank-prog-bg"><div class="rank-prog-fill" style="width:${rk.pctInTier}%;background:${rk.barBg};"></div></div>
+        <div class="rank-prog-meta"><span>${metaLeftUnlocked}</span><span>${metaRight}</span></div>
+      </div>
+    </div>`;
+  } else {
+    const pctLock = Math.round((count / minUnlock) * 100);
+    heroHtml = `<div class="rank-hero locked" title="${lockedTip}">
+      <div class="rank-hero-top"><span>${heroTitle} ⓘ</span><span>待解锁</span></div>
+      <div class="rank-hero-mid">
+        <div class="rank-title-lg" style="color:#cbd5e1;">${count} / ${minUnlock} <span style="font-size:11.5px;font-weight:600;color:#8fb8aa;">${unit}</span></div>
+        ${resetBtn}
+      </div>
+      <div class="rank-prog-wrap">
+        <div class="rank-prog-bg"><div class="rank-prog-fill" style="width:${pctLock}%;background:#38bdf8;"></div></div>
+        <div class="rank-prog-meta"><span>${metaLeftLocked}</span><span>还差 ${minUnlock - count} ${unit}</span></div>
+      </div>
+    </div>`;
+  }
+
+  const hitPct = hitTotal ? Math.round(100 * hitCount / hitTotal) + "%" : "—";
+  const badPctNum = badTotal ? Math.round(100 * badCount / badTotal) : null;
+  const badPct = badPctNum !== null ? badPctNum + "%" : "—";
+  const badColor = badPctNum === null ? "#94a3b8" : (badPctNum <= 10 ? "#4ade80" : (badPctNum <= 20 ? "#fbbf24" : "#f87171"));
+
+  let segsHtml = "", r10Ok = 0;
+  for (let i = 0; i < 10; i++) {
+    if (i < recent10.length) {
+      const v = recent10[i];
+      if (v === "ok") r10Ok++;
+      const tip = v === "ok" ? "妙手" : (v === "mid" ? "本手" : "恶手");
+      segsHtml += `<i class="f-seg ${v}" title="${formLbl}第 ${i + 1} ${unit}：${tip}"></i>`;
+    } else {
+      segsHtml += `<i class="f-seg"></i>`;
+    }
+  }
+  const r10Stat = recent10.length ? `${r10Ok}/${recent10.length}` : "—";
+
+  return `
+    <div class="rank-hero-row">
+      ${heroHtml}
+      <div class="rank-side-col">
+        <div class="mini-kpi" title="${hitTip}">
+          <span class="mini-kpi-lbl">妙手率</span>
+          <span class="mini-kpi-val"><b style="color:#38bdf8;">${hitPct}</b><small>${hitCount}/${hitTotal}</small></span>
+        </div>
+        <div class="mini-kpi" title="${badTip}">
+          <span class="mini-kpi-lbl">恶手率</span>
+          <span class="mini-kpi-val"><b style="color:${badColor};">${badPct}</b><small>${badCount}/${badTotal}</small></span>
+        </div>
+      </div>
+      <div class="stage-col">${rightRowsHtml}</div>
+    </div>
+    <div class="form-strip" title="${formTip}">
+      <span class="form-lbl">${formLbl}</span>
+      <span class="form-bars">${segsHtml}</span>
+      <span class="form-stat" title="${formLbl}妙手数">${r10Stat}</span>
+    </div>`;
+}
+
 function renderLiveEvalPanel() {
   const el = document.getElementById("liveEvalPanel");
   const rkEl = document.getElementById("liveRankBadge");
@@ -1623,96 +1664,34 @@ function renderLiveEvalPanel() {
   if (rkEl) rkEl.textContent = `当前第 ${le.current_rank} 位`;
 
   const mDec = le.match_decisions || 0;
-  const mHits = le.match_hits || 0;
-  const mBad = le.match_bad || 0;
-  const hitPct = mDec ? Math.round(100 * mHits / mDec) + "%" : "—";
-  const badPctNum = mDec ? Math.round(100 * mBad / mDec) : null;
-  const badPct = badPctNum !== null ? badPctNum + "%" : "—";
-  const badColor = badPctNum === null ? "#94a3b8" : (badPctNum <= 10 ? "#4ade80" : (badPctNum <= 20 ? "#fbbf24" : "#f87171"));
   const st = le.human_stats || {};
-
-  let heroHtml = "";
-  if (mDec >= RANK_MIN_PUZZLES && le.match_play_score !== null) {
-    const rk = scoreToRankMeta(le.match_play_score);
-    const heroCls = rk.title.startsWith("魂天") ? "rank-hero konten" : "rank-hero";
-    const metaRight = rk.isMax ? "已达巅峰" : `距${rk.nextTitle} +${rk.nextGap}`;
-    heroHtml = `<div class="${heroCls}" title="与一念之间统一的连续 Q 差评分（<60 雀杰以下 | 60 雀杰 | 68 雀豪 | 74 雀圣 | 80 魂天 | >=95 魂天·极）">
-      <div class="rank-hero-top"><span>实战段位 ⓘ</span><span class="rank-score-pill">评分 ${rk.score}</span></div>
-      <div class="rank-hero-mid">
-        <div class="rank-title-lg" style="color:${rk.color};">${rk.title}</div>
-      </div>
-      <div class="rank-prog-wrap">
-        <div class="rank-prog-bg"><div class="rank-prog-fill" style="width:${rk.pctInTier}%;background:${rk.barBg};"></div></div>
-        <div class="rank-prog-meta"><span>本场 ${mDec} 手</span><span>${metaRight}</span></div>
-      </div>
-    </div>`;
-  } else {
-    const pctLock = Math.round((mDec / RANK_MIN_PUZZLES) * 100);
-    const scorePill = le.match_play_score !== null ? `<span class="rank-score-pill">评分 ${le.match_play_score}</span>` : `<span>待解锁</span>`;
-    heroHtml = `<div class="rank-hero locked" title="本场累计评估满 10 手后解锁实时段位">
-      <div class="rank-hero-top"><span>实战段位 ⓘ</span>${scorePill}</div>
-      <div class="rank-hero-mid">
-        <div class="rank-title-lg" style="color:#cbd5e1;">${mDec} / ${RANK_MIN_PUZZLES} <span style="font-size:11.5px;font-weight:600;color:#8fb8aa;">手</span></div>
-      </div>
-      <div class="rank-prog-wrap">
-        <div class="rank-prog-bg"><div class="rank-prog-fill" style="width:${pctLock}%;background:#38bdf8;"></div></div>
-        <div class="rank-prog-meta"><span>满 10 手解锁</span><span>还差 ${RANK_MIN_PUZZLES - mDec} 手</span></div>
-      </div>
-    </div>`;
-  }
-
-  const recent10 = le.recent_10 || [];
-  let segsHtml = "", r10Ok = 0;
-  for (let i = 0; i < 10; i++) {
-    if (i < recent10.length) {
-      const v = recent10[i];
-      if (v === "ok") r10Ok++;
-      const tip = v === "ok" ? "妙手" : (v === "mid" ? "本手" : "恶手");
-      segsHtml += `<i class="f-seg ${v}" title="近10手第 ${i + 1} 手：${tip}"></i>`;
-    } else {
-      segsHtml += `<i class="f-seg"></i>`;
-    }
-  }
-  const r10Stat = recent10.length ? `${r10Ok}/${recent10.length}` : "—";
   const rps = le.round_play_score !== null && le.round_play_score !== undefined ? le.round_play_score : "—";
 
-  let html = `
-    <div class="rank-hero-row">
-      ${heroHtml}
-      <div class="rank-side-col">
-        <div class="mini-kpi" title="本场与满血 Mortal-S42 一致（妙手）的比例">
-          <span class="mini-kpi-lbl">妙手率</span>
-          <span class="mini-kpi-val"><b style="color:#38bdf8;">${hitPct}</b><small>${mHits}/${mDec}</small></span>
-        </div>
-        <div class="mini-kpi" title="本场出现恶手（Q差 ≥ 0.60）的比例，越低越强">
-          <span class="mini-kpi-lbl">恶手率</span>
-          <span class="mini-kpi-val"><b style="color:${badColor};">${badPct}</b><small>${mBad}/${mDec}</small></span>
-        </div>
-      </div>
-      <div class="stage-col">
-        <div class="stage-line" title="本局单局操作分"><span>本局</span><span><b>${rps}</b></span></div>
-        <div class="stage-line" title="本场和了 / 放铳次数"><span>和·铳</span><span><b>${st.wins || 0}</b><small>/${st.deal_ins || 0}</small></span></div>
-        <div class="stage-line" title="本场立直 / 副露局数"><span>立·副</span><span><b>${st.riichis || 0}</b><small>/${st.calls || 0}</small></span></div>
-      </div>
-    </div>
-    <div class="form-strip" style="margin-bottom:6px;" title="最近 10 手操作：绿=妙手 / 黄=本手 / 红=恶手(Q差≥0.60)">
-      <span class="form-lbl">近10手</span>
-      <span class="form-bars">${segsHtml}</span>
-      <span class="form-stat" title="近10手妙手数">${r10Stat}</span>
-    </div>`;
-
-  const rv = le.last_review;
-  if (rv) {
-    if (rv.is_best) {
-      html += `<div class="review-pill ok">✅ 第 ${rv.turn} 巡 <b>${rv.you}</b> 与满血 Mortal 一致！</div>`;
-    } else {
-      const cls = rv.q_loss >= 0.6 ? "warn" : "";
-      html += `<div class="review-pill ${cls}">第 ${rv.turn} 巡：你选 <b>${rv.you}</b> → Mortal 推荐 <b style="color:#4ade80;">${rv.mortal}</b> <small style="color:#94a3b8;">(Q差 -${rv.q_loss})</small></div>`;
-    }
-  } else {
-    html += `<div class="review-pill" style="color:#8fb8aa;">本局尚无已评估手数，切牌后实时显示复盘。</div>`;
-  }
-  el.innerHTML = html;
+  el.innerHTML = renderRankCardHtml({
+    heroTitle: "实战段位",
+    heroTip: "与一念之间统一的连续 Q 差评分（<60 雀杰以下 | 60 雀杰 | 68 雀豪 | 74 雀圣 | 80 魂天 | >=95 魂天·极）",
+    lockedTip: "本场累计评估满 10 手后解锁实时段位",
+    count: mDec,
+    minUnlock: RANK_MIN_PUZZLES,
+    unit: "手",
+    score: le.match_play_score,
+    metaLeftUnlocked: `本场 ${mDec} 手`,
+    metaLeftLocked: "满 10 手解锁",
+    showReset: false,
+    hitCount: le.match_hits || 0,
+    hitTotal: mDec,
+    hitTip: "本场与满血 Mortal-S42 一致（妙手）的比例",
+    badCount: le.match_bad || 0,
+    badTotal: mDec,
+    badTip: "本场出现恶手（Q差 ≥ 0.60）的比例，越低越强",
+    rightRowsHtml: `
+      <div class="stage-line" title="本局单局操作分"><span>本局</span><span><b>${rps}</b></span></div>
+      <div class="stage-line" title="本场和了 / 放铳次数"><span>和·铳</span><span><b>${st.wins || 0}</b><small>/${st.deal_ins || 0}</small></span></div>
+      <div class="stage-line" title="本场立直 / 副露局数"><span>立·副</span><span><b>${st.riichis || 0}</b><small>/${st.calls || 0}</small></span></div>`,
+    recent10: le.recent_10 || [],
+    formLbl: "近10手",
+    formTip: "最近 10 手操作：绿=妙手 / 黄=本手 / 红=恶手(Q差≥0.60)",
+  });
 }
 
 function togglePlayPanel(key) {
@@ -2348,63 +2327,12 @@ async function loadPuzzle() {
 }
 
 function renderPuzzleStats() {
-  const aiPct = pzStats.total ? Math.round(100 * pzStats.correct / pzStats.total) + "%" : "—";
   const hist = pzStats.history || [];
   const verdictOf = (r) => r.aiOk ? "ok" : ((r.aiHalf || (r.modeN >= 4 && !r.aiWorstPick)) ? "mid" : "bad");
   const badCnt = hist.reduce((s, r) => s + (verdictOf(r) === "bad" ? 1 : 0), 0);
-  const badPctNum = hist.length ? Math.round(100 * badCnt / hist.length) : null;
-  const badPct = badPctNum !== null ? badPctNum + "%" : "—";
-  const badColor = badPctNum === null ? "#94a3b8" : (badPctNum <= 10 ? "#4ade80" : (badPctNum <= 20 ? "#fbbf24" : "#f87171"));
-
   const rankCnt = getRankEligibleHistory().length;
   const rank = computePredictedRank();
   const isWarmup = pzNumChoices <= 2;
-  let heroHtml = "";
-  if (rank) {
-    const heroCls = rank.title.startsWith("魂天") ? "rank-hero konten" : "rank-hero";
-    const metaLeft = isWarmup ? "2选1不计入段位" : (rank.winSize >= RANK_WINDOW_SIZE ? `近 ${rank.winSize} 题滑动窗口` : `近 ${rank.winSize} 题评定`);
-    const metaRight = rank.isMax ? "已达巅峰" : `距${rank.nextTitle} +${rank.nextGap}`;
-    heroHtml = `<div class="${heroCls}" title="仅统计 4选1 与 6选2 · 答满 10 题解锁 · 满 50 题按近 50 题滑动窗口滚动评定">
-      <div class="rank-hero-top"><span>段位评定 ⓘ</span><span class="rank-score-pill">评分 ${rank.score}</span></div>
-      <div class="rank-hero-mid">
-        <div class="rank-title-lg" style="color:${rank.color};">${rank.title}</div>
-        <button class="pz-reset-btn" onclick="resetPuzzleStats()" title="清空本地保存的战绩与段位记录">重置</button>
-      </div>
-      <div class="rank-prog-wrap">
-        <div class="rank-prog-bg"><div class="rank-prog-fill" style="width:${rank.pctInTier}%;background:${rank.barBg};"></div></div>
-        <div class="rank-prog-meta"><span>${metaLeft}</span><span>${metaRight}</span></div>
-      </div>
-    </div>`;
-  } else {
-    const pctLock = Math.round((rankCnt / RANK_MIN_PUZZLES) * 100);
-    const metaLeft = isWarmup ? "2选1不计入段位" : "4选1 / 6选2 计入";
-    heroHtml = `<div class="rank-hero locked" title="仅统计 4选1 与 6选2 · 答满 10 题解锁">
-      <div class="rank-hero-top"><span>段位评定 ⓘ</span><span>待解锁</span></div>
-      <div class="rank-hero-mid">
-        <div class="rank-title-lg" style="color:#cbd5e1;">${rankCnt} / ${RANK_MIN_PUZZLES} <span style="font-size:11.5px;font-weight:600;color:#8fb8aa;">题</span></div>
-        <button class="pz-reset-btn" onclick="resetPuzzleStats()" title="清空本地保存的战绩与段位记录">重置</button>
-      </div>
-      <div class="rank-prog-wrap">
-        <div class="rank-prog-bg"><div class="rank-prog-fill" style="width:${pctLock}%;background:#38bdf8;"></div></div>
-        <div class="rank-prog-meta"><span>${metaLeft}</span><span>还差 ${RANK_MIN_PUZZLES - rankCnt} 题</span></div>
-      </div>
-    </div>`;
-  }
-
-  const recent10 = hist.slice(-10);
-  let segsHtml = "";
-  let r10Ok = 0;
-  for (let i = 0; i < 10; i++) {
-    if (i < recent10.length) {
-      const v = verdictOf(recent10[i]);
-      if (v === "ok") r10Ok++;
-      const tip = v === "ok" ? "妙手" : (v === "mid" ? "本手" : "恶手");
-      segsHtml += `<i class="f-seg ${v}" title="近10题第 ${i + 1} 题：${tip}"></i>`;
-    } else {
-      segsHtml += `<i class="f-seg"></i>`;
-    }
-  }
-  const r10Stat = recent10.length ? `${r10Ok}/${recent10.length}` : "—";
 
   const stageLine = (k, shortName) => {
     const o = pzStats.byStage[k];
@@ -2412,30 +2340,28 @@ function renderPuzzleStats() {
     return `<div class="stage-line" title="${shortName} 妙手 ${o.c}/${o.t}"><span>${shortName}</span><span><b>${p}</b><small>${o.c}/${o.t}</small></span></div>`;
   };
 
-  document.getElementById("pzStageStats").innerHTML = `
-    <div class="rank-hero-row">
-      ${heroHtml}
-      <div class="rank-side-col">
-        <div class="mini-kpi" title="选到满血 Mortal-S42 最优解（妙手）的比例">
-          <span class="mini-kpi-lbl">妙手率</span>
-          <span class="mini-kpi-val"><b style="color:#38bdf8;">${aiPct}</b><small>${pzStats.correct}/${pzStats.total}</small></span>
-        </div>
-        <div class="mini-kpi" title="选到恶手（AI最差）的比例，越低越强">
-          <span class="mini-kpi-lbl">恶手率</span>
-          <span class="mini-kpi-val"><b style="color:${badColor};">${badPct}</b><small>${badCnt}/${hist.length}</small></span>
-        </div>
-      </div>
-      <div class="stage-col">
-        ${stageLine("early", "初盘")}
-        ${stageLine("mid", "中盘")}
-        ${stageLine("late", "残局")}
-      </div>
-    </div>
-    <div class="form-strip" title="最近 10 题手感：绿=妙手 / 黄=本手 / 红=恶手">
-      <span class="form-lbl">近10题</span>
-      <span class="form-bars">${segsHtml}</span>
-      <span class="form-stat" title="近10题妙手数">${r10Stat}</span>
-    </div>`;
+  document.getElementById("pzStageStats").innerHTML = renderRankCardHtml({
+    heroTitle: "段位评定",
+    heroTip: "仅统计 4选1 与 6选2 · 答满 10 题解锁 · 满 50 题按近 50 题滑动窗口滚动评定",
+    lockedTip: "仅统计 4选1 与 6选2 · 答满 10 题解锁",
+    count: rankCnt,
+    minUnlock: RANK_MIN_PUZZLES,
+    unit: "题",
+    score: rank ? rank.score : null,
+    metaLeftUnlocked: isWarmup ? "2选1不计入段位" : (rank && rank.winSize >= RANK_WINDOW_SIZE ? `近 ${rank.winSize} 题滑动窗口` : `近 ${rank ? rank.winSize : 0} 题评定`),
+    metaLeftLocked: isWarmup ? "2选1不计入段位" : "4选1 / 6选2 计入",
+    showReset: true,
+    hitCount: pzStats.correct,
+    hitTotal: pzStats.total,
+    hitTip: "选到满血 Mortal-S42 最优解（妙手）的比例",
+    badCount: badCnt,
+    badTotal: hist.length,
+    badTip: "选到恶手（AI最差）的比例，越低越强",
+    rightRowsHtml: stageLine("early", "初盘") + stageLine("mid", "中盘") + stageLine("late", "残局"),
+    recent10: hist.slice(-10).map(verdictOf),
+    formLbl: "近10题",
+    formTip: "最近 10 题手感：绿=妙手 / 黄=本手 / 红=恶手",
+  });
 }
 
 function renderPuzzle() {
@@ -3110,6 +3036,27 @@ window.addEventListener("drop", async (e) => {
   if (file) await importJsonFile(file);
 });
 
+function recordPuzzleAnswer(isOk, isHalf, isWorstPick, qLoss) {
+  if (pzData._imported) return;
+  pzStats.total += 1;
+  const stBucket = pzStats.byStage[pzData.stage];
+  if (stBucket) stBucket.t += 1;
+  if (isOk) {
+    pzStats.correct += 1;
+    if (stBucket) stBucket.c += 1;
+  }
+  pzStats.history.push({
+    stage: pzData.stage,
+    modeN: pzData.options.length,
+    aiOk: !!isOk,
+    aiHalf: !!isHalf,
+    aiWorstPick: !!isWorstPick,
+    qLoss: Math.round(Math.min(2.2, Math.max(0, qLoss)) * 1000) / 1000,
+  });
+  savePuzzleStats();
+  renderPuzzleStats();
+}
+
 function answerPuzzle(letter) {
   if (!pzData || pzRevealed) return;
   const opt = pzData.options.find(o => o.letter === letter);
@@ -3122,7 +3069,6 @@ function answerPuzzle(letter) {
       return;
     }
     if (pzBestPick === letter) {
-      // Clicking the already-picked best tile cancels step 1
       pzBestPick = null;
       renderPuzzle();
       return;
@@ -3133,55 +3079,23 @@ function answerPuzzle(letter) {
     const bestHit = !!(bestOpt && bestOpt.is_best);
     const worstHit = !!opt.is_worst;
     const isAllOk = bestHit && worstHit;
-    if (!pzData._imported) {
-      pzStats.total += 1;
-      const stBucket = pzStats.byStage[pzData.stage];
-      if (stBucket) stBucket.t += 1;
-      if (isAllOk) {
-        pzStats.correct += 1;
-        if (stBucket) stBucket.c += 1;
-      }
-      const bestQ = pzData.ranked[0].q;
-      const worstQ = pzData.ranked[pzData.ranked.length - 1].q;
-      const qLoss = Math.min(2.2, 0.5 * (Math.max(0, bestQ - bestOpt.q) + Math.max(0, opt.q - worstQ)));
-      pzStats.history.push({
-        stage: pzData.stage,
-        modeN: pzData.options.length,
-        aiOk: isAllOk,
-        aiHalf: !isAllOk && (bestHit || worstHit),
-        aiWorstPick: !!(bestOpt && bestOpt.is_worst),
-        qLoss: Math.round(qLoss * 1000) / 1000,
-      });
-      savePuzzleStats();
-      renderPuzzleStats();
-    }
+    const bestQ = pzData.ranked[0].q;
+    const worstQ = pzData.ranked[pzData.ranked.length - 1].q;
+    const qLoss = 0.5 * (Math.max(0, bestQ - bestOpt.q) + Math.max(0, opt.q - worstQ));
+    recordPuzzleAnswer(isAllOk, !isAllOk && (bestHit || worstHit), !!(bestOpt && bestOpt.is_worst), qLoss);
     renderPuzzle();
     return;
   }
 
   pzBestPick = letter;
   pzRevealed = true;
-  if (!pzData._imported) {
-    pzStats.total += 1;
-    const stBucket = pzStats.byStage[pzData.stage];
-    if (stBucket) stBucket.t += 1;
-    if (opt.is_best) {
-      pzStats.correct += 1;
-      if (stBucket) stBucket.c += 1;
-    }
-    const bestQ = pzData.ranked[0].q;
-    const qLoss = Math.min(2.2, Math.max(0, bestQ - opt.q));
-    pzStats.history.push({
-      stage: pzData.stage,
-      modeN: pzData.options.length,
-      aiOk: !!opt.is_best,
-      aiHalf: false,
-      aiWorstPick: !!(pzData.ranked && opt.rank === pzData.ranked.length),
-      qLoss: Math.round(qLoss * 1000) / 1000,
-    });
-    savePuzzleStats();
-    renderPuzzleStats();
-  }
+  const bestQ = pzData.ranked[0].q;
+  recordPuzzleAnswer(
+    !!opt.is_best,
+    false,
+    !!(pzData.ranked && opt.rank === pzData.ranked.length),
+    bestQ - opt.q,
+  );
   renderPuzzle();
 }
 

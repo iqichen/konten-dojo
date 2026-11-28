@@ -234,15 +234,19 @@ class V4PlayerState:
                     if j < len(ev_str) and "0" <= ev_str[j] <= "3":
                         self.last_discard_actor = ord(ev_str[j]) - 48
 
+    def _reset_cap(self):
+        cap = self._cap
+        cap.obs = None
+        cap.mask = None
+        cap.kan_obs = None
+        cap.kan_mask = None
+
     def update(self, ev_str: str):
         """Immediately update Rust state WITHOUT v4 feature encoding."""
         if self._pending_evs:
             self.flush_only()
         self._track_actor(ev_str)
-        self._cap.obs = None
-        self._cap.mask = None
-        self._cap.kan_obs = None
-        self._cap.kan_mask = None
+        self._reset_cap()
         self._bot.react(ev_str, can_act=False)
 
     def update_events(self, ev_strs: List[str], encode_last: bool = False):
@@ -259,16 +263,10 @@ class V4PlayerState:
             if i < last_i or not encode_last:
                 bot.react(s, can_act=False)
             else:
-                self._cap.obs = None
-                self._cap.mask = None
-                self._cap.kan_obs = None
-                self._cap.kan_mask = None
+                self._reset_cap()
                 bot.react(s, can_act=True)
         if not encode_last:
-            self._cap.obs = None
-            self._cap.mask = None
-            self._cap.kan_obs = None
-            self._cap.kan_mask = None
+            self._reset_cap()
 
     def queue_events(self, ev_strs: List[str]):
         """Defer event ingestion + v4 feature encoding to the parallel thread pool in evaluate_batch."""
@@ -284,10 +282,7 @@ class V4PlayerState:
         for s in evs:
             self._track_actor(s)
             bot.react(s, can_act=False)
-        self._cap.obs = None
-        self._cap.mask = None
-        self._cap.kan_obs = None
-        self._cap.kan_mask = None
+        self._reset_cap()
 
     def flush_and_encode(self) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
         """Run any queued events and capture the v4 (1012, 34) feature tensor (GIL released in Rust)."""
@@ -301,10 +296,7 @@ class V4PlayerState:
                 if i < last_i:
                     bot.react(s, can_act=False)
                 else:
-                    self._cap.obs = None
-                    self._cap.mask = None
-                    self._cap.kan_obs = None
-                    self._cap.kan_mask = None
+                    self._reset_cap()
                     bot.react(s, can_act=True)
         return self._cap.obs, self._cap.mask
 
@@ -829,86 +821,101 @@ class MortalModel:
             "candidates": candidates,
         }
 
+    def _infer_batch_core(self, items: List[tuple]):
+        """Shared batched forward + greedy/difficulty sampling across rollouts and puzzle generation."""
+        states = [x[0] for x in items]
+        q_cpu, mask_np = self._encode_and_forward(states)
+        mask_cpu = torch.as_tensor(mask_np, dtype=torch.bool)
+        greedy_all = q_cpu.argmax(dim=-1).tolist()
+        chosen_all = []
+        num_legal_all = []
+        for i, (_, _, difficulty) in enumerate(items):
+            greedy_idx = int(greedy_all[i])
+            num_legal = int(mask_np[i].sum())
+            chosen_idx = self._sample_action_idx(q_cpu[i], mask_cpu[i], greedy_idx, num_legal, difficulty)
+            chosen_all.append(chosen_idx)
+            num_legal_all.append(num_legal)
+        return q_cpu, mask_cpu, mask_np, greedy_all, chosen_all, num_legal_all
+
     def evaluate_batch_indices(self, items: List[tuple]) -> List[Tuple[int, Optional[int]]]:
         """Ultra-fast batched rollout inference returning (chosen_idx, kan_tile_idx) with zero MJAI dict/JSON overhead."""
         if not items:
             return []
-        states = [x[0] for x in items]
-        q_cpu, mask_np = self._encode_and_forward(states)
-        mask_cpu = torch.as_tensor(mask_np, dtype=torch.bool)
-        greedy_all = q_cpu.argmax(dim=-1).tolist()
+        _, _, mask_np, _, chosen_all, _ = self._infer_batch_core(items)
+        return [
+            (chosen_all[i], self._resolve_kan_tile_idx(items[i][0], chosen_all[i], mask_np[i], force_check=False))
+            for i in range(len(items))
+        ]
 
-        out: List[Tuple[int, Optional[int]]] = []
-        for i, (state, _actor, difficulty) in enumerate(items):
-            greedy_idx = int(greedy_all[i])
-            num_legal = int(mask_np[i].sum())
-            chosen_idx = self._sample_action_idx(q_cpu[i], mask_cpu[i], greedy_idx, num_legal, difficulty)
-            kan_tile_idx = self._resolve_kan_tile_idx(state, chosen_idx, mask_np[i], force_check=False)
-            out.append((chosen_idx, kan_tile_idx))
-        return out
-
-    def evaluate_batch(self, items: List[tuple], return_full: bool = False) -> List[dict]:
-        """Unified batched inference (parallel Rust v4 encode + BF16 CUDAGraph / CPU)."""
+    def evaluate_batch(self, items: List[tuple], cand_filter=None) -> List[dict]:
+        """Batched inference for puzzle generation; skips expensive candidate dict builds when cand_filter rejects a turn."""
         if not items:
             return []
-        states = [x[0] for x in items]
-        q_cpu, mask_np = self._encode_and_forward(states)
-        mask_cpu = torch.as_tensor(mask_np, dtype=torch.bool)
-        greedy_all = q_cpu.argmax(dim=-1).tolist()
-        if return_full:
-            disp_logits = (q_cpu / DISP_TEMP).masked_fill(~mask_cpu, -torch.inf)
-            disp_probs_all = torch.softmax(disp_logits, dim=-1).tolist()
-            q_all_list = q_cpu.tolist()
+        q_cpu, mask_cpu, mask_np, greedy_all, chosen_all, num_legal_all = self._infer_batch_core(items)
+        disp_probs_np = torch.softmax((q_cpu / DISP_TEMP).masked_fill(~mask_cpu, -torch.inf), dim=-1).numpy()
+        q_np = q_cpu.numpy()
 
         results = []
-        for i, (state, actor, difficulty) in enumerate(items):
+        for i, (state, actor, _) in enumerate(items):
             greedy_idx = int(greedy_all[i])
-            num_legal = int(mask_np[i].sum())
-            chosen_idx = self._sample_action_idx(q_cpu[i], mask_cpu[i], greedy_idx, num_legal, difficulty)
-            kan_tile_idx = self._resolve_kan_tile_idx(state, chosen_idx, mask_np[i], force_check=return_full)
-            chosen_mjai = action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx, mask_np[i])
-            if not return_full:
-                results.append(chosen_mjai)
-            else:
-                cands = (
-                    self._build_candidates(state, actor, q_all_list[i], disp_probs_all[i], mask_np[i], kan_tile_idx)
-                    if (num_legal >= 2 and greedy_idx != 43)
-                    else []
-                )
-                results.append({
-                    "mjai": chosen_mjai,
-                    "chosen_idx": chosen_idx,
-                    "kan_tile_idx": kan_tile_idx,
-                    "greedy_idx": greedy_idx,
-                    "num_legal": num_legal,
-                    "candidates": cands,
-                })
+            chosen_idx = chosen_all[i]
+            num_legal = num_legal_all[i]
+            want_cands = num_legal >= 2 and greedy_idx != 43
+            if want_cands and cand_filter is not None:
+                want_cands = bool(cand_filter(q_np[i], disp_probs_np[i], mask_np[i]))
+            kan_tile_idx = self._resolve_kan_tile_idx(state, chosen_idx, mask_np[i], force_check=want_cands)
+            cands = (
+                self._build_candidates(state, actor, q_np[i].tolist(), disp_probs_np[i].tolist(), mask_np[i], kan_tile_idx)
+                if want_cands
+                else []
+            )
+            results.append({
+                "chosen_idx": chosen_idx,
+                "kan_tile_idx": kan_tile_idx,
+                "greedy_idx": greedy_idx,
+                "num_legal": num_legal,
+                "candidates": cands,
+            })
         return results
 
 
+_TID136_TO_IDX37 = tuple(
+    34 if tid == 16 else (35 if tid == 52 else (36 if tid == 88 else tid // 4))
+    for tid in range(136)
+)
+_IDX37_TO_T34 = tuple(4 if i == 34 else (13 if i == 35 else (22 if i == 36 else i)) for i in range(37))
+_AT_DISCARD = riichienv.ActionType.DISCARD
+_AT_RIICHI = riichienv.ActionType.RIICHI
+_AT_CHI = riichienv.ActionType.CHI
+_AT_PON = riichienv.ActionType.PON
+_AT_KANS = (riichienv.ActionType.ANKAN, riichienv.ActionType.KAKAN, riichienv.ActionType.DAIMINKAN)
+_AT_WINS = (riichienv.ActionType.TSUMO, riichienv.ActionType.RON)
+_AT_KYUSHU = riichienv.ActionType.KYUSHU_KYUHAI
+_AT_PASS = riichienv.ActionType.PASS
+
+
 def riichienv_action_to_mortal_idx(act) -> int:
-    """Convert a riichienv.Action into Mortal's 0..45 action index."""
+    """O(1) integer conversion from riichienv.Action to Mortal's 0..45 action index."""
     at = act.action_type
-    if at == riichienv.ActionType.DISCARD:
-        pai = tile136_to_mjai(act.tile)
-        return TILE_NAMES_37.index(pai)
-    if at == riichienv.ActionType.RIICHI:
+    if at == _AT_DISCARD:
+        return _TID136_TO_IDX37[act.tile]
+    if at == _AT_RIICHI:
         return 37
-    if at == riichienv.ActionType.CHI:
+    if at == _AT_CHI:
         t34 = act.tile // 4
-        c34 = [c // 4 for c in act.consume_tiles]
-        if t34 < min(c34):
+        c0, c1 = act.consume_tiles[0] // 4, act.consume_tiles[1] // 4
+        if t34 < c0 and t34 < c1:
             return 38
-        if t34 > max(c34):
+        if t34 > c0 and t34 > c1:
             return 40
         return 39
-    if at == riichienv.ActionType.PON:
+    if at == _AT_PON:
         return 41
-    if at in (riichienv.ActionType.ANKAN, riichienv.ActionType.KAKAN, riichienv.ActionType.DAIMINKAN):
+    if at in _AT_KANS:
         return 42
-    if at in (riichienv.ActionType.TSUMO, riichienv.ActionType.RON):
+    if at in _AT_WINS:
         return 43
-    if at == riichienv.ActionType.KYUSHU_KYUHAI:
+    if at == _AT_KYUSHU:
         return 44
     return 45
 
@@ -921,11 +928,11 @@ def match_idx_to_legal(
     state: Optional[V4PlayerState] = None,
     actor: int = 0,
 ):
-    """Direct O(len(legal)) integer action matching (avoids MJAI dict + JSON dumps/parse in rollouts)."""
+    """Direct O(len(legal)) integer action matching (zero string allocation on hot path)."""
     if chosen_idx == 42 and kan_tile_idx is not None and 0 <= kan_tile_idx <= 36:
-        want_t34 = TILE_NAMES_37.index(mjai_to_deaka(TILE_NAMES_37[kan_tile_idx]))
+        want_t34 = _IDX37_TO_T34[kan_tile_idx]
         for a in legal:
-            if a.action_type in (riichienv.ActionType.ANKAN, riichienv.ActionType.KAKAN, riichienv.ActionType.DAIMINKAN):
+            if a.action_type in _AT_KANS:
                 tid = a.tile if a.tile is not None else (a.consume_tiles[0] if a.consume_tiles else -1)
                 if tid >= 0 and (tid // 4) == want_t34:
                     return a
@@ -935,14 +942,14 @@ def match_idx_to_legal(
             return a
 
     if 0 <= chosen_idx <= 36:
-        want_d = mjai_to_deaka(TILE_NAMES_37[chosen_idx])
+        want_t34 = _IDX37_TO_T34[chosen_idx]
         for a in legal:
-            if a.action_type == riichienv.ActionType.DISCARD and mjai_to_deaka(tile136_to_mjai(a.tile)) == want_d:
+            if a.action_type == _AT_DISCARD and (a.tile // 4) == want_t34:
                 return a
     if obs is not None and state is not None:
         return match_mjai_to_legal(obs, action_idx_to_mjai(chosen_idx, state, actor, kan_tile_idx, state.cached_mask))
     for a in legal:
-        if a.action_type == riichienv.ActionType.PASS:
+        if a.action_type == _AT_PASS:
             return a
     return legal[0]
 

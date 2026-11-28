@@ -1,9 +1,11 @@
+import math
 import random
 import threading
 import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import numpy as np
 import riichienv
 
 from board_utils import (
@@ -31,15 +33,11 @@ class PuzzleBank:
 
     POOL_CAP = 40
     ANALYSIS_CACHE_LIMIT = 20
-    ROLLOUTS_BY_CHOICES = {2: 50, 3: 45, 4: 40, 6: 30}
+    ROLLOUTS_BY_CHOICES = {2: 50, 4: 40, 6: 30}
 
     @classmethod
     def _rollouts_for_choices(cls, n: int) -> int:
-        if n <= 2:
-            return 50
-        if n <= 4:
-            return 40
-        return 30
+        return cls.ROLLOUTS_BY_CHOICES.get(n, 40)
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -195,9 +193,42 @@ class PuzzleBank:
     def _calc_rel_probs(cands: List[dict]) -> List[float]:
         qs = [c["q"] for c in cands]
         max_q = max(qs)
-        exps = [pow(2.718281828, (q - max_q) / DISP_TEMP) for q in qs]
+        exps = [math.exp((q - max_q) / DISP_TEMP) for q in qs]
         s_exp = sum(exps) or 1.0
         return [round(100.0 * e / s_exp, 1) for e in exps]
+
+    @staticmethod
+    def _matches_any_window_np(q_row: np.ndarray, prob_row: np.ndarray, mask_row: np.ndarray) -> bool:
+        """Fast numeric pre-filter avoiding candidate dict construction on ~95% non-matching turns."""
+        valid = np.flatnonzero(mask_row)
+        nv = len(valid)
+        if nv < 2:
+            return False
+        qs = q_row[valid]
+        ps = prob_row[valid] * 100.0
+        order = np.argsort(-qs)
+        q0, q1 = float(qs[order[0]]), float(qs[order[1]])
+        p0, p1 = float(ps[order[0]]), float(ps[order[1]])
+        # Quick check 2-choice window
+        if p0 + p1 >= 77.0:
+            e1 = math.exp((q1 - q0) / DISP_TEMP)
+            d2 = 100.0 * (1.0 - e1) / (1.0 + e1)
+            if 9.5 < d2 < 25.5:
+                return True
+        # Quick check 4-choice window
+        if nv >= 4:
+            q3 = float(qs[order[3]])
+            if float(ps[order[:4]].sum()) >= 74.0 and (q0 - q3) <= 3.25:
+                ex = [math.exp((float(qs[order[k]]) - q0) / DISP_TEMP) for k in range(4)]
+                d4 = 100.0 * (ex[0] - ex[1]) / sum(ex)
+                if 7.5 < d4 < 25.5:
+                    return True
+        # Quick check 6-choice window
+        if nv >= 6:
+            q4, q5 = float(qs[order[4]]), float(qs[order[5]])
+            if p1 >= 9.5 and (q1 - q4) >= 0.68 and (q0 - q5) <= 4.85:
+                return True
+        return False
 
     @classmethod
     def _matches_window(cls, all_cands: List[dict], num_choices: int) -> bool:
@@ -308,7 +339,7 @@ class PuzzleBank:
                     batch_refs.append((ri, p, obs, legal))
 
             if batch_items:
-                batch_res = self.model.evaluate_batch(batch_items, return_full=True)
+                batch_res = self.model.evaluate_batch(batch_items, cand_filter=self._matches_any_window_np)
                 for (ri, p, obs, legal), res in zip(batch_refs, batch_res):
                     r = active[ri]
                     step_actions[ri][p] = match_idx_to_legal(

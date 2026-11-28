@@ -50,26 +50,28 @@ def compute_q_rating(q_loss_sum: float, decisions: int) -> int:
     return int(round(max(0.0, min(100.0, 108.0 - avg_loss * 120.0))))
 
 
+_ACTION_KIND_MAP = {
+    riichienv.ActionType.DISCARD: "discard",
+    riichienv.ActionType.RIICHI: "riichi",
+    riichienv.ActionType.PON: "pon",
+    riichienv.ActionType.CHI: "chi",
+    riichienv.ActionType.ANKAN: "ankan",
+    riichienv.ActionType.KAKAN: "kakan",
+    riichienv.ActionType.DAIMINKAN: "daiminkan",
+    riichienv.ActionType.RON: "ron",
+    riichienv.ActionType.TSUMO: "tsumo",
+    riichienv.ActionType.PASS: "pass",
+    riichienv.ActionType.KYUSHU_KYUHAI: "kyushu",
+}
+
+
 def action_to_ui(idx: int, act) -> dict:
     at = act.action_type
     t_str = tile136_to_mjai(act.tile) if act.tile is not None else None
     cons = [tile136_to_mjai(c) for c in act.consume_tiles]
-    kind_map = {
-        riichienv.ActionType.DISCARD: "discard",
-        riichienv.ActionType.RIICHI: "riichi",
-        riichienv.ActionType.PON: "pon",
-        riichienv.ActionType.CHI: "chi",
-        riichienv.ActionType.ANKAN: "ankan",
-        riichienv.ActionType.KAKAN: "kakan",
-        riichienv.ActionType.DAIMINKAN: "daiminkan",
-        riichienv.ActionType.RON: "ron",
-        riichienv.ActionType.TSUMO: "tsumo",
-        riichienv.ActionType.PASS: "pass",
-        riichienv.ActionType.KYUSHU_KYUHAI: "kyushu",
-    }
     return {
         "idx": idx,
-        "kind": kind_map.get(at, str(at)),
+        "kind": _ACTION_KIND_MAP.get(at, str(at)),
         "tile": t_str,
         "tile_id": act.tile,
         "consume": cons,
@@ -105,7 +107,6 @@ class GameSession:
         self.kyoku_start_idx = 0
         self.pending_round_summary: Optional[dict] = None
         self.last_hint: Optional[dict] = None
-        self.last_human_review: Optional[dict] = None
         self.human_stats = {"rounds": 0, "wins": 0, "tsumos": 0, "deal_ins": 0, "riichis": 0, "calls": 0}
         self._round_flags = {"riichi": False, "call": False}
         self._round_eval = self._make_empty_round_eval()
@@ -173,24 +174,15 @@ class GameSession:
             if len(hme["recent"]) > 10:
                 del hme["recent"][:-10]
 
-            h = self.human_seat
-            turn_num = max(1, int(self.states[h].at_turn))
-            you_lbl = action_idx_to_label(chosen_idx, self.states[h])
-            mortal_lbl = action_idx_to_label(res["greedy_idx"], self.states[h])
-            self.last_human_review = {
-                "turn": turn_num,
-                "you": you_lbl,
-                "mortal": mortal_lbl,
-                "is_best": is_best,
-                "q_loss": round(q_loss, 2),
-            }
             if is_bad:
+                h = self.human_seat
+                turn_num = max(1, int(self.states[h].at_turn))
                 prev = ev["human_worst"]
                 if prev is None or q_loss > prev["q_loss"]:
                     ev["human_worst"] = {
                         "turn": turn_num,
-                        "you": you_lbl,
-                        "mortal": mortal_lbl,
+                        "you": action_idx_to_label(chosen_idx, self.states[h]),
+                        "mortal": action_idx_to_label(res["greedy_idx"], self.states[h]),
                         "q_loss": round(q_loss, 2),
                     }
 
@@ -433,7 +425,6 @@ class GameSession:
             ratings = self._compute_round_ratings(kyoku_slice, snap, hora_evs, total_deltas, ura_markers)
             order = self._ui_order()
             self._round_eval = self._make_empty_round_eval()
-            self.last_human_review = None
             self.pending_round_summary = {
                 "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局 {snap['honba']}本场",
                 "is_ryukyoku": len(hora_evs) == 0,
@@ -643,7 +634,6 @@ class GameSession:
             "match_hits": hme["top1_hits"],
             "match_bad": hme["bad_moves"],
             "recent_10": list(hme["recent"]),
-            "last_review": self.last_human_review,
             "current_rank": cur_rank,
             "human_stats": dict(self.human_stats),
         }
@@ -664,7 +654,7 @@ class GameSession:
                 if a["kind"] == "discard" and a["tile"] and a["tile"] not in seen_disc:
                     seen_disc.add(a["tile"])
                     try:
-                        ukeire_map[a["tile"]] = compute_discard_ukeire(rot, a["tile"], include_tiles=True)
+                        ukeire_map[a["tile"]] = compute_discard_ukeire(rot, a["tile"], include_tiles=True, visible=vis_counts)
                     except Exception:
                         pass
 

@@ -74,27 +74,25 @@ def replay_env_to_steps(
     return env, obs_map, states, kyoku_start_idx
 
 
+_DORA_NEXT_MAP: Dict[str, str] = {
+    "E": "S", "S": "W", "W": "N", "N": "E",
+    "P": "F", "F": "C", "C": "P",
+    **{f"{n}{s}": f"{(n % 9) + 1}{s}" for s in ("m", "p", "s") for n in range(1, 10)},
+}
+
+_SORT_KEY_MAP: Dict[str, Tuple[int, int, int]] = {
+    **{f"{n}{s}": (si, n, 1) for si, s in enumerate(("m", "p", "s")) for n in range(1, 10)},
+    "5mr": (0, 5, 0), "5pr": (1, 5, 0), "5sr": (2, 5, 0),
+    **{z: (3, zi, 0) for zi, z in enumerate(("E", "S", "W", "N", "P", "F", "C"))},
+}
+
+
 def dora_from_marker(marker: str) -> str:
-    d = mjai_to_deaka(marker)
-    if d in ("E", "S", "W", "N"):
-        order = ["E", "S", "W", "N"]
-        return order[(order.index(d) + 1) % 4]
-    if d in ("P", "F", "C"):
-        order = ["P", "F", "C"]
-        return order[(order.index(d) + 1) % 3]
-    num = int(d[0])
-    suit = d[1]
-    return f"{(num % 9) + 1}{suit}"
+    return _DORA_NEXT_MAP[mjai_to_deaka(marker)]
 
 
 def sort_tile_key(pai: str):
-    d = mjai_to_deaka(pai)
-    if d in ("E", "S", "W", "N", "P", "F", "C"):
-        return (3, ["E", "S", "W", "N", "P", "F", "C"].index(d), 0)
-    suit_idx = {"m": 0, "p": 1, "s": 2}[d[1]]
-    num = int(d[0])
-    is_red = 0 if pai.endswith("r") else 1
-    return (suit_idx, num, is_red)
+    return _SORT_KEY_MAP.get(pai, (4, 0, 0))
 
 
 def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
