@@ -42,6 +42,14 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 
+def compute_q_rating(q_loss_sum: float, decisions: int) -> int:
+    """Unified 0..100 Mortal-S42 Q-loss rating shared with 一念之间 (<60 雀杰以下 | 60 雀杰 | 68 雀豪 | 74 雀圣 | 80 魂天 | >=95 魂天·极)."""
+    if decisions <= 0:
+        return 80
+    avg_loss = q_loss_sum / decisions
+    return int(round(max(0.0, min(100.0, 108.0 - avg_loss * 120.0))))
+
+
 def action_to_ui(idx: int, act) -> dict:
     at = act.action_type
     t_str = tile136_to_mjai(act.tile) if act.tile is not None else None
@@ -101,6 +109,7 @@ class GameSession:
         self.human_stats = {"rounds": 0, "wins": 0, "tsumos": 0, "deal_ins": 0, "riichis": 0, "calls": 0}
         self._round_flags = {"riichi": False, "call": False}
         self._round_eval = self._make_empty_round_eval()
+        self._human_match_eval = {"decisions": 0, "top1_hits": 0, "bad_moves": 0, "q_loss_sum": 0.0, "recent": []}
         self._match_eval = [{"play": [], "luck": []} for _ in range(4)]
 
         # Sync initial events (bots will step at 1s interval from frontend if not human's turn)
@@ -144,12 +153,26 @@ class GameSession:
         else:
             chosen_q = best_q
         q_loss = max(0.0, best_q - chosen_q)
+        capped_loss = min(q_loss, 2.2)
+        is_best = (chosen_idx == res["greedy_idx"] or q_loss < 1e-4)
+        is_bad = (not is_best and q_loss >= 0.60)
         ev = self._round_eval
         ev["decisions"][seat] += 1
-        if chosen_idx == res["greedy_idx"] or q_loss < 1e-4:
+        if is_best:
             ev["top1_hits"][seat] += 1
-        ev["q_loss_sum"][seat] += min(q_loss, 4.0)
+        ev["q_loss_sum"][seat] += capped_loss
         if seat == self.human_seat:
+            hme = self._human_match_eval
+            hme["decisions"] += 1
+            if is_best:
+                hme["top1_hits"] += 1
+            if is_bad:
+                hme["bad_moves"] += 1
+            hme["q_loss_sum"] += capped_loss
+            hme["recent"].append("ok" if is_best else ("bad" if is_bad else "mid"))
+            if len(hme["recent"]) > 10:
+                del hme["recent"][:-10]
+
             h = self.human_seat
             turn_num = max(1, int(self.states[h].at_turn))
             you_lbl = action_idx_to_label(chosen_idx, self.states[h])
@@ -158,10 +181,10 @@ class GameSession:
                 "turn": turn_num,
                 "you": you_lbl,
                 "mortal": mortal_lbl,
-                "is_best": (chosen_idx == res["greedy_idx"] or q_loss < 1e-4),
+                "is_best": is_best,
                 "q_loss": round(q_loss, 2),
             }
-            if q_loss >= 0.60:
+            if is_bad:
                 prev = ev["human_worst"]
                 if prev is None or q_loss > prev["q_loss"]:
                     ev["human_worst"] = {
@@ -182,10 +205,8 @@ class GameSession:
                 play_scores.append(80)
                 match_rates.append(None)
             else:
-                avg_loss = ev["q_loss_sum"][s] / d
                 mr = ev["top1_hits"][s] / d
-                score = int(round(max(25.0, min(100.0, 100.0 - avg_loss * 16.0 - (1.0 - mr) * 18.0))))
-                play_scores.append(score)
+                play_scores.append(compute_q_rating(ev["q_loss_sum"][s], d))
                 match_rates.append(round(100.0 * mr, 0))
 
         # Compute exact initial shanten for all 4 seats from start_kyoku
@@ -606,26 +627,24 @@ class GameSession:
         waits_bool = list(self.states[h].waits)
         waits = [TILE_NAMES_37[i] for i, w in enumerate(waits_bool) if w] if (shanten == 0 and len(hand_h) % 3 == 1) else []
 
-        # 1) Live Mortal rating & stats for right sidebar
+        # 1) Live unified Mortal-S42 Q-loss rating & stats for right sidebar
         d_h = self._round_eval["decisions"][h]
-        if d_h > 0:
-            avg_lh = self._round_eval["q_loss_sum"][h] / d_h
-            mr_h = self._round_eval["top1_hits"][h] / d_h
-            cur_play_score = int(round(max(25.0, min(100.0, 100.0 - avg_lh * 16.0 - (1.0 - mr_h) * 18.0))))
-            cur_match_rate = int(round(100.0 * mr_h))
-        else:
-            cur_play_score = None
-            cur_match_rate = None
+        cur_play_score = compute_q_rating(self._round_eval["q_loss_sum"][h], d_h) if d_h > 0 else None
+        hme = self._human_match_eval
+        m_dec = hme["decisions"]
+        match_play_score = compute_q_rating(hme["q_loss_sum"], m_dec) if m_dec > 0 else None
         my_score = snap["scores"][h]
         cur_rank = 1 + sum(1 for s in range(4) if s != h and snap["scores"][s] > my_score)
-        hist_play = self._match_eval[h]["play"]
         live_eval = {
             "round_play_score": cur_play_score,
-            "round_match_rate": cur_match_rate,
             "round_decisions": d_h,
+            "match_play_score": match_play_score,
+            "match_decisions": m_dec,
+            "match_hits": hme["top1_hits"],
+            "match_bad": hme["bad_moves"],
+            "recent_10": list(hme["recent"]),
             "last_review": self.last_human_review,
             "current_rank": cur_rank,
-            "match_avg_play": round(sum(hist_play) / len(hist_play), 1) if hist_play else None,
             "human_stats": dict(self.human_stats),
         }
 
