@@ -705,6 +705,7 @@
   .eval-kpi-row {
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 7px;
   }
+  .eval-kpi-row.cols-2 { grid-template-columns: repeat(2, 1fr); }
   .eval-kpi {
     background: rgba(0,0,0,0.28); border: 1px solid rgba(255,255,255,0.08);
     border-radius: 6px; padding: 5px 6px; text-align: center;
@@ -925,18 +926,6 @@
     cursor: pointer; line-height: 1.4; transition: all 0.15s;
   }
   .pz-reset-btn:hover { color: #fecaca; border-color: rgba(248, 113, 113, 0.65); background: rgba(153, 27, 27, 0.28); }
-  .sim-best-badge {
-    display: inline-flex; align-items: center; line-height: 1;
-    padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
-    background: linear-gradient(135deg, #fde047, #eab308); color: #1c1403;
-    box-shadow: 0 1px 6px rgba(245, 197, 66, 0.4);
-  }
-  .sim-worst-badge {
-    display: inline-flex; align-items: center; line-height: 1;
-    padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 800;
-    background: linear-gradient(135deg, #9f1239, #6b112c); color: #fecdd3;
-    border: 1px solid rgba(251, 113, 133, 0.45);
-  }
   #pzAnswerPanel .hint-item {
     padding: 8px 10px;
     margin-bottom: 8px;
@@ -1992,9 +1981,8 @@ const RANK_WINDOW_SIZE = 50;
 function createEmptyPzStats() {
   return {
     total: 0, correct: 0,
-    simTotal: 0, simCorrect: 0,
     byStage: { early: { t: 0, c: 0 }, mid: { t: 0, c: 0 }, late: { t: 0, c: 0 } },
-    history: [], // { puzzleId, stage, modeN, aiOk, aiHalf, simDone, simOk, bestActionIdx, worstActionIdx }
+    history: [], // { stage, modeN, aiOk, aiHalf, aiWorstPick }
   };
 }
 
@@ -2021,8 +2009,6 @@ function loadPuzzleStats() {
     const base = createEmptyPzStats();
     base.total = Number(d.total) || 0;
     base.correct = Number(d.correct) || 0;
-    base.simTotal = Number(d.simTotal) || 0;
-    base.simCorrect = Number(d.simCorrect) || 0;
     if (d.byStage && typeof d.byStage === "object") {
       for (const k of ["early", "mid", "late"]) {
         if (d.byStage[k]) {
@@ -2056,50 +2042,12 @@ function resetPuzzleStats() {
 
 loadPuzzleStats();
 
-function _checkSimHitForRecord(rec, pzRef) {
-  if (!rec || rec.simDone || !pzRef || !pzRef.analysis || !pzRef.ranked) return false;
-  const anMap = pzRef.analysis;
-  const evItems = [];
-  for (const item of pzRef.ranked) {
-    const an = anMap[String(item.action_idx)];
-    if (an && an.robust_ev !== undefined && an.robust_ev !== null) {
-      evItems.push({ action_idx: item.action_idx, ev: an.robust_ev });
-    }
-  }
-  if (evItems.length < 2) return false;
-  evItems.sort((a, b) => b.ev - a.ev);
-  let simOk = false;
-  let simWorstPick = false;
-  if (rec.modeN === 6 && evItems.length >= 6) {
-    const top2Cut = evItems[1].ev;
-    const bot2Cut = evItems[evItems.length - 2].ev;
-    const bestEvObj = evItems.find(x => x.action_idx === rec.bestActionIdx);
-    const worstEvObj = evItems.find(x => x.action_idx === rec.worstActionIdx);
-    simOk = !!(bestEvObj && worstEvObj && bestEvObj.ev >= top2Cut && worstEvObj.ev <= bot2Cut);
-    simWorstPick = !!(bestEvObj && bestEvObj.ev <= bot2Cut);
-  } else {
-    const maxEv = evItems[0].ev;
-    const minEv = evItems[evItems.length - 1].ev;
-    const bestEvObj = evItems.find(x => x.action_idx === rec.bestActionIdx);
-    simOk = !!(bestEvObj && bestEvObj.ev === maxEv);
-    simWorstPick = !!(bestEvObj && minEv !== maxEv && bestEvObj.ev === minEv);
-  }
-  rec.simDone = true;
-  rec.simOk = simOk;
-  rec.simWorstPick = simWorstPick;
-  pzStats.simTotal += 1;
-  if (simOk) pzStats.simCorrect += 1;
-  return true;
-}
-
 /**
- * Predict Mahjong Soul rank (雀杰及以上) after >= 20 eligible puzzles (4选1 / 6选2 only; 2选1 excluded).
- * Effective score (capped strictly in 0..100%) combines AI accuracy, simulated-EV recognition, and worst-pick penalties:
- *   - AI hit: +1.00 (exempt from 实战最差 penalty)
- *   - 6选2 half-hit: +0.30 (+0.45 if also 实战最佳)
- *   - AI miss + 实战最佳: +0.35 (exempt from AI最差 penalty)
- *   - Otherwise: AI最差 -> -0.20, 实战最差 -> -0.10 (additive if both)
- * Thresholds: <35 雀杰以下 | 35 雀杰 | 45 雀豪 | 55 雀圣 | 65 魂天 | >=75 魂天·极
+ * Predict Mahjong Soul rank purely from Mortal-S42 Q-value alignment (4选1 / 6选2 only; 2选1 excluded).
+ *   - AI hit: +1.00
+ *   - 6选2 half-hit: +0.30
+ *   - AI最差 pick: -0.20
+ * Thresholds: <30 雀杰以下 | 30 雀杰 | 40 雀豪 | 50 雀圣 | 60 魂天 | >=70 魂天·极
  */
 function getRankEligibleHistory() {
   return pzStats.history.filter(r => r.modeN >= 4);
@@ -2109,32 +2057,22 @@ function computePredictedRank() {
   const eligible = getRankEligibleHistory();
   if (eligible.length < RANK_MIN_PUZZLES) return null;
 
-  // Use sliding window of the latest 50 eligible puzzles so recent improvement reflects promptly
   const win = eligible.slice(-RANK_WINDOW_SIZE);
   let effSum = 0;
   for (const r of win) {
-    let pts = 0;
-    if (r.aiOk) {
-      pts = 1.0;
-    } else if (r.aiHalf) {
-      pts = r.simDone && r.simOk ? 0.45 : 0.30;
-    } else if (r.simDone && r.simOk) {
-      pts = 0.35;
-    } else {
-      if (r.aiWorstPick) pts -= 0.20;
-      if (r.simDone && r.simWorstPick) pts -= 0.10;
-    }
-    effSum += pts;
+    if (r.aiOk) effSum += 1.0;
+    else if (r.aiHalf) effSum += 0.30;
+    else if (r.aiWorstPick) effSum -= 0.20;
   }
   const rawPct = Math.round((effSum / win.length) * 100);
   const displayScore = Math.max(0, rawPct + 20);
 
   let title = "雀杰以下", color = "#94a3b8";
-  if (rawPct >= 75) { title = "魂天·极"; color = "#fde047"; }
-  else if (rawPct >= 65) { title = "魂天"; color = "#fde047"; }
-  else if (rawPct >= 55) { title = "雀圣"; color = "#f472b6"; }
-  else if (rawPct >= 45) { title = "雀豪"; color = "#fb923c"; }
-  else if (rawPct >= 35) { title = "雀杰"; color = "#38bdf8"; }
+  if (rawPct >= 70) { title = "魂天·极"; color = "#fde047"; }
+  else if (rawPct >= 60) { title = "魂天"; color = "#fde047"; }
+  else if (rawPct >= 50) { title = "雀圣"; color = "#f472b6"; }
+  else if (rawPct >= 40) { title = "雀豪"; color = "#fb923c"; }
+  else if (rawPct >= 30) { title = "雀杰"; color = "#38bdf8"; }
   return { title, color, score: displayScore, winSize: win.length, totalEligible: eligible.length };
 }
 
@@ -2204,12 +2142,6 @@ function pollPuzzleAnalysis(puzzleId, attempt = 0) {
       if (d.status === "ready" && d.data) {
         pzData.analysis = d.data;
         pzData.analysis_status = "ready";
-        // Update async 实战正确率 if the user already answered this puzzle!
-        const rec = pzStats.history.find(r => r.puzzleId === puzzleId && !r.simDone);
-        if (rec && _checkSimHitForRecord(rec, pzData)) {
-          savePuzzleStats();
-          renderPuzzleStats();
-        }
         if (pzRevealed) renderPuzzle();
         return;
       }
@@ -2262,7 +2194,6 @@ async function loadPuzzle() {
 
 function renderPuzzleStats() {
   const aiPct = pzStats.total ? Math.round(100 * pzStats.correct / pzStats.total) + "%" : "—";
-  const simPct = pzStats.simTotal ? Math.round(100 * pzStats.simCorrect / pzStats.simTotal) + "%" : "—";
   const rankCnt = getRankEligibleHistory().length;
   const rank = computePredictedRank();
   const rankHtml = rank
@@ -2276,16 +2207,11 @@ function renderPuzzleStats() {
   };
 
   document.getElementById("pzStageStats").innerHTML = `
-    <div class="eval-kpi-row" style="margin-bottom:0;">
-      <div class="eval-kpi" title="按满血 Mortal Q值判定">
+    <div class="eval-kpi-row cols-2" style="margin-bottom:0;">
+      <div class="eval-kpi" title="按满血 Mortal-S42 Q值判定">
         <small>AI 吻合率</small>
         <b style="color:#38bdf8;">${aiPct}</b>
         <div class="pz-kpi-sub">${pzStats.correct}/${pzStats.total}</div>
-      </div>
-      <div class="eval-kpi" title="按本局推演收支最佳判定（推演完成后自动补计）">
-        <small>实战最佳率</small>
-        <b style="color:#f5c542;">${simPct}</b>
-        <div class="pz-kpi-sub">${pzStats.simCorrect}/${pzStats.simTotal}</div>
       </div>
       <div class="eval-kpi" title="仅统计 4选1 与 6选2 · 答满 10 题解锁 · 满 50 题按近 50 题滑动窗口滚动评定（2选1 不计入）">
         <small>段位评定 <span style="opacity:0.65;cursor:help;">ⓘ</span></small>
@@ -2423,23 +2349,6 @@ function renderPuzzle() {
     const bestOk = !!(pickedBest && pickedBest.is_best);
     const worstOk = bwMode ? !!(pickedWorst && pickedWorst.is_worst) : true;
     const analysisMap = pzData.analysis || null;
-
-    // Find highest (and for 4/6-choice, lowest) simulated EV across ranked options when analysis is ready
-    let bestSimEv = null;
-    let worstSimEv = null;
-    if (analysisMap) {
-      for (const item of pzData.ranked) {
-        const an = analysisMap[String(item.action_idx)];
-        if (an && an.robust_ev !== undefined && an.robust_ev !== null) {
-          if (bestSimEv === null || an.robust_ev > bestSimEv) bestSimEv = an.robust_ev;
-          if (worstSimEv === null || an.robust_ev < worstSimEv) worstSimEv = an.robust_ev;
-        }
-      }
-    }
-    const pickedSimEv = (analysisMap && pickedBest && analysisMap[String(pickedBest.action_idx)])
-      ? analysisMap[String(pickedBest.action_idx)].robust_ev
-      : null;
-    const pickedIsSimBest = bestSimEv !== null && pickedSimEv !== null && pickedSimEv === bestSimEv;
     const pickedIsAiWorst = !!(pickedBest && pzData.ranked && pickedBest.rank === pzData.ranked.length);
 
     if (verdictEl) {
@@ -2457,7 +2366,7 @@ function renderPuzzle() {
       } else if (bestOk) {
         verdictEl.className = "verdict-pill ok";
         verdictEl.textContent = "妙手";
-      } else if (pickedIsSimBest || (pzData.options.length >= 4 && !pickedIsAiWorst)) {
+      } else if (pzData.options.length >= 4 && !pickedIsAiWorst) {
         verdictEl.className = "verdict-pill partial";
         verdictEl.textContent = "本手";
       } else {
@@ -2477,7 +2386,12 @@ function renderPuzzle() {
         : `${pc.letter} · ${pc.label}`;
       html += `<div style="font-size:11px;color:#c4b5fd;margin:0 0 8px;">📂 复刻题（存档记录曾选：${prevTxt}）</div>`;
     }
-    const showSimWorst = pzData.ranked.length >= 4 && worstSimEv !== null && worstSimEv !== bestSimEv;
+    const ai1An = analysisMap && pzData.ranked && pzData.ranked[0]
+      ? analysisMap[String(pzData.ranked[0].action_idx)]
+      : null;
+    const ai1Ev = (ai1An && ai1An.robust_ev !== undefined && ai1An.robust_ev !== null)
+      ? ai1An.robust_ev
+      : null;
     html += pzData.ranked.map((item, i) => {
       const letterObj = pzData.options.find(o => o.action_idx === item.action_idx);
       const letter = letterObj ? letterObj.letter : null;
@@ -2503,12 +2417,6 @@ function renderPuzzle() {
       const an = analysisMap ? analysisMap[String(item.action_idx)] : null;
       const shVal = an && an.shanten !== undefined ? an.shanten : item.shanten;
       const ukeVal = an && an.ukeire !== undefined ? an.ukeire : item.ukeire;
-      let simEvTag = "";
-      if (an && bestSimEv !== null && an.robust_ev === bestSimEv) {
-        simEvTag = `<span class="sim-best-badge" title="本次推演收支最高">实战最佳</span>`;
-      } else if (an && showSimWorst && an.robust_ev === worstSimEv) {
-        simEvTag = `<span class="sim-worst-badge" title="本次推演收支最低">实战最差</span>`;
-      }
 
       let intentHtml = "";
       const ukeTag = (shVal !== undefined && ukeVal !== undefined)
@@ -2517,14 +2425,25 @@ function renderPuzzle() {
 
       if (an) {
         const dealCls = an.deal_in_rate >= 15 ? "m-deal" : "m-deal low";
-        const ptsVal = an.robust_win_pts !== undefined ? an.robust_win_pts : (an.avg_win_pts || 0);
+        const ptsVal = an.robust_win_pts || 0;
         const ptsCls = ptsVal > 0 ? "m-pts" : "m-deal low";
-        const ptsTxt = `<span title="去里宝/一发 + 满贯折算后的稳健胡牌打点">打点 <b class="${ptsCls}">${ptsVal}</b></span>`;
+        const ptsTxt = `<span title="去里宝/一发 + 满贯折算后的净胡牌打点参考">打点 <b class="${ptsCls}">${ptsVal}</b></span>`;
         let evTxt = "";
         if (an.robust_ev !== undefined && an.robust_ev !== null) {
-          const evSign = an.robust_ev > 0 ? "+" : "";
-          const evColor = an.robust_ev > 0 ? "#4ade80" : (an.robust_ev < 0 ? "#f87171" : "#cbd5e1");
-          evTxt = `<span title="去里宝/一发 + 满贯软封顶折算后的局收支期望">收支 <b style="color:${evColor};">${evSign}${an.robust_ev}</b></span>`;
+          if (i === 0 || ai1Ev === null) {
+            const evSign = an.robust_ev > 0 ? "+" : "";
+            const evColor = an.robust_ev > 0 ? "#4ade80" : (an.robust_ev < 0 ? "#f87171" : "#cbd5e1");
+            evTxt = `<span title="满贯软封顶折算后的局收支基准">收支 <b style="color:${evColor};">${evSign}${an.robust_ev}</b></span>`;
+          } else {
+            const diff = an.robust_ev - ai1Ev;
+            if (Math.abs(diff) < 500) {
+              evTxt = `<span title="与 AI 一选的局收支差距在 ±500 点以内（40 盘推演误差带内）">较一选 <b style="color:#cbd5e1;">&lt;±500</b></span>`;
+            } else {
+              const dSign = diff > 0 ? "+" : "";
+              const dColor = diff > 0 ? "#4ade80" : "#f87171";
+              evTxt = `<span title="相对 AI 一选的局收支差（超过 ±500 点误差带）">较一选 <b style="color:${dColor};">${dSign}${diff}</b></span>`;
+            }
+          }
         }
         let chips = ukeTag;
         if (an.is_fold) {
@@ -2556,7 +2475,7 @@ function renderPuzzle() {
       return `<div class="${itemCls}">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
-            <span class="hint-title-left"><span>${lTag}${item.label}</span>${aiTag}${simEvTag}${pickTag}</span>
+            <span class="hint-title-left"><span>${lTag}${item.label}</span>${aiTag}${pickTag}</span>
             <span style="color:#7dd3fc;white-space:nowrap;font-weight:700;" title="${qHover}">${item.rel_prob}%</span>
           </div>
           <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${barColor}"></div></div>
@@ -3011,21 +2930,13 @@ function answerPuzzle(letter) {
         pzStats.correct += 1;
         if (stBucket) stBucket.c += 1;
       }
-      const rec = {
-        puzzleId: pzData.puzzle_id,
+      pzStats.history.push({
         stage: pzData.stage,
         modeN: pzData.options.length,
         aiOk: isAllOk,
         aiHalf: !isAllOk && (bestHit || worstHit),
         aiWorstPick: !!(bestOpt && bestOpt.is_worst),
-        simDone: false,
-        simOk: false,
-        simWorstPick: false,
-        bestActionIdx: bestOpt ? bestOpt.action_idx : null,
-        worstActionIdx: opt.action_idx,
-      };
-      pzStats.history.push(rec);
-      _checkSimHitForRecord(rec, pzData);
+      });
       savePuzzleStats();
       renderPuzzleStats();
     }
@@ -3043,21 +2954,13 @@ function answerPuzzle(letter) {
       pzStats.correct += 1;
       if (stBucket) stBucket.c += 1;
     }
-    const rec = {
-      puzzleId: pzData.puzzle_id,
+    pzStats.history.push({
       stage: pzData.stage,
       modeN: pzData.options.length,
       aiOk: !!opt.is_best,
       aiHalf: false,
       aiWorstPick: !!(pzData.ranked && opt.rank === pzData.ranked.length),
-      simDone: false,
-      simOk: false,
-      simWorstPick: false,
-      bestActionIdx: opt.action_idx,
-      worstActionIdx: null,
-    };
-    pzStats.history.push(rec);
-    _checkSimHitForRecord(rec, pzData);
+    });
     savePuzzleStats();
     renderPuzzleStats();
   }

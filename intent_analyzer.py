@@ -178,10 +178,6 @@ def _build_states_from_serialized(
     return states
 
 
-def _build_states_from_events(kyoku_events: List[dict]) -> List[Any]:
-    return _build_states_from_serialized(_serialize_events_by_seat(kyoku_events))
-
-
 def _is_non_furiten_tenpai(hand_tids: List[int], disc_t34: set) -> bool:
     """Verify a 0-shanten hand has no winning wait in the player's own discards."""
     if int(riichienv.calculate_shanten(hand_tids)) != 0:
@@ -301,22 +297,6 @@ def _perturb_opponents_minimal(
     return env, mod_events
 
 
-def _shuffle_remaining_wall(base_env: riichienv.RiichiEnv, rng: random.Random) -> riichienv.RiichiEnv:
-    """Clone base_env, keep all 4 players' REAL current hands intact, and shuffle ONLY
-    the remaining unseen wall & hidden dead-wall tiles (excluding revealed dora indicators).
-    """
-    env = base_env.clone()
-    dora_set = set(env.dora_indicators)
-    wall = list(env.wall)
-    mutable_idxs = [i for i, tid in enumerate(wall) if tid not in dora_set]
-    pool_tids = [wall[i] for i in mutable_idxs]
-    rng.shuffle(pool_tids)
-    for wi, tid in zip(mutable_idxs, pool_tids):
-        wall[wi] = tid
-    env.wall = wall
-    return env
-
-
 def _extract_win_yaku_and_bare_pts(
     pre_hand: List[int],
     pre_melds: list,
@@ -410,11 +390,7 @@ def analyze_puzzle_options(
             "yaku_cnt": Counter(),
         }
 
-    # Pre-serialize unperturbed kyoku_events ONCE for all original-hand rollouts
-    base_ev_strs = _serialize_events_by_seat(kyoku_events)
-
-    # 30% original hidden hands + 70% minimalist same-shanten perturbed worlds (CRN across all options)
-    n_orig = max(1, int(round(n_rollouts * 0.30)))
+    # Minimalist same-shanten perturbed worlds + shuffled remaining wall (CRN across all options)
     chunk_cap = model.hw_profile["rollout_chunk_cap"]
     chunk_size = n_rollouts if chunk_cap <= 0 else max(10, min(25, chunk_cap // max(1, len(ranked_options))))
     max_ticks = 95
@@ -428,12 +404,8 @@ def analyze_puzzle_options(
             if (r & 3) == 0 and cancel_check is not None and cancel_check():
                 return None
             rng_r = random.Random(base_seed + r * 7919)
-            if r < n_orig:
-                det_env = _shuffle_remaining_wall(base_env, rng_r)
-                world_ev_strs = base_ev_strs
-            else:
-                det_env, world_events = _perturb_opponents_minimal(base_env, kyoku_events, pov_seat, rng_r)
-                world_ev_strs = _serialize_events_by_seat(world_events)
+            det_env, world_events = _perturb_opponents_minimal(base_env, kyoku_events, pov_seat, rng_r)
+            world_ev_strs = _serialize_events_by_seat(world_events)
             # Share the exact same world (hands + shuffled wall) across all options (Common Random Numbers)
             world_log_len = len(det_env.mjai_log)
             world_round_key = (int(det_env.round_wind), int(det_env.kyoku_idx), int(det_env.honba))
@@ -539,7 +511,6 @@ def analyze_puzzle_options(
                 g["done"] = True
                 st = stats[g["opt_idx"]]
                 new_evs = env.mjai_log[g["init_log_len"]:]
-                ura_noise_excess = 0
                 pov_riichi = g["init_riichi"]
                 pov_called = g["init_calls"] > 0
 
@@ -581,14 +552,11 @@ def analyze_puzzle_options(
                                         if yid in YAKU_CN:
                                             st["yaku_cnt"][yid] += 1
                             st["win_pts_list"].append(bare_pts)
-                            if raw_pts > bare_pts:
-                                ura_noise_excess += (raw_pts - bare_pts)
                         elif target == pov_seat and actor != pov_seat:
                             st["deal_ins"] += 1
 
                 st["n"] += 1
-                true_delta = int(env.scores()[pov_seat]) - g["init_score"] - ura_noise_excess
-                st["round_deltas"].append(true_delta)
+                st["round_deltas"].append(int(env.scores()[pov_seat]) - g["init_score"])
                 if pov_riichi and not g["init_riichi"]:
                     st["riichis"] += 1
                 if pov_called and g["init_calls"] == 0:
