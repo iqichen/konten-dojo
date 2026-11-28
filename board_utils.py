@@ -2,10 +2,29 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import riichienv
 
-from mortal_engine import V4PlayerState, mjai_to_deaka, tile136_to_mjai
+from mortal_engine import TILE_NAMES_37, V4PlayerState, mjai_to_deaka, tile136_to_mjai
 
 WIND_CN = ["东", "南", "西", "北"]
 BAKAZE_MAP = {"E": "东", "S": "南", "W": "西", "N": "北"}
+
+
+def find_last_kyoku_start(mjai_log: List[dict]) -> int:
+    """Return index of the most recent start_kyoku event in mjai_log (reverse scan)."""
+    for i in range(len(mjai_log) - 1, -1, -1):
+        if mjai_log[i].get("type") == "start_kyoku":
+            return i
+    return 0
+
+
+def compute_hand_shanten_waits(hand_136: List[int], state: Any) -> Tuple[int, List[str]]:
+    """Compute exact shanten and wait tile names for a seat's closed hand + V4PlayerState."""
+    sh = int(riichienv.calculate_shanten(hand_136))
+    waits = (
+        [TILE_NAMES_37[i] for i, w in enumerate(state.waits) if w]
+        if (sh == 0 and len(hand_136) % 3 == 1)
+        else []
+    )
+    return sh, waits
 
 
 def find_legal_idx(obs, chosen_act) -> int:
@@ -66,12 +85,7 @@ def replay_env_to_steps(
         step_id += 1
         sync_all(is_final=(idx_s == total_steps - 1))
 
-    kyoku_start_idx = 0
-    for idx_l, ev in enumerate(env.mjai_log):
-        if ev.get("type") == "start_kyoku":
-            kyoku_start_idx = idx_l
-
-    return env, obs_map, states, kyoku_start_idx
+    return env, obs_map, states, find_last_kyoku_start(env.mjai_log)
 
 
 _DORA_NEXT_MAP: Dict[str, str] = {
@@ -100,7 +114,6 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
     hands: List[List[str]] = [[], [], [], []]
     melds: List[List[dict]] = [[], [], [], []]
     discards: List[List[dict]] = [[], [], [], []]
-    riichi_idx: List[int] = [-1, -1, -1, -1]
     riichi_declared = [False, False, False, False]
     dora_markers: List[str] = []
     bakaze = "E"
@@ -138,7 +151,6 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
             hands = [list(h) for h in ev.get("tehais", [[], [], [], []])]
             melds = [[], [], [], []]
             discards = [[], [], [], []]
-            riichi_idx = [-1, -1, -1, -1]
             riichi_declared = [False, False, False, False]
             reach_pending = [False, False, False, False]
             last_drawn = [None, None, None, None]
@@ -159,7 +171,6 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
             last_drawn[a] = None
             is_r_decl = reach_pending[a]
             if is_r_decl:
-                riichi_idx[a] = len(discards[a])
                 reach_pending[a] = False
             discards[a].append({"pai": p, "tsumogiri": tsumogiri, "riichi": is_r_decl, "called": False})
             last_actor = a

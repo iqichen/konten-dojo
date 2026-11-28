@@ -17,6 +17,7 @@ import riichienv
 
 from board_utils import (
     WIND_CN,
+    compute_hand_shanten_waits,
     dora_from_marker,
     extract_hidden_hands,
     find_legal_idx,
@@ -28,6 +29,8 @@ from intent_analyzer import compute_discard_ukeire, count_visible_tiles
 from mortal_engine import (
     DIFFICULTY_PRESETS,
     MortalModel,
+    Q_BAD_MIN,
+    Q_BEST_MAX,
     TILE_NAMES_37,
     V4PlayerState,
     action_idx_to_label,
@@ -42,8 +45,12 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 
+def _normalize_diffs(diffs: List[str]) -> List[str]:
+    return [d if d in DIFFICULTY_PRESETS else "saint" for d in (list(diffs) + ["saint", "saint", "saint"])[:3]]
+
+
 def compute_q_rating(q_loss_sum: float, decisions: int) -> int:
-    """Unified 0..100 Mortal-S42 Q-loss rating shared with 一念之间 (<60 雀杰以下 | 60 雀杰 | 68 雀豪 | 74 雀圣 | 80 魂天 | >=95 魂天·极)."""
+    """Unified 0..100 Mortal-S42 Q-loss rating shared with 一念之间."""
     if decisions <= 0:
         return 80
     avg_loss = q_loss_sum / decisions
@@ -155,8 +162,8 @@ class GameSession:
             chosen_q = best_q
         q_loss = max(0.0, best_q - chosen_q)
         capped_loss = min(q_loss, 2.2)
-        is_best = (chosen_idx == res["greedy_idx"] or q_loss < 1e-4)
-        is_bad = (not is_best and q_loss >= 0.60)
+        is_best = (chosen_idx == res["greedy_idx"] or q_loss <= Q_BEST_MAX)
+        is_bad = (q_loss >= Q_BAD_MIN)
         ev = self._round_eval
         ev["decisions"][seat] += 1
         if is_best:
@@ -613,10 +620,7 @@ class GameSession:
                 seen_legal.add(dedup_key)
                 legal_ui.append(item)
 
-        hand_h = list(self.env.hands[h])
-        shanten = int(riichienv.calculate_shanten(hand_h))
-        waits_bool = list(self.states[h].waits)
-        waits = [TILE_NAMES_37[i] for i, w in enumerate(waits_bool) if w] if (shanten == 0 and len(hand_h) % 3 == 1) else []
+        shanten, waits = compute_hand_shanten_waits(list(self.env.hands[h]), self.states[h])
 
         # 1) Live unified Mortal-S42 Q-loss rating & stats for right sidebar
         d_h = self._round_eval["decisions"][h]
@@ -861,8 +865,7 @@ def api_puzzle_analysis(puzzle_id: str):
 @app.post("/api/import_game")
 def api_import_game(req: ImportGameReq):
     global _session
-    diffs = [d if d in DIFFICULTY_PRESETS else "saint" for d in (req.difficulties + ["saint", "saint", "saint"])[:3]]
-    sess = GameSession(req.game_mode, diffs, req.auto_riichi_tsumogiri, seed=req.seed, human_seat=req.pov_seat)
+    sess = GameSession(req.game_mode, _normalize_diffs(req.difficulties), req.auto_riichi_tsumogiri, seed=req.seed, human_seat=req.pov_seat)
     state = sess.replay_from_steps(req.steps)
     _session = sess
     return state
@@ -870,14 +873,13 @@ def api_import_game(req: ImportGameReq):
 
 @app.post("/api/import_as_puzzle")
 def api_import_as_puzzle(req: ImportGameReq):
-    diffs = [d if d in DIFFICULTY_PRESETS else "saint" for d in (req.difficulties + ["saint", "saint", "saint"])[:3]]
     try:
         return get_puzzle_bank().build_puzzle_from_replay(
             seed=req.seed,
             game_mode=req.game_mode,
             pov_seat=req.pov_seat,
             steps=req.steps,
-            difficulties=diffs,
+            difficulties=_normalize_diffs(req.difficulties),
             max_choices=req.max_choices,
         )
     except ValueError as exc:

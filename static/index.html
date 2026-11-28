@@ -1132,9 +1132,9 @@
       <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">残局 (11巡+/押引)</button>
     </div>
     <div class="seg-group" id="choiceGroup">
-      <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)" title="热身练习模式（不计入段位评定）">2 选 1</button>
+      <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
       <button class="seg-btn active" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
-      <button class="seg-btn" data-n="6" onclick="setPuzzleChoices(6)" title="从 6 张牌中选出最优 (#1/#2 均可) 与最差恶手 (#5/#6 均可)">6 选 2</button>
+      <button class="seg-btn" data-n="6" onclick="setPuzzleChoices(6)">6 选 2</button>
     </div>
     <button class="primary" id="genPuzzleBtn" onclick="loadPuzzle()">🎲 下一题</button>
     <button class="import-btn" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="直接带着本局面进入实战练习亲手打完">🀄 亲手打</button>
@@ -1569,13 +1569,21 @@ function scoreToRankMeta(displayScore) {
   return { title, color, barBg, score: displayScore, nextTitle, nextGap, pctInTier, isMax };
 }
 
+const Q_BEST_MAX = 0.10;
+const Q_BAD_MIN = 0.60;
+
+function verdictFromQLoss(qLoss) {
+  if (qLoss <= Q_BEST_MAX) return "ok";
+  return qLoss >= Q_BAD_MIN ? "bad" : "mid";
+}
+
 function renderRankCardHtml({
-  heroTitle, heroTip, lockedTip,
+  heroTitle,
   count, minUnlock, unit, score, metaLeftUnlocked, metaLeftLocked, showReset,
-  hitCount, hitTotal, hitTip,
-  badCount, badTotal, badTip,
+  hitCount, hitTotal,
+  badCount, badTotal,
   rightRowsHtml,
-  recent10, formLbl, formTip,
+  recent10, formLbl,
 }) {
   const unlocked = count >= minUnlock && score !== null && score !== undefined;
   const resetBtn = showReset
@@ -1586,8 +1594,8 @@ function renderRankCardHtml({
     const rk = scoreToRankMeta(score);
     const heroCls = rk.title.startsWith("魂天") ? "rank-hero konten" : "rank-hero";
     const metaRight = rk.isMax ? "已达巅峰" : `距${rk.nextTitle} +${rk.nextGap}`;
-    heroHtml = `<div class="${heroCls}" title="${heroTip}">
-      <div class="rank-hero-top"><span>${heroTitle} ⓘ</span><span class="rank-score-pill">评分 ${rk.score}</span></div>
+    heroHtml = `<div class="${heroCls}">
+      <div class="rank-hero-top"><span>${heroTitle}</span><span class="rank-score-pill">评分 ${rk.score}</span></div>
       <div class="rank-hero-mid">
         <div class="rank-title-lg" style="color:${rk.color};">${rk.title}</div>
         ${resetBtn}
@@ -1599,8 +1607,8 @@ function renderRankCardHtml({
     </div>`;
   } else {
     const pctLock = Math.round((count / minUnlock) * 100);
-    heroHtml = `<div class="rank-hero locked" title="${lockedTip}">
-      <div class="rank-hero-top"><span>${heroTitle} ⓘ</span><span>待解锁</span></div>
+    heroHtml = `<div class="rank-hero locked">
+      <div class="rank-hero-top"><span>${heroTitle}</span><span>待解锁</span></div>
       <div class="rank-hero-mid">
         <div class="rank-title-lg" style="color:#cbd5e1;">${count} / ${minUnlock} <span style="font-size:11.5px;font-weight:600;color:#8fb8aa;">${unit}</span></div>
         ${resetBtn}
@@ -1634,21 +1642,21 @@ function renderRankCardHtml({
     <div class="rank-hero-row">
       ${heroHtml}
       <div class="rank-side-col">
-        <div class="mini-kpi" title="${hitTip}">
+        <div class="mini-kpi">
           <span class="mini-kpi-lbl">妙手率</span>
           <span class="mini-kpi-val"><b style="color:#38bdf8;">${hitPct}</b><small>${hitCount}/${hitTotal}</small></span>
         </div>
-        <div class="mini-kpi" title="${badTip}">
+        <div class="mini-kpi">
           <span class="mini-kpi-lbl">恶手率</span>
           <span class="mini-kpi-val"><b style="color:${badColor};">${badPct}</b><small>${badCount}/${badTotal}</small></span>
         </div>
       </div>
       <div class="stage-col">${rightRowsHtml}</div>
     </div>
-    <div class="form-strip" title="${formTip}">
+    <div class="form-strip">
       <span class="form-lbl">${formLbl}</span>
       <span class="form-bars">${segsHtml}</span>
-      <span class="form-stat" title="${formLbl}妙手数">${r10Stat}</span>
+      <span class="form-stat">${r10Stat}</span>
     </div>`;
 }
 
@@ -1669,8 +1677,6 @@ function renderLiveEvalPanel() {
 
   el.innerHTML = renderRankCardHtml({
     heroTitle: "实战段位",
-    heroTip: "与一念之间统一的连续 Q 差评分（<60 雀杰以下 | 60 雀杰 | 68 雀豪 | 74 雀圣 | 80 魂天 | >=95 魂天·极）",
-    lockedTip: "本场累计评估满 10 手后解锁实时段位",
     count: mDec,
     minUnlock: RANK_MIN_PUZZLES,
     unit: "手",
@@ -1680,17 +1686,14 @@ function renderLiveEvalPanel() {
     showReset: false,
     hitCount: le.match_hits || 0,
     hitTotal: mDec,
-    hitTip: "本场与满血 Mortal-S42 一致（妙手）的比例",
     badCount: le.match_bad || 0,
     badTotal: mDec,
-    badTip: "本场出现恶手（Q差 ≥ 0.60）的比例，越低越强",
     rightRowsHtml: `
-      <div class="stage-line" title="本局单局操作分"><span>本局</span><span><b>${rps}</b></span></div>
-      <div class="stage-line" title="本场和了 / 放铳次数"><span>和·铳</span><span><b>${st.wins || 0}</b><small>/${st.deal_ins || 0}</small></span></div>
-      <div class="stage-line" title="本场立直 / 副露局数"><span>立·副</span><span><b>${st.riichis || 0}</b><small>/${st.calls || 0}</small></span></div>`,
+      <div class="stage-line"><span>本局</span><span><b>${rps}</b></span></div>
+      <div class="stage-line"><span>和·铳</span><span><b>${st.wins || 0}</b><small>/${st.deal_ins || 0}</small></span></div>
+      <div class="stage-line"><span>立·副</span><span><b>${st.riichis || 0}</b><small>/${st.calls || 0}</small></span></div>`,
     recent10: le.recent_10 || [],
     formLbl: "近10手",
-    formTip: "最近 10 手操作：绿=妙手 / 黄=本手 / 红=恶手(Q差≥0.60)",
   });
 }
 
@@ -2326,10 +2329,18 @@ async function loadPuzzle() {
   }
 }
 
+function computePuzzleQLoss(bestOpt, worstOpt) {
+  const bestQ = pzData.ranked[0].q;
+  if (isBestWorstPuzzle()) {
+    const worstQ = pzData.ranked[pzData.ranked.length - 1].q;
+    return Math.min(2.2, 0.5 * (Math.max(0, bestQ - bestOpt.q) + Math.max(0, worstOpt.q - worstQ)));
+  }
+  return Math.min(2.2, Math.max(0, bestQ - bestOpt.q));
+}
+
 function renderPuzzleStats() {
-  const hist = pzStats.history || [];
-  const verdictOf = (r) => r.aiOk ? "ok" : ((r.aiHalf || (r.modeN >= 4 && !r.aiWorstPick)) ? "mid" : "bad");
-  const badCnt = hist.reduce((s, r) => s + (verdictOf(r) === "bad" ? 1 : 0), 0);
+  const hist = (pzStats.history || []).filter(r => typeof r.qLoss === "number");
+  const badCnt = hist.reduce((s, r) => s + (verdictFromQLoss(r.qLoss) === "bad" ? 1 : 0), 0);
   const rankCnt = getRankEligibleHistory().length;
   const rank = computePredictedRank();
   const isWarmup = pzNumChoices <= 2;
@@ -2337,30 +2348,25 @@ function renderPuzzleStats() {
   const stageLine = (k, shortName) => {
     const o = pzStats.byStage[k];
     const p = o.t ? Math.round(100 * o.c / o.t) + "%" : "—";
-    return `<div class="stage-line" title="${shortName} 妙手 ${o.c}/${o.t}"><span>${shortName}</span><span><b>${p}</b><small>${o.c}/${o.t}</small></span></div>`;
+    return `<div class="stage-line"><span>${shortName}</span><span><b>${p}</b><small>${o.c}/${o.t}</small></span></div>`;
   };
 
   document.getElementById("pzStageStats").innerHTML = renderRankCardHtml({
     heroTitle: "段位评定",
-    heroTip: "仅统计 4选1 与 6选2 · 答满 10 题解锁 · 满 50 题按近 50 题滑动窗口滚动评定",
-    lockedTip: "仅统计 4选1 与 6选2 · 答满 10 题解锁",
     count: rankCnt,
     minUnlock: RANK_MIN_PUZZLES,
     unit: "题",
     score: rank ? rank.score : null,
-    metaLeftUnlocked: isWarmup ? "2选1不计入段位" : (rank && rank.winSize >= RANK_WINDOW_SIZE ? `近 ${rank.winSize} 题滑动窗口` : `近 ${rank ? rank.winSize : 0} 题评定`),
+    metaLeftUnlocked: isWarmup ? "2选1不计入段位" : (rank && rank.winSize >= RANK_WINDOW_SIZE ? `近 ${rank.winSize} 题` : `近 ${rank ? rank.winSize : 0} 题`),
     metaLeftLocked: isWarmup ? "2选1不计入段位" : "4选1 / 6选2 计入",
     showReset: true,
     hitCount: pzStats.correct,
     hitTotal: pzStats.total,
-    hitTip: "选到满血 Mortal-S42 最优解（妙手）的比例",
     badCount: badCnt,
     badTotal: hist.length,
-    badTip: "选到恶手（AI最差）的比例，越低越强",
     rightRowsHtml: stageLine("early", "初盘") + stageLine("mid", "中盘") + stageLine("late", "残局"),
-    recent10: hist.slice(-10).map(verdictOf),
+    recent10: hist.slice(-10).map(r => verdictFromQLoss(r.qLoss)),
     formLbl: "近10题",
-    formTip: "最近 10 题手感：绿=妙手 / 黄=本手 / 红=恶手",
   });
 }
 
@@ -2378,10 +2384,10 @@ function renderPuzzle() {
     if (bwMode && !pzRevealed) {
       if (pzBestPick === null) {
         pill.className = "pz-step-pill show";
-        pill.innerHTML = `⭐ 第 1/2 步：请点选【最优切 · 第1/2名均可】`;
+        pill.innerHTML = `⭐ 第 1/2 步：请点选【最优切】`;
       } else {
         pill.className = "pz-step-pill show step2";
-        pill.innerHTML = `💀 第 2/2 步：已选最优 <b>[${pzBestPick}]</b>（再点可取消）→ 请点选【最差切 · 第5/6名均可】`;
+        pill.innerHTML = `💀 第 2/2 步：已选最优 <b>[${pzBestPick}]</b>（再点可取消）→ 请点选【最差切】`;
       }
     } else {
       pill.className = "pz-step-pill";
@@ -2473,7 +2479,7 @@ function renderPuzzle() {
     const maxNum = pzData.options.length;
     ansEl.innerHTML = bwMode
       ? `<div style="color:#89aba0;line-height:1.6;">
-          <b style="color:#fde68a;">6 选 2 模式</b>：请依次点选 <b style="color:#4ade80;">⭐ 最优切（第1/2名均可）</b> 与 <b style="color:#fda4af;">💀 最差切（第5/6名均可）</b>。<br>
+          <b style="color:#fde68a;">6 选 2 模式</b>：请依次点选 <b style="color:#4ade80;">⭐ 最优切</b> 与 <b style="color:#fda4af;">💀 最差切</b>。<br>
           <small style="color:#6d9487;">快捷键：1~${maxNum} 或 A~F 依次选择，Backspace 撤销第1步，空格/回车下一题</small>
         </div>`
       : `<div style="color:#89aba0;line-height:1.55;">
@@ -2483,33 +2489,12 @@ function renderPuzzle() {
   } else {
     const pickedBest = pzData.options.find(o => o.letter === pzBestPick);
     const pickedWorst = bwMode ? pzData.options.find(o => o.letter === pzWorstPick) : null;
-    const bestOk = !!(pickedBest && pickedBest.is_best);
-    const worstOk = bwMode ? !!(pickedWorst && pickedWorst.is_worst) : true;
     const analysisMap = pzData.analysis || null;
-    const pickedIsAiWorst = !!(pickedBest && pzData.ranked && pickedBest.rank === pzData.ranked.length);
 
-    if (verdictEl) {
-      if (bwMode) {
-        if (bestOk && worstOk) {
-          verdictEl.className = "verdict-pill ok";
-          verdictEl.textContent = "妙手";
-        } else if (bestOk || worstOk) {
-          verdictEl.className = "verdict-pill partial";
-          verdictEl.textContent = "本手";
-        } else {
-          verdictEl.className = "verdict-pill no";
-          verdictEl.textContent = "恶手";
-        }
-      } else if (bestOk) {
-        verdictEl.className = "verdict-pill ok";
-        verdictEl.textContent = "妙手";
-      } else if (pzData.options.length >= 4 && !pickedIsAiWorst) {
-        verdictEl.className = "verdict-pill partial";
-        verdictEl.textContent = "本手";
-      } else {
-        verdictEl.className = "verdict-pill no";
-        verdictEl.textContent = "恶手";
-      }
+    if (verdictEl && pickedBest && (!bwMode || pickedWorst)) {
+      const v = verdictFromQLoss(computePuzzleQLoss(pickedBest, pickedWorst));
+      verdictEl.className = "verdict-pill " + (v === "ok" ? "ok" : (v === "mid" ? "partial" : "no"));
+      verdictEl.textContent = v === "ok" ? "妙手" : (v === "mid" ? "本手" : "恶手");
     }
     if (hintLbl) {
       const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || expectedRollouts) : expectedRollouts;
@@ -2930,6 +2915,8 @@ async function importJsonFile(file) {
       const isBW = data.mode === "best_worst" || rawOpts.length === 6;
       const restoredAnalysis = {};
       let hasRestoredAnalysis = false;
+      const maxQ = Math.max(...rawOpts.map(o => o.q));
+      const minQ = Math.min(...rawOpts.map(o => o.q));
       const ranked = rawOpts.map((o, idx) => {
         if (o.intent) {
           restoredAnalysis[String(idx)] = { action_idx: idx, ...o.intent };
@@ -2946,8 +2933,8 @@ async function importJsonFile(file) {
           rel_prob: o.rel_prob,
           raw_prob: o.raw_prob,
           q_diff: o.q_diff,
-          is_best: o.is_best !== undefined ? !!o.is_best : (isBW ? idx < 2 : idx === 0),
-          is_worst: o.is_worst !== undefined ? !!o.is_worst : (isBW && idx >= rawOpts.length - 2),
+          is_best: (maxQ - o.q) <= Q_BEST_MAX,
+          is_worst: isBW && (o.q - minQ) <= Q_BEST_MAX,
           shanten: o.shanten !== undefined ? o.shanten : (o.intent ? o.intent.shanten : undefined),
           ukeire: o.ukeire !== undefined ? o.ukeire : (o.intent ? o.intent.ukeire : undefined),
         };
@@ -3036,8 +3023,10 @@ window.addEventListener("drop", async (e) => {
   if (file) await importJsonFile(file);
 });
 
-function recordPuzzleAnswer(isOk, isHalf, isWorstPick, qLoss) {
+function recordPuzzleAnswer(qLoss) {
   if (pzData._imported) return;
+  const clamped = Math.round(Math.min(2.2, Math.max(0, qLoss)) * 1000) / 1000;
+  const isOk = clamped <= Q_BEST_MAX;
   pzStats.total += 1;
   const stBucket = pzStats.byStage[pzData.stage];
   if (stBucket) stBucket.t += 1;
@@ -3048,10 +3037,7 @@ function recordPuzzleAnswer(isOk, isHalf, isWorstPick, qLoss) {
   pzStats.history.push({
     stage: pzData.stage,
     modeN: pzData.options.length,
-    aiOk: !!isOk,
-    aiHalf: !!isHalf,
-    aiWorstPick: !!isWorstPick,
-    qLoss: Math.round(Math.min(2.2, Math.max(0, qLoss)) * 1000) / 1000,
+    qLoss: clamped,
   });
   savePuzzleStats();
   renderPuzzleStats();
@@ -3076,26 +3062,14 @@ function answerPuzzle(letter) {
     pzWorstPick = letter;
     pzRevealed = true;
     const bestOpt = pzData.options.find(o => o.letter === pzBestPick);
-    const bestHit = !!(bestOpt && bestOpt.is_best);
-    const worstHit = !!opt.is_worst;
-    const isAllOk = bestHit && worstHit;
-    const bestQ = pzData.ranked[0].q;
-    const worstQ = pzData.ranked[pzData.ranked.length - 1].q;
-    const qLoss = 0.5 * (Math.max(0, bestQ - bestOpt.q) + Math.max(0, opt.q - worstQ));
-    recordPuzzleAnswer(isAllOk, !isAllOk && (bestHit || worstHit), !!(bestOpt && bestOpt.is_worst), qLoss);
+    recordPuzzleAnswer(computePuzzleQLoss(bestOpt, opt));
     renderPuzzle();
     return;
   }
 
   pzBestPick = letter;
   pzRevealed = true;
-  const bestQ = pzData.ranked[0].q;
-  recordPuzzleAnswer(
-    !!opt.is_best,
-    false,
-    !!(pzData.ranked && opt.rank === pzData.ranked.length),
-    bestQ - opt.q,
-  );
+  recordPuzzleAnswer(computePuzzleQLoss(opt, null));
   renderPuzzle();
 }
 
