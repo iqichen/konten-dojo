@@ -198,15 +198,15 @@
     overflow: hidden;
     position: relative;
     container-type: size;
-    --lg-w: clamp(42px, min(6.1cqw, 8.6cqh), 71px);
-    --sm-w: clamp(26px, min(3.2cqw, 4.4cqh), 38px);
+    --lg-w: clamp(30px, min(6.0cqw, 8.6cqh), 71px);
+    --sm-w: clamp(22px, min(3.1cqw, 4.4cqh), 38px);
     --rtb-w: clamp(28px, min(3.75cqw, 5.1cqh), 42px);
     --rtb-h: calc(var(--rtb-w) * 1.355);
     --rlr-w: clamp(26px, min(3.55cqw, 4.9cqh), 40px);
     --rlr-h: calc(var(--rlr-w) * 1.355);
     --core-w: calc(var(--rtb-w) * 6 + 16px);
     --core-h: clamp(150px, 25.5cqh, 212px);
-    --opp-w: clamp(26px, min(3.4cqw, 4.7cqh), 40px);
+    --opp-w: clamp(20px, min(3.3cqw, 4.7cqh), 40px);
     --dora-w: clamp(24px, min(3.0cqw, 4.2cqh), 36px);
     box-shadow: inset 0 0 70px rgba(0,0,0,0.45);
   }
@@ -305,7 +305,7 @@
   }
 
   /* Side melds (clean tiles directly on felt, outer-edge aligned, safe for 3-4 melds) */
-  .side-melds { display: flex; flex-direction: column; gap: 7px; }
+  .side-melds { display: flex; flex-direction: column; gap: clamp(3px, 0.7cqh, 7px); }
   .opp-left-wrap .side-melds, .opp-left-wrap .meld-col { align-items: flex-start; }
   .opp-right-wrap .side-melds, .opp-right-wrap .meld-col { align-items: flex-end; }
   .meld-col {
@@ -510,6 +510,7 @@
   .tile.xs { width: 24px; height: 33px; border-bottom-width: 2px; border-radius: 4px; padding: 1px; }
   .tile.sm { width: var(--sm-w); height: calc(var(--sm-w) * 1.35); border-bottom-width: 2.5px; border-radius: 5px; padding: 1.5px; }
   .tile.md { width: 51px; height: 68px; border-bottom-width: 5px; border-radius: 6px; padding: 2px; }
+  .tile.win-md { width: 38px; height: 52px; border-bottom-width: 3px; border-radius: 5px; padding: 1.5px; }
   .tile.lg { width: var(--lg-w); height: calc(var(--lg-w) * 1.36); border-bottom-width: clamp(4px, 0.5cqw, 6px); border-radius: clamp(5px, 0.6cqw, 8px); padding: clamp(1.5px, 0.25cqw, 3px); }
   .tile.red5 {
     border-color: #f43f5e;
@@ -573,6 +574,7 @@
     align-items: center;
     gap: clamp(4px, 0.7cqh, 8px);
     padding-top: 2px;
+    width: 100%;
     max-width: 100%;
     position: relative;
     z-index: 4;
@@ -598,12 +600,23 @@
     bottom: calc(var(--lg-w) * 1.36 + 38px);
     left: 50%;
     transform: translateX(-50%);
-    display: flex; flex-wrap: nowrap; gap: 10px; justify-content: center; align-items: center;
+    width: max-content;
+    max-width: calc(100% - 16px);
+    display: flex; flex-wrap: wrap; gap: 6px 8px; justify-content: center; align-items: center;
     z-index: 8;
+  }
+  .action-bar.has-actions {
+    background: rgba(6, 22, 17, 0.86);
+    border: 1px solid rgba(245, 197, 66, 0.34);
+    border-radius: 12px;
+    padding: 6px 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(4px);
   }
   .action-bar:empty { display: none; }
   .act-btn {
-    padding: 7px 16px; font-size: 14px; font-weight: 700; border-radius: 8px; border: 2px solid transparent;
+    padding: 6px 13px; font-size: 13.5px; font-weight: 700; border-radius: 8px; border: 2px solid transparent;
+    flex-shrink: 0;
   }
   .act-btn.win { background: #dc2626; border-color: #fca5a5; color: #fff; animation: pulse 1.2s infinite; }
   .act-btn.riichi { background: #d97706; border-color: #fde68a; color: #fff; }
@@ -735,7 +748,7 @@
     border: 2px solid var(--gold);
     border-radius: 14px;
     padding: 20px 24px;
-    max-width: 680px; width: 100%;
+    max-width: 740px; width: 100%;
     max-height: 90vh; overflow-y: auto;
     box-shadow: 0 20px 60px rgba(0,0,0,0.65);
   }
@@ -744,6 +757,7 @@
     background: rgba(0,0,0,0.3); border-radius: 10px; padding: 12px; margin-bottom: 12px;
     border: 1px solid rgba(255,255,255,0.1);
   }
+  .win-box .melds-wrap { flex-wrap: wrap; }
   .delta-pos { color: #4ade80; font-weight: 700; }
   .delta-neg { color: #f87171; font-weight: 700; }
   .score-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
@@ -795,6 +809,9 @@
     grid-template-columns: 1fr 1fr;
     gap: 9px;
     margin-bottom: 12px;
+    flex-shrink: 0;
+    max-height: 62%;
+    overflow-y: auto;
   }
   .pz-options.compact-6 { gap: 7px; }
   .pz-options.hidden-opts { display: none; }
@@ -1404,10 +1421,11 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten) {
   const honbaEl = document.getElementById(id("honbaVal"));
   if (honbaEl) honbaEl.textContent = board.honba;
 
-  // Compact top-left 4-tile Dora Indicator strip (revealed markers + tile backs up to 4)
-  const markers = (board.dora_markers || []).slice(0, 4);
+  // Compact top-left Dora Indicator strip (4 slots normally, expands to 5 on 4-Kan rounds)
+  const markers = (board.dora_markers || []).slice(0, 5);
+  const doraSlots = Math.max(4, markers.length);
   let doraHtml = markers.map(m => tileHtmlForBoard(m, dt, "dora-sm", "", "", true)).join("");
-  for (let i = markers.length; i < 4; i++) {
+  for (let i = markers.length; i < doraSlots; i++) {
     doraHtml += `<div class="tile dora-sm back"></div>`;
   }
   document.getElementById(id("doraBox")).innerHTML = doraHtml;
@@ -1707,27 +1725,43 @@ function render() {
     return canPlay ? htmlTile.replace("<div ", `<div onmouseenter="previewUkeire('${pai}')" `) : htmlTile;
   }).join("");
 
-  // Render action buttons (win / riichi / call / pass)
+  // Render action buttons (win / riichi / call / pass), ordered so 跳过 is always last
   const bar = document.getElementById("actionBar");
   if (gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
+    bar.classList.remove("has-actions");
     bar.innerHTML = `<span style="font-size:12px;color:#7dd3fc;">⏳ 他家思考中...</span>`;
   } else if (nonDiscard.length === 0) {
+    bar.classList.remove("has-actions");
     bar.innerHTML = Object.keys(discardMap).length > 0
       ? `<span style="font-size:12px;color:#99c7b7;">轮到你切牌 —— 点击下方手牌</span>`
       : "";
   } else {
+    const kindOrder = {
+      tsumo: 0, ron: 0, riichi: 1, pon: 2, daiminkan: 3, ankan: 3, kakan: 3, chi: 4, kyushu: 5, pass: 99,
+    };
+    nonDiscard.sort((a, b) => (kindOrder[a.kind] ?? 50) - (kindOrder[b.kind] ?? 50));
+    const ponCount = nonDiscard.filter(a => a.kind === "pon").length;
+    const fmtCallTile = (p) => p && p.endsWith("r")
+      ? `<span style="color:#fde68a;">赤${p.slice(0, -1)}</span>`
+      : (Z_CN[p] || p || "");
+    const fmtConsume = (arr) => (arr || []).map(fmtCallTile).join("+");
+
+    bar.classList.add("has-actions");
     bar.innerHTML = nonDiscard.map(a => {
       let cls = "act-btn ", label = a.kind;
       if (a.kind === "tsumo") { cls += "win"; label = "🎉 自摸"; }
       else if (a.kind === "ron") { cls += "win"; label = "🔥 荣和"; }
       else if (a.kind === "riichi") { cls += "riichi"; label = "⚡ 立直"; }
-      else if (a.kind === "pon") { cls += "call"; label = `碰 ${a.tile}`; }
-      else if (a.kind === "chi") { cls += "call"; label = `吃 (${a.consume.join("+")})`; }
-      else if (a.kind === "ankan") { cls += "call"; label = `暗杠 ${a.consume[0] || ""}`; }
-      else if (a.kind === "kakan") { cls += "call"; label = `加杠 ${a.tile || ""}`; }
-      else if (a.kind === "daiminkan") { cls += "call"; label = `大明杠 ${a.tile || ""}`; }
+      else if (a.kind === "pon") {
+        cls += "call";
+        label = ponCount > 1 ? `碰 (${fmtConsume(a.consume)})` : `碰 ${fmtCallTile(a.tile)}`;
+      }
+      else if (a.kind === "chi") { cls += "call"; label = `吃 (${fmtConsume(a.consume)})`; }
+      else if (a.kind === "ankan") { cls += "call"; label = `暗杠 ${fmtCallTile(a.consume && a.consume[0])}`; }
+      else if (a.kind === "kakan") { cls += "call"; label = `加杠 ${fmtCallTile(a.tile)}`; }
+      else if (a.kind === "daiminkan") { cls += "call"; label = `大明杠 ${fmtCallTile(a.tile)}`; }
       else if (a.kind === "kyushu") { cls += "pass"; label = "九种九牌"; }
-      else if (a.kind === "pass") { cls += "pass"; label = "跳过"; }
+      else if (a.kind === "pass") { cls += "pass"; label = "跳过 (Esc)"; }
       return `<button class="${cls}" onclick="doAction(${a.idx})">${label}</button>`;
     }).join("");
   }
@@ -1746,13 +1780,13 @@ function render() {
     if (!r.is_ryukyoku) {
       for (const w of r.winners) {
         const who = w.is_tsumo ? `${w.actor_name} 自摸` : `${w.actor_name} 荣和 ${w.target_name}`;
-        const hHtml = w.hand.map(t => tileHtml(t, "md")).join("");
+        const hHtml = w.hand.map(t => tileHtml(t, "win-md")).join("");
         const mHtml = w.melds.map(m => `<div class="meld-group">${m.tiles.map(t => tileHtml(t, "sm")).join("")}</div>`).join("");
         body += `<div class="win-box">
           <div style="margin-bottom:8px;font-size:15px;"><b>${who}</b> <span class="delta-pos">+${w.delta}</span></div>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-            <div style="display:flex;gap:2px;">${hHtml}</div>
-            ${w.win_tile ? `<span style="color:#f5c542;font-size:12px;">和牌:</span>${tileHtml(w.win_tile, "md", "latest")}` : ""}
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <div style="display:flex;gap:2px;flex-wrap:wrap;">${hHtml}</div>
+            ${w.win_tile ? `<span style="color:#f5c542;font-size:12px;">和牌:</span>${tileHtml(w.win_tile, "win-md", "latest")}` : ""}
             <div class="melds-wrap">${mHtml}</div>
           </div>
         </div>`;
@@ -3031,6 +3065,16 @@ function answerPuzzle(letter) {
 }
 
 document.addEventListener("keydown", (e) => {
+  if (activeTab === "play") {
+    if (e.key === "Escape" && gState && !busy && !gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
+      const passAct = (gState.legal_actions || []).find(a => a.kind === "pass");
+      if (passAct) {
+        e.preventDefault();
+        doAction(passAct.idx);
+      }
+    }
+    return;
+  }
   if (activeTab !== "puzzle" || !pzData) return;
   const k = e.key.toUpperCase();
   if (!pzRevealed) {

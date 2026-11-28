@@ -389,8 +389,11 @@ class GameSession:
                             self.human_stats["tsumos"] += 1
                     elif target == self.human_seat and not is_tsumo:
                         self.human_stats["deal_ins"] += 1
-                    win_hand = sorted(list(snap["hands"][actor]), key=sort_tile_key)
+                    win_hand = list(snap["hands"][actor])
                     win_tile = snap["last_tile"]
+                    if is_tsumo and win_tile and win_tile in win_hand:
+                        win_hand.remove(win_tile)
+                    win_hand.sort(key=sort_tile_key)
                     winners_info.append({
                         "actor": (actor - self.human_seat) % 4,
                         "actor_name": self.names[actor],
@@ -587,8 +590,16 @@ class GameSession:
         human_hand = rot["human_hand"]
         legal_ui = []
         if not self.env.done() and self.pending_round_summary is None and h in self.obs_map:
+            seen_legal = set()
             for idx, act in enumerate(self.obs_map[h].legal_actions()):
-                legal_ui.append(action_to_ui(idx, act))
+                item = action_to_ui(idx, act)
+                if item["consume"]:
+                    item["consume"] = sorted(item["consume"], key=sort_tile_key)
+                dedup_key = (item["kind"], item["tile"], tuple(item["consume"]))
+                if dedup_key in seen_legal:
+                    continue
+                seen_legal.add(dedup_key)
+                legal_ui.append(item)
 
         hand_h = list(self.env.hands[h])
         shanten = int(riichienv.calculate_shanten(hand_h))
