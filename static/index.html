@@ -1122,6 +1122,7 @@
       <label>上家</label><select id="diff3"></select>
     </div>
     <button class="primary" onclick="startNewGame()">开新局</button>
+    <button class="import-btn" id="undoPlayBtn" onclick="undoPlayMove()" disabled title="回到本局上一步">↩️ 上一步</button>
   </div>
 
   <!-- Puzzle Mode Controls -->
@@ -1136,6 +1137,7 @@
       <button class="seg-btn active" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
       <button class="seg-btn" data-n="6" onclick="setPuzzleChoices(6)">6 选 2</button>
     </div>
+    <button class="import-btn" id="prevPzBtn" onclick="prevPuzzle()" disabled title="回到上一题">⬅️ 上一题</button>
     <button class="primary" id="genPuzzleBtn" onclick="loadPuzzle()">🎲 下一题</button>
     <button class="import-btn" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="直接带着本局面进入实战练习亲手打完">🀄 亲手打</button>
   </div>
@@ -1906,6 +1908,8 @@ function render() {
   }
 
   // Render right sidebar panels
+  const undoBtn = document.getElementById("undoPlayBtn");
+  if (undoBtn) undoBtn.disabled = busy || !gState.can_undo;
   renderHintPanel();
   renderLiveEvalPanel();
   renderUkeirePanel();
@@ -1973,6 +1977,7 @@ function render() {
       }
     }
     body += `<div class="modal-footer">
+      ${gState.can_undo ? `<button class="import-btn" style="padding:8px 16px;font-size:13.5px;" onclick="undoPlayMove()">↩️ 回到上一步</button>` : ""}
       <button class="primary" style="padding:8px 20px;font-size:14px;" onclick="nextRound()">${r.game_over ? "查看终局排名" : "继续下一局 →"}</button>
     </div>`;
     modalEl.innerHTML = body;
@@ -2074,6 +2079,26 @@ async function nextRound() {
   await afterStateUpdate();
 }
 
+async function undoPlayMove() {
+  if (busy || !gState || !gState.can_undo) return;
+  clearBotTimer();
+  busy = true;
+  try {
+    const res = await fetch("/api/undo", { method: "POST" });
+    if (!res.ok) {
+      showToast("本局暂无可撤销的操作");
+      return;
+    }
+    gState = await res.json();
+    showToast("↩️ 已回到上一步");
+  } catch (e) {
+    console.error(e);
+  } finally {
+    busy = false;
+  }
+  await afterStateUpdate();
+}
+
 async function startNewGame() {
   clearBotTimer();
   const mode = document.getElementById("modeSel").value;
@@ -2124,6 +2149,9 @@ let pzBestPick = null;
 let pzWorstPick = null;
 let pzRevealed = false;
 let pzLoading = false;
+const PZ_HISTORY_MAX = 20;
+let pzHistory = [];
+let pzHistIdx = -1;
 const PZ_STATS_KEY = "konten_dojo_pz_stats_v1";
 const RANK_MIN_PUZZLES = 10;
 const RANK_WINDOW_SIZE = 50;
@@ -2244,7 +2272,7 @@ function setPuzzleStage(st) {
   document.querySelectorAll("#stageGroup .seg-btn").forEach(b => {
     b.className = "seg-btn" + (b.dataset.stage === st ? " active amber" : "");
   });
-  loadPuzzle();
+  loadPuzzle(true);
 }
 
 function setPuzzleChoices(n) {
@@ -2253,7 +2281,7 @@ function setPuzzleChoices(n) {
     b.className = "seg-btn" + (parseInt(b.dataset.n, 10) === n ? " active" : "");
   });
   renderPuzzleStats();
-  loadPuzzle();
+  loadPuzzle(true);
 }
 
 let pzPollTimer = null;
@@ -2294,14 +2322,70 @@ function pollPuzzleAnalysis(puzzleId, attempt = 0) {
   }, 450);
 }
 
-async function loadPuzzle() {
+function syncCurrentPuzzleHistory() {
+  if (pzHistIdx >= 0 && pzHistIdx < pzHistory.length && pzData) {
+    pzHistory[pzHistIdx] = {
+      data: pzData,
+      bestPick: pzBestPick,
+      worstPick: pzWorstPick,
+      revealed: pzRevealed,
+    };
+  }
+}
+
+function pushPuzzleToHistory() {
+  if (!pzData) return;
+  if (pzHistIdx < pzHistory.length - 1) {
+    pzHistory = pzHistory.slice(0, pzHistIdx + 1);
+  }
+  pzHistory.push({
+    data: pzData,
+    bestPick: pzBestPick,
+    worstPick: pzWorstPick,
+    revealed: pzRevealed,
+  });
+  if (pzHistory.length > PZ_HISTORY_MAX) {
+    pzHistory.shift();
+  }
+  pzHistIdx = pzHistory.length - 1;
+}
+
+function restorePuzzleFromHistory(idx) {
+  if (idx < 0 || idx >= pzHistory.length) return;
+  stopPuzzlePoll();
+  pzHistIdx = idx;
+  const entry = pzHistory[idx];
+  pzData = entry.data;
+  pzBestPick = entry.bestPick;
+  pzWorstPick = entry.worstPick;
+  pzRevealed = entry.revealed;
+  renderPuzzle();
+  if (pzData && pzData.puzzle_id && pzData.analysis_status === "computing") {
+    pollPuzzleAnalysis(pzData.puzzle_id);
+  }
+}
+
+function prevPuzzle() {
+  if (pzLoading || pzHistIdx <= 0) return;
+  syncCurrentPuzzleHistory();
+  restorePuzzleFromHistory(pzHistIdx - 1);
+}
+
+async function loadPuzzle(forceNew = false) {
   if (pzLoading) return;
+  syncCurrentPuzzleHistory();
+  if (!forceNew && pzHistIdx >= 0 && pzHistIdx < pzHistory.length - 1) {
+    restorePuzzleFromHistory(pzHistIdx + 1);
+    return;
+  }
   stopPuzzlePoll();
   pzLoading = true;
   resetPuzzlePicks();
   const btn = document.getElementById("genPuzzleBtn");
   btn.textContent = "⏳ 生成中...";
   btn.disabled = true;
+  const prevBtn = document.getElementById("prevPzBtn");
+  if (prevBtn) prevBtn.disabled = true;
   const pill = document.getElementById("pzStepPill");
   if (pill) pill.className = "pz-step-pill";
   const optsEl = document.getElementById("pzOptions");
@@ -2315,6 +2399,7 @@ async function loadPuzzle() {
     });
     if (!res.ok) throw new Error(await res.text());
     pzData = await res.json();
+    pushPuzzleToHistory();
     renderPuzzle();
     if (pzData.puzzle_id && pzData.analysis_status === "computing") {
       pollPuzzleAnalysis(pzData.puzzle_id);
@@ -2326,6 +2411,7 @@ async function loadPuzzle() {
     pzLoading = false;
     btn.textContent = "🎲 下一题";
     btn.disabled = false;
+    if (prevBtn) prevBtn.disabled = pzHistIdx <= 0;
   }
 }
 
@@ -2613,6 +2699,9 @@ function renderPuzzle() {
   }
   const takeOverBtn = document.getElementById("takeOverPzBtn");
   if (takeOverBtn) takeOverBtn.disabled = !(pzData && pzData.replay);
+  const prevBtn = document.getElementById("prevPzBtn");
+  if (prevBtn) prevBtn.disabled = pzLoading || pzHistIdx <= 0;
+  syncCurrentPuzzleHistory();
 }
 
 function _formatRiverCompact(discards) {
@@ -2907,6 +2996,7 @@ async function importJsonFile(file) {
     }
 
     // Active tab is "puzzle" (一念之间)
+    syncCurrentPuzzleHistory();
     stopPuzzlePoll();
     if (Array.isArray(data.mortal_options) && data.mortal_options.length > 0) {
       const board = _boardFromImportedJson(data);
@@ -2964,6 +3054,7 @@ async function importJsonFile(file) {
         analysis: hasRestoredAnalysis ? restoredAnalysis : null,
       };
       resetPuzzlePicks();
+      pushPuzzleToHistory();
       renderPuzzle();
       showToast(`📂 已导入考题：${board.round_label} 第 ${pzData.turn} 巡`);
       return;
@@ -2980,6 +3071,7 @@ async function importJsonFile(file) {
       if (!res.ok) throw new Error(await res.text());
       pzData = await res.json();
       resetPuzzlePicks();
+      pushPuzzleToHistory();
       renderPuzzle();
       if (pzData.puzzle_id && pzData.analysis_status === "computing") {
         pollPuzzleAnalysis(pzData.puzzle_id);

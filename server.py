@@ -119,6 +119,7 @@ class GameSession:
         self._round_eval = self._make_empty_round_eval()
         self._human_match_eval = {"decisions": 0, "top1_hits": 0, "bad_moves": 0, "q_loss_sum": 0.0, "recent": []}
         self._match_eval = [{"play": [], "luck": []} for _ in range(4)]
+        self._undo_stack: List[dict] = []
 
         # Sync initial events (bots will step at 1s interval from frontend if not human's turn)
         self._sync_all_present()
@@ -310,27 +311,81 @@ class GameSession:
         self.obs_map = self.env.step(actions)
         self._step_id += 1
 
+    def _replay_steps_unlocked(self, steps: List[Dict[str, int]]):
+        total = len(steps)
+        for idx_s, sr in enumerate(steps):
+            if self.env.done():
+                break
+            actions = {}
+            for p_str, act_idx in sr.items():
+                p = int(p_str)
+                if p not in self.obs_map:
+                    raise HTTPException(status_code=400, detail=f"回放步骤 {idx_s} 座位不匹配")
+                la = self.obs_map[p].legal_actions()
+                if act_idx < 0 or act_idx >= len(la):
+                    raise HTTPException(status_code=400, detail=f"回放步骤 {idx_s} 动作序号越界")
+                actions[p] = la[act_idx]
+            self._step_env(actions)
+            self._sync_all_present(fast_only=(idx_s < total - 1))
+            self._process_new_log_events()
+            if self.pending_round_summary is not None and idx_s < total - 1:
+                self.pending_round_summary = None
+
     def replay_from_steps(self, steps: List[Dict[str, int]]):
         """Deterministically fast-forward this session to an exported exact turn."""
         with self.lock:
-            total = len(steps)
-            for idx_s, sr in enumerate(steps):
-                if self.env.done():
-                    break
-                actions = {}
-                for p_str, act_idx in sr.items():
-                    p = int(p_str)
-                    if p not in self.obs_map:
-                        raise HTTPException(status_code=400, detail=f"回放步骤 {idx_s} 座位不匹配")
-                    la = self.obs_map[p].legal_actions()
-                    if act_idx < 0 or act_idx >= len(la):
-                        raise HTTPException(status_code=400, detail=f"回放步骤 {idx_s} 动作序号越界")
-                    actions[p] = la[act_idx]
-                self._step_env(actions)
-                self._sync_all_present(fast_only=(idx_s < total - 1))
-                self._process_new_log_events()
-                if self.pending_round_summary is not None and idx_s < total - 1:
-                    self.pending_round_summary = None
+            self._replay_steps_unlocked(steps)
+            return self.get_ui_state()
+
+    def _push_undo_snapshot(self):
+        ev = self._round_eval
+        self._undo_stack.append({
+            "step_count": len(self.replay_steps),
+            "human_stats": dict(self.human_stats),
+            "round_flags": dict(self._round_flags),
+            "round_eval": {
+                "decisions": list(ev["decisions"]),
+                "top1_hits": list(ev["top1_hits"]),
+                "q_loss_sum": list(ev["q_loss_sum"]),
+                "human_worst": dict(ev["human_worst"]) if ev["human_worst"] else None,
+            },
+            "human_match_eval": {
+                **self._human_match_eval,
+                "recent": list(self._human_match_eval["recent"]),
+            },
+            "match_eval": [{"play": list(m["play"]), "luck": list(m["luck"])} for m in self._match_eval],
+        })
+
+    def undo_last_human_action(self):
+        """Rewind the current round back to the previous human decision point and roll back its eval."""
+        with self.lock:
+            if not self._undo_stack:
+                raise HTTPException(status_code=400, detail="本局暂无可撤销的操作")
+            snap = self._undo_stack.pop()
+            target_steps = list(self.replay_steps[: snap["step_count"]])
+
+            self.replay_steps = []
+            self.env = riichienv.RiichiEnv(game_mode=self.game_mode, seed=self.seed)
+            self.obs_map = self.env.reset()
+            self._step_id = 0
+            self._synced_step = [-1, -1, -1, -1]
+            self.states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
+            self.mjai_cursor = 0
+            self.kyoku_start_idx = 0
+            self.pending_round_summary = None
+            self.last_hint = None
+            self._sync_all_present(fast_only=bool(target_steps))
+            self._process_new_log_events()
+            if target_steps:
+                self._replay_steps_unlocked(target_steps)
+            self._sync_all_present(fast_only=False)
+
+            self.pending_round_summary = None
+            self.human_stats = snap["human_stats"]
+            self._round_flags = snap["round_flags"]
+            self._round_eval = snap["round_eval"]
+            self._human_match_eval = snap["human_match_eval"]
+            self._match_eval = snap["match_eval"]
             return self.get_ui_state()
 
     def _sync_player(self, p: int, obs, fast_only: bool = False):
@@ -528,6 +583,7 @@ class GameSession:
             if action_idx < 0 or action_idx >= len(legal_h):
                 raise HTTPException(status_code=400, detail="非法动作序号")
 
+            self._push_undo_snapshot()
             self.last_hint = None
             chosen_act = legal_h[action_idx]
             if len(legal_h) > 1:
@@ -560,6 +616,7 @@ class GameSession:
     def continue_next_round(self):
         with self.lock:
             self.pending_round_summary = None
+            self._undo_stack.clear()
             if self._needs_bot_step():
                 self._step_one_bot_unlocked()
             return self.get_ui_state()
@@ -752,6 +809,7 @@ class GameSession:
             "game_over": game_over_info,
             "hint": self.last_hint,
             "hidden_hands": extract_hidden_hands(self.env, h),
+            "can_undo": len(self._undo_stack) > 0,
             "auto_riichi_tsumogiri": self.auto_riichi_tsumogiri,
             "replay": {
                 "seed": self.seed,
@@ -830,6 +888,11 @@ def api_new_game(req: NewGameReq):
 @app.post("/api/action")
 def api_action(req: ActionReq):
     return get_session().apply_human_action(req.action_idx)
+
+
+@app.post("/api/undo")
+def api_undo():
+    return get_session().undo_last_human_action()
 
 
 @app.post("/api/step_bot")
