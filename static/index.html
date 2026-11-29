@@ -200,7 +200,6 @@
     --core-w: calc(var(--rtb-w) * 6 + 16px);
     --core-h: clamp(132px, 23cqh, 206px);
     --opp-w: clamp(19px, min(3.1cqw, 4.35cqh), 38px);
-    --dora-w: clamp(19px, min(2.45cqw, 3.45cqh), 29px);
     --side-inset: calc(var(--opp-w) * 2.0);
     --meld-edge: clamp(64px, min(7.2cqw, 9.6cqh), 92px);
     background: radial-gradient(ellipse at 50% 44%, #155340 0%, #0d392c 58%, #072219 100%);
@@ -219,10 +218,10 @@
     box-shadow: inset 0 0 70px rgba(0,0,0,0.45);
   }
 
-  /* Compact top-left 5-tile Dora Indicator box */
+  /* Compact top-left 5-tile Dora Indicator box (matched to opponent tile size & aligned with top hand) */
   .corner-dora {
     position: absolute;
-    top: clamp(12px, 1.8cqh, 20px);
+    top: calc(var(--pad-y) + var(--opp-w) * 0.5 - 5px);
     left: clamp(14px, 1.8cqw, 22px);
     z-index: 5;
     background: rgba(6, 20, 16, 0.86);
@@ -235,8 +234,8 @@
     box-shadow: 0 4px 12px rgba(0,0,0,0.35);
   }
   .tile.dora-sm {
-    width: var(--dora-w);
-    height: calc(var(--dora-w) * 1.36);
+    width: var(--opp-w);
+    height: calc(var(--opp-w) * 1.32);
     border-bottom-width: 2.5px;
     border-radius: 4px;
     padding: 1.5px;
@@ -268,7 +267,7 @@
   .opp-top-wrap::before {
     content: "";
     flex: 1 1 0;
-    min-width: calc(var(--dora-w) * 5 + 42px);
+    min-width: calc(var(--opp-w) * 5 + 34px);
   }
   .opp-top-center {
     display: flex;
