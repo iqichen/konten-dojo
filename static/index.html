@@ -158,11 +158,11 @@
     overflow: hidden;
   }
 
-  /* Tile-back color switcher in top-right corner of table */
+  /* Tile-back color switcher in bottom-left corner of table */
   .corner-back {
     position: absolute;
-    top: clamp(8px, 1.2cqh, 12px);
-    right: clamp(10px, 1.2cqw, 14px);
+    bottom: clamp(10px, 1.4cqh, 16px);
+    left: clamp(14px, 1.8cqw, 22px);
     z-index: 5;
     display: inline-flex;
     align-items: center;
@@ -170,12 +170,12 @@
     background: rgba(6, 20, 16, 0.86);
     border: 1px solid rgba(255,255,255,0.16);
     border-radius: 99px;
-    padding: 4px 9px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+    padding: 3px 8px;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.32);
   }
-  .back-picker-lbl { font-size: 11px; color: #8fb8aa; margin-right: 1px; }
+  .back-picker-lbl { font-size: 10.5px; color: #8fb8aa; margin-right: 1px; }
   .back-dot {
-    width: 14px; height: 14px; border-radius: 50%;
+    width: 13px; height: 13px; border-radius: 50%;
     padding: 0; border: 1.5px solid rgba(255,255,255,0.38);
     cursor: pointer; transition: transform 0.12s, box-shadow 0.12s;
   }
@@ -187,12 +187,26 @@
   .back-dot.c-blue   { background: linear-gradient(135deg, #2e77c2, #123462); }
   .back-dot.c-black  { background: linear-gradient(135deg, #2d313a, #0d0f13); border-color: #d4a63e; }
 
-  /* Table felt (Wide-optimized Tenhou 2D Arena) */
+  /* Table felt (Wide-optimized Tenhou 2D Arena — single unified container coordinate system) */
   .table-wrap {
+    --pad-x: clamp(10px, 1.2cqw, 16px);
+    --pad-y: clamp(6px, 0.9cqh, 10px);
+    --lg-w: clamp(30px, min(5.9cqw, 8.2cqh), 70px);
+    --sm-w: clamp(22px, min(3.1cqw, 4.3cqh), 38px);
+    --rtb-w: clamp(26px, min(3.55cqw, 4.75cqh), 41px);
+    --rtb-h: calc(var(--rtb-w) * 1.355);
+    --rlr-w: clamp(24px, min(3.35cqw, 4.55cqh), 39px);
+    --rlr-h: calc(var(--rlr-w) * 1.355);
+    --core-w: calc(var(--rtb-w) * 6 + 16px);
+    --core-h: clamp(138px, 24cqh, 206px);
+    --opp-w: clamp(19px, min(3.1cqw, 4.35cqh), 38px);
+    --dora-w: clamp(19px, min(2.45cqw, 3.45cqh), 29px);
+    --side-inset: calc(var(--opp-w) * 1.5);
+    --meld-edge: clamp(64px, min(7.2cqw, 9.6cqh), 92px);
     background: radial-gradient(ellipse at 50% 44%, #155340 0%, #0d392c 58%, #072219 100%);
     border: 1.5px solid rgba(245, 197, 66, 0.28);
     border-radius: 14px;
-    padding: clamp(6px, 0.9cqh, 10px) clamp(10px, 1.2cqw, 16px);
+    padding: var(--pad-y) var(--pad-x);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -202,32 +216,22 @@
     overflow: hidden;
     position: relative;
     container-type: size;
-    --lg-w: clamp(30px, min(6.0cqw, 8.6cqh), 71px);
-    --sm-w: clamp(22px, min(3.1cqw, 4.4cqh), 38px);
-    --rtb-w: clamp(28px, min(3.75cqw, 5.1cqh), 42px);
-    --rtb-h: calc(var(--rtb-w) * 1.355);
-    --rlr-w: clamp(26px, min(3.55cqw, 4.9cqh), 40px);
-    --rlr-h: calc(var(--rlr-w) * 1.355);
-    --core-w: calc(var(--rtb-w) * 6 + 16px);
-    --core-h: clamp(150px, 25.5cqh, 212px);
-    --opp-w: clamp(20px, min(3.3cqw, 4.7cqh), 40px);
-    --dora-w: clamp(24px, min(3.0cqw, 4.2cqh), 36px);
     box-shadow: inset 0 0 70px rgba(0,0,0,0.45);
   }
 
-  /* Compact top-left 4-tile Dora Indicator box */
+  /* Compact top-left 5-tile Dora Indicator box */
   .corner-dora {
     position: absolute;
-    top: clamp(8px, 1.2cqh, 12px);
-    left: clamp(10px, 1.2cqw, 14px);
+    top: clamp(12px, 1.8cqh, 20px);
+    left: clamp(14px, 1.8cqw, 22px);
     z-index: 5;
     background: rgba(6, 20, 16, 0.86);
     border: 1px solid rgba(245, 197, 66, 0.36);
     border-radius: 9px;
-    padding: 5px 7px;
+    padding: 4px 6px;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     box-shadow: 0 4px 12px rgba(0,0,0,0.35);
   }
   .tile.dora-sm {
@@ -238,7 +242,7 @@
     padding: 1.5px;
   }
 
-  /* Tenhou Wide Arena */
+  /* Tenhou Wide Arena (holds centered square-core + 4 rivers) */
   .arena {
     flex: 1;
     min-height: 0;
@@ -249,43 +253,62 @@
     width: 100%;
   }
 
-  /* Opponent outer wraps */
+  /* Opponent outer wraps (anchored directly to .table-wrap for 4-way exact symmetry across all zoom levels) */
   .opp-top-wrap {
     position: absolute;
-    top: clamp(4px, 0.9cqh, 10px);
-    left: 50%;
-    transform: translateX(-50%);
+    top: clamp(1px, 0.25cqh, 3px);
+    left: var(--pad-x);
+    right: var(--pad-x);
     display: flex;
     flex-wrap: nowrap;
-    align-items: center;
-    gap: 8px;
+    align-items: flex-start;
     z-index: 3;
-    max-width: calc(100% - 280px);
+    pointer-events: none;
+  }
+  .opp-top-wrap::before {
+    content: "";
+    flex: 1 1 0;
+    min-width: calc(var(--dora-w) * 5 + 42px);
+  }
+  .opp-top-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
   }
   .opp-top-hand { display: flex; gap: 2px; align-items: center; flex-shrink: 0; }
-
-  .opp-left-wrap {
-    position: absolute;
-    left: clamp(12px, 3.2cqw, 38px);
-    top: 50%;
-    transform: translateY(-50%);
-    display: flex;
-    flex-direction: column;
+  .opp-top-wrap .melds-wrap {
+    flex: 1 1 0;
+    min-width: max-content;
+    justify-content: flex-end;
     align-items: flex-start;
-    gap: 5px;
-    z-index: 3;
+    padding-right: calc(var(--side-inset) + var(--opp-w) * 1.34 + 14px);
   }
+  .opp-top-wrap .melds-wrap:not(:empty) { padding-left: var(--opp-w); }
+
+  .opp-left-wrap,
   .opp-right-wrap {
     position: absolute;
-    right: clamp(12px, 3.2cqw, 38px);
-    top: 50%;
-    transform: translateY(-50%);
+    top: calc(var(--meld-edge) - var(--opp-w) * 0.5);
+    bottom: calc(var(--meld-edge) + var(--opp-w) * 0.5);
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
-    gap: 5px;
     z-index: 3;
+    pointer-events: none;
   }
+  .opp-left-wrap  { left: var(--side-inset); align-items: flex-start; }
+  .opp-right-wrap { right: var(--side-inset); align-items: flex-end; }
+  .opp-left-wrap::before,
+  .opp-right-wrap::after { content: ""; flex: 1 1 0; min-height: 0; }
+  .opp-side-center {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .opp-left-wrap .opp-side-center  { align-items: flex-start; }
+  .opp-right-wrap .opp-side-center { align-items: flex-end; }
   .opp-side-hand { display: flex; flex-direction: column; gap: 2px; }
 
   .seat-chip {
@@ -293,7 +316,7 @@
     border: 1px solid rgba(255,255,255,0.16);
     border-radius: 6px;
     padding: 2px 9px;
-    font-size: clamp(10.5px, 1.05cqw, 12.5px);
+    font-size: clamp(10px, 1.0cqw, 12.5px);
     font-weight: 700;
     color: #bfe0d3;
     white-space: nowrap;
@@ -308,10 +331,14 @@
     color: #bae6fd;
   }
 
-  /* Side melds (clean tiles directly on felt, outer-edge aligned, safe for 3-4 melds) */
-  .side-melds { display: flex; flex-direction: column; gap: clamp(3px, 0.7cqh, 7px); }
-  .opp-left-wrap .side-melds, .opp-left-wrap .meld-col { align-items: flex-start; }
-  .opp-right-wrap .side-melds, .opp-right-wrap .meld-col { align-items: flex-end; }
+  /* Side melds (symmetric 3-slot flex: 1-tile min gap, bottom-left for 上家, top-right for 下家) */
+  .side-melds { display: flex; flex-direction: column; gap: clamp(3px, 0.7cqh, 7px); flex: 1 1 0; min-height: max-content; }
+  .opp-left-wrap .side-melds  { align-items: flex-start; justify-content: flex-end; }
+  .opp-left-wrap .meld-col    { align-items: flex-start; }
+  .opp-right-wrap .side-melds { align-items: flex-end; justify-content: flex-start; }
+  .opp-right-wrap .meld-col   { align-items: flex-end; }
+  .opp-left-wrap .side-melds:not(:empty)  { padding-top: calc(var(--opp-w) * 0.84); }
+  .opp-right-wrap .side-melds:not(:empty) { padding-bottom: calc(var(--opp-w) * 0.84); }
   .meld-col {
     display: flex; flex-direction: column; gap: 2px;
   }
@@ -635,15 +662,17 @@
   .hand-wrap {
     display: flex;
     align-items: flex-end;
-    gap: clamp(6px, 0.9cqw, 12px);
     flex-wrap: nowrap;
     justify-content: center;
+    width: 100%;
     max-width: 100%;
   }
+  .hand-wrap::before { content: ""; flex: 1 1 0; min-width: 0; }
   .hand-tiles {
     display: flex;
     align-items: flex-end;
     gap: clamp(1.5px, 0.25cqw, 3px);
+    flex-shrink: 0;
   }
   .tile.lg.playable { cursor: pointer; }
   .tile.lg.playable:hover {
@@ -658,6 +687,8 @@
   }
 
   .melds-wrap { display: flex; gap: 8px; flex-wrap: nowrap; align-items: flex-end; flex-shrink: 0; }
+  .hand-wrap .melds-wrap { flex: 1 1 0; min-width: max-content; justify-content: flex-end; }
+  .hand-wrap .melds-wrap:not(:empty) { padding-left: clamp(14px, 1.8cqw, 24px); }
   .meld-group {
     display: inline-flex; gap: 1.5px; align-items: flex-end; flex-shrink: 0;
   }
@@ -1155,33 +1186,35 @@
 
 <div class="main" id="playView">
   <div class="table-wrap">
-    <!-- Top-left compact 4-tile Dora Indicator box -->
-    <div class="corner-dora" id="doraBox" title="宝牌指示牌（共4枚槽位）"></div>
+    <!-- Top-left 5-tile Dora Indicator box & Bottom-left tile-back picker -->
+    <div class="corner-dora" id="doraBox" title="宝牌指示牌（共5枚槽位）"></div>
     <div class="corner-back" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）"></div>
 
-    <!-- Wide Tenhou 2D Arena -->
-    <div class="arena">
-      <!-- Opposite (Seat 2) -->
-      <div class="opp-top-wrap">
+    <!-- Opposite (Seat 2), Left (Seat 3), Right (Seat 1) anchored to .table-wrap -->
+    <div class="opp-top-wrap">
+      <div class="opp-top-center">
         <div id="oppBacks2" class="opp-top-hand"></div>
-        <div id="melds2" class="melds-wrap"></div>
         <div id="seatInfo2"></div>
       </div>
-
-      <!-- Left (Seat 3: 上家) -->
-      <div class="opp-left-wrap">
+      <div id="melds2" class="melds-wrap"></div>
+    </div>
+    <div class="opp-left-wrap">
+      <div class="opp-side-center">
         <div id="seatInfo3"></div>
         <div id="oppBacks3" class="opp-side-hand"></div>
-        <div id="melds3" class="side-melds"></div>
       </div>
-
-      <!-- Right (Seat 1: 下家) -->
-      <div class="opp-right-wrap">
-        <div id="melds1" class="side-melds"></div>
+      <div id="melds3" class="side-melds"></div>
+    </div>
+    <div class="opp-right-wrap">
+      <div id="melds1" class="side-melds"></div>
+      <div class="opp-side-center">
         <div id="oppBacks1" class="opp-side-hand"></div>
         <div id="seatInfo1"></div>
       </div>
+    </div>
 
+    <!-- Wide Tenhou 2D Arena -->
+    <div class="arena">
       <!-- Wide Center Box + 4 Flush 6-per-Row Rivers -->
       <div class="square-core">
         <div class="center-box">
@@ -1261,33 +1294,35 @@
 <!-- 一念之间 (Decision Training View) -->
 <div class="main" id="puzzleView" style="display:none;">
   <div class="table-wrap">
-    <!-- Top-left compact 4-tile Dora Indicator box -->
-    <div class="corner-dora" id="pzDoraBox" title="宝牌指示牌（共4枚槽位）"></div>
+    <!-- Top-left 5-tile Dora Indicator box & Bottom-left tile-back picker -->
+    <div class="corner-dora" id="pzDoraBox" title="宝牌指示牌（共5枚槽位）"></div>
     <div class="corner-back" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）"></div>
 
-    <!-- Wide Tenhou 2D Arena -->
-    <div class="arena">
-      <!-- Opposite (Seat 2) -->
-      <div class="opp-top-wrap">
+    <!-- Opposite (Seat 2), Left (Seat 3), Right (Seat 1) anchored to .table-wrap -->
+    <div class="opp-top-wrap">
+      <div class="opp-top-center">
         <div id="pzOppBacks2" class="opp-top-hand"></div>
-        <div id="pzMelds2" class="melds-wrap"></div>
         <div id="pzSeatInfo2"></div>
       </div>
-
-      <!-- Left (Seat 3: 上家) -->
-      <div class="opp-left-wrap">
+      <div id="pzMelds2" class="melds-wrap"></div>
+    </div>
+    <div class="opp-left-wrap">
+      <div class="opp-side-center">
         <div id="pzSeatInfo3"></div>
         <div id="pzOppBacks3" class="opp-side-hand"></div>
-        <div id="pzMelds3" class="side-melds"></div>
       </div>
-
-      <!-- Right (Seat 1: 下家) -->
-      <div class="opp-right-wrap">
-        <div id="pzMelds1" class="side-melds"></div>
+      <div id="pzMelds3" class="side-melds"></div>
+    </div>
+    <div class="opp-right-wrap">
+      <div id="pzMelds1" class="side-melds"></div>
+      <div class="opp-side-center">
         <div id="pzOppBacks1" class="opp-side-hand"></div>
         <div id="pzSeatInfo1"></div>
       </div>
+    </div>
 
+    <!-- Wide Tenhou 2D Arena -->
+    <div class="arena">
       <!-- Wide Center Box + 4 Flush 6-per-Row Rivers -->
       <div class="square-core">
         <div class="center-box">
@@ -1460,11 +1495,10 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten) {
   const honbaEl = document.getElementById(id("honbaVal"));
   if (honbaEl) honbaEl.textContent = board.honba;
 
-  // Compact top-left Dora Indicator strip (4 slots normally, expands to 5 on 4-Kan rounds)
+  // Compact top-left Dora Indicator strip (standard 5 slots: 1 initial + up to 4 Kan)
   const markers = (board.dora_markers || []).slice(0, 5);
-  const doraSlots = Math.max(4, markers.length);
   let doraHtml = markers.map(m => tileHtmlForBoard(m, dt, "dora-sm", "", "", true)).join("");
-  for (let i = markers.length; i < doraSlots; i++) {
+  for (let i = markers.length; i < 5; i++) {
     doraHtml += `<div class="tile dora-sm back"></div>`;
   }
   document.getElementById(id("doraBox")).innerHTML = doraHtml;

@@ -140,7 +140,7 @@ class GameSession:
             seat = (h + i + 1) % 4
             d = diffs[i] if i < len(diffs) and diffs[i] in DIFFICULTY_PRESETS else "saint"
             self.difficulties[seat] = d
-            self.names[seat] = f"Mortal·{DIFFICULTY_PRESETS[d]['short']} ({pos_names[i]})"
+            self.names[seat] = f"{DIFFICULTY_PRESETS[d]['short']} ({pos_names[i]})"
 
     @staticmethod
     def _make_empty_round_eval():
