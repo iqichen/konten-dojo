@@ -283,9 +283,11 @@
     min-width: max-content;
     justify-content: flex-end;
     align-items: flex-start;
-    padding-right: calc(var(--side-inset) + var(--opp-w) * 1.34 + 14px);
   }
   .opp-top-wrap .melds-wrap:not(:empty) { padding-left: var(--opp-w); }
+  .opp-top-wrap .melds-wrap .meld-group:last-child {
+    margin-right: calc(var(--side-inset) + var(--opp-w) * 1.34 + 14px);
+  }
 
   .opp-left-wrap,
   .opp-right-wrap {
