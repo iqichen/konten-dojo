@@ -158,20 +158,24 @@
     overflow: hidden;
   }
 
-  /* Tile-back color switcher in topbar */
-  .back-picker {
+  /* Tile-back color switcher in top-right corner of table */
+  .corner-back {
+    position: absolute;
+    top: clamp(8px, 1.2cqh, 12px);
+    right: clamp(10px, 1.2cqw, 14px);
+    z-index: 5;
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    background: #0a1713;
-    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(6, 20, 16, 0.86);
+    border: 1px solid rgba(255,255,255,0.16);
     border-radius: 99px;
-    padding: 3px 8px;
-    flex-shrink: 0;
+    padding: 4px 9px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.35);
   }
   .back-picker-lbl { font-size: 11px; color: #8fb8aa; margin-right: 1px; }
   .back-dot {
-    width: 15px; height: 15px; border-radius: 50%;
+    width: 14px; height: 14px; border-radius: 50%;
     padding: 0; border: 1.5px solid rgba(255,255,255,0.38);
     cursor: pointer; transition: transform 0.12s, box-shadow 0.12s;
   }
@@ -249,14 +253,14 @@
   .opp-top-wrap {
     position: absolute;
     top: clamp(4px, 0.9cqh, 10px);
-    left: calc(50% + 42px);
+    left: 50%;
     transform: translateX(-50%);
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
     gap: 8px;
     z-index: 3;
-    max-width: calc(100% - 190px);
+    max-width: calc(100% - 280px);
   }
   .opp-top-hand { display: flex; gap: 2px; align-items: center; flex-shrink: 0; }
 
@@ -1144,14 +1148,6 @@
 
   <div class="spacer"></div>
   <div class="io-group">
-    <div class="back-picker" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）">
-      <span class="back-picker-lbl">牌背</span>
-      <button class="back-dot c-red" data-back="red" onclick="setTileBack('red')" title="朱红"></button>
-      <button class="back-dot c-green" data-back="green" onclick="setTileBack('green')" title="翡翠绿"></button>
-      <button class="back-dot c-amber" data-back="amber" onclick="setTileBack('amber')" title="琥珀黄"></button>
-      <button class="back-dot c-blue" data-back="blue" onclick="setTileBack('blue')" title="宝蓝"></button>
-      <button class="back-dot c-black" data-back="black" onclick="setTileBack('black')" title="黑金"></button>
-    </div>
     <button class="export-btn" onclick="exportCurrentJson()">📥 导出牌局</button>
     <button class="import-btn" onclick="triggerImportJson()">📂 导入牌局</button>
   </div>
@@ -1161,6 +1157,7 @@
   <div class="table-wrap">
     <!-- Top-left compact 4-tile Dora Indicator box -->
     <div class="corner-dora" id="doraBox" title="宝牌指示牌（共4枚槽位）"></div>
+    <div class="corner-back" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）"></div>
 
     <!-- Wide Tenhou 2D Arena -->
     <div class="arena">
@@ -1266,6 +1263,7 @@
   <div class="table-wrap">
     <!-- Top-left compact 4-tile Dora Indicator box -->
     <div class="corner-dora" id="pzDoraBox" title="宝牌指示牌（共4枚槽位）"></div>
+    <div class="corner-back" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）"></div>
 
     <!-- Wide Tenhou 2D Arena -->
     <div class="arena">
@@ -1440,6 +1438,12 @@ function setTileBack(color) {
   });
 }
 function initTileBack() {
+  const dots = [
+    ["red", "朱红"], ["green", "翡翠绿"], ["amber", "琥珀黄"], ["blue", "宝蓝"], ["black", "黑金"],
+  ].map(([c, t]) => `<button class="back-dot c-${c}" data-back="${c}" onclick="setTileBack('${c}')" title="${t}"></button>`).join("");
+  document.querySelectorAll(".corner-back").forEach(el => {
+    el.innerHTML = `<span class="back-picker-lbl">牌背</span>${dots}`;
+  });
   let saved = "red";
   try { saved = localStorage.getItem(TILE_BACK_KEY) || "red"; } catch (_) {}
   setTileBack(saved);
