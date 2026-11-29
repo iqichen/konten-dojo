@@ -193,15 +193,15 @@
     --pad-y: clamp(6px, 0.9cqh, 10px);
     --lg-w: clamp(30px, min(5.9cqw, 8.2cqh), 70px);
     --sm-w: clamp(22px, min(3.1cqw, 4.3cqh), 38px);
-    --rtb-w: clamp(26px, min(3.55cqw, 4.75cqh), 41px);
+    --rtb-w: clamp(25px, min(3.55cqw, 4.5cqh), 41px);
     --rtb-h: calc(var(--rtb-w) * 1.355);
     --rlr-w: clamp(24px, min(3.35cqw, 4.55cqh), 39px);
     --rlr-h: calc(var(--rlr-w) * 1.355);
     --core-w: calc(var(--rtb-w) * 6 + 16px);
-    --core-h: clamp(138px, 24cqh, 206px);
+    --core-h: clamp(132px, 23cqh, 206px);
     --opp-w: clamp(19px, min(3.1cqw, 4.35cqh), 38px);
     --dora-w: clamp(19px, min(2.45cqw, 3.45cqh), 29px);
-    --side-inset: calc(var(--opp-w) * 1.5);
+    --side-inset: calc(var(--opp-w) * 2.0);
     --meld-edge: clamp(64px, min(7.2cqw, 9.6cqh), 92px);
     background: radial-gradient(ellipse at 50% 44%, #155340 0%, #0d392c 58%, #072219 100%);
     border: 1.5px solid rgba(245, 197, 66, 0.28);
@@ -256,7 +256,7 @@
   /* Opponent outer wraps (anchored directly to .table-wrap for 4-way exact symmetry across all zoom levels) */
   .opp-top-wrap {
     position: absolute;
-    top: clamp(1px, 0.25cqh, 3px);
+    top: calc(var(--pad-y) + var(--opp-w) * 0.5);
     left: var(--pad-x);
     right: var(--pad-x);
     display: flex;
@@ -290,8 +290,8 @@
   .opp-left-wrap,
   .opp-right-wrap {
     position: absolute;
-    top: calc(var(--meld-edge) - var(--opp-w) * 0.5);
-    bottom: calc(var(--meld-edge) + var(--opp-w) * 0.5);
+    top: calc(var(--meld-edge) + var(--opp-w) * 0.5);
+    bottom: var(--meld-edge);
     display: flex;
     flex-direction: column;
     z-index: 3;
@@ -393,7 +393,7 @@
     position: relative;
     width: var(--core-w);
     height: var(--core-h);
-    margin-top: calc(var(--opp-w) * 1.35 + 8px);
+    margin-top: calc(var(--opp-w) * 2.1 + 12px);
     flex-shrink: 0;
   }
   .center-box {
