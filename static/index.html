@@ -92,14 +92,6 @@
     background-clip: text;
     filter: drop-shadow(0 1px 2px rgba(0,0,0,0.55));
   }
-  .brand-sub {
-    font-size: 8.5px;
-    font-weight: 700;
-    letter-spacing: 2.3px;
-    color: #8ab8a6;
-    margin-top: 3px;
-    text-transform: uppercase;
-  }
   .brand-sep {
     width: 1px;
     height: 26px;
@@ -552,14 +544,26 @@
     background: linear-gradient(180deg, #fffdf0 0%, #fef0c7 100%);
     box-shadow: inset 0 0 0 2px #eab308, 0 0 12px rgba(234, 179, 8, 0.72);
   }
-  .tile.tsumogiri { filter: brightness(0.86) saturate(0.86); }
+  .tile.tsumogiri { background: #b4bebc; border-color: #9ba5a3; border-bottom-color: #848e8c; }
+  .tile.tsumogiri img { filter: brightness(0.76) saturate(0.74); }
+  .tile.same-hi {
+    outline: 2px solid var(--cyan);
+    outline-offset: -1px;
+    z-index: 6;
+  }
   .tile.riichi-tile {
     transform: rotate(90deg);
     margin: 0 clamp(6px, 0.8cqw, 10px);
     border-color: #ef4444;
   }
   .tile.latest { outline: 2px solid var(--cyan); z-index: 2; }
-  .tile.called-away { opacity: 0.3; }
+  .tile.called-away {
+    background: rgba(245, 239, 224, 0.28);
+    border-color: rgba(210, 198, 174, 0.32);
+    border-bottom-color: rgba(181, 166, 138, 0.32);
+    box-shadow: none;
+  }
+  .tile.called-away img { opacity: 0.30; }
 
   /* Pattern E (素面双菱暗印) + 5 Switchable Colors (红/绿/黄/蓝/黑) */
   .tile.back {
@@ -1455,7 +1459,29 @@ function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", 
   if (isDora) cls += "dora ";
   cls += extraCls;
   const clickAttr = onClickJs ? `onclick="${onClickJs}"` : "";
-  return `<div class="${cls}" ${clickAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
+  return `<div class="${cls}" data-tile-key="${d}" ${clickAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
+}
+
+function initHandHoverHighlight(handId, viewId) {
+  const handEl = document.getElementById(handId);
+  const viewEl = document.getElementById(viewId);
+  if (!handEl || !viewEl) return;
+  let activeTile = null;
+  const clear = () => {
+    activeTile = null;
+    viewEl.querySelectorAll(".tile.same-hi").forEach(el => el.classList.remove("same-hi"));
+  };
+  handEl.addEventListener("mouseover", (e) => {
+    const tile = e.target.closest(".tile[data-tile-key]");
+    if (!tile || !handEl.contains(tile) || tile === activeTile) return;
+    clear();
+    activeTile = tile;
+    const key = tile.dataset.tileKey;
+    viewEl.querySelectorAll(
+      `.river-box .tile[data-tile-key="${key}"], .melds-wrap .tile[data-tile-key="${key}"], .side-melds .tile[data-tile-key="${key}"], .corner-dora .tile[data-tile-key="${key}"]`
+    ).forEach(el => el.classList.add("same-hi"));
+  });
+  handEl.addEventListener("mouseleave", clear);
 }
 
 function tileHtml(pai, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
@@ -1567,7 +1593,6 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten) {
       if (d.tsumogiri) ex += "tsumogiri ";
       if (d.riichi) ex += "riichi-tile ";
       if (d.called) ex += "called-away ";
-      if (s === board.last_actor && i === discs.length - 1 && !d.called) ex += "latest ";
       rows[rIdx].push(tileHtmlForBoard(d.pai, dt, rSize, ex));
     }
     document.getElementById(id("river") + s).innerHTML = rows.map(r => `<div class="river-row">${r.join("")}</div>`).join("");
@@ -3237,6 +3262,8 @@ document.addEventListener("keydown", (e) => {
 
 initTileBack();
 initSelectors();
+initHandHoverHighlight("humanHand", "playView");
+initHandHoverHighlight("pzHumanHand", "puzzleView");
 fetchState();
 switchTab("puzzle");
 </script>

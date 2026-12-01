@@ -239,6 +239,62 @@ class PuzzleBank:
         sub = all_cands[:num_choices]
         return cls._matches_q_window([c["q"] for c in sub], [c["prob"] for c in sub], num_choices)
 
+    @staticmethod
+    def _sample_kyoku_init() -> dict:
+        """Sample realistic Hanchan round conditions (Scheme A):
+        40% East 1-4 (flat/small spread) | 45% South 1-3 (mid/large spread) | 15% South 4 All-Last.
+        """
+        r = random.random()
+        honba = random.choices([0, 1, 2], weights=[68, 24, 8])[0]
+        kyotaku = random.choices([0, 1, 2], weights=[76, 18, 6])[0]
+        total = 100000 - kyotaku * 1000
+
+        def _rebalance(raw: List[int], lo: int, hi: int) -> List[int]:
+            scores = [max(lo, min(hi, int(round(x / 100.0)) * 100)) for x in raw]
+            diff = total - sum(scores)
+            step = 100 if diff > 0 else -100
+            for _ in range(abs(diff) // 100):
+                idx = random.randrange(4)
+                if lo <= scores[idx] + step <= hi:
+                    scores[idx] += step
+                else:
+                    for k in range(4):
+                        if lo <= scores[k] + step <= hi:
+                            scores[k] += step
+                            break
+            return scores
+
+        if r < 0.40:
+            round_wind = 0
+            oya = random.choices([0, 1, 2, 3], weights=[35, 25, 20, 20])[0]
+            if oya == 0 and random.random() < 0.55:
+                return {"round_wind": 0, "oya": 0, "scores": [25000, 25000, 25000, 25000], "honba": 0, "kyotaku": 0}
+            std_pts = 5000 if oya <= 1 else 7200
+            scores = _rebalance([random.gauss(25000, std_pts) for _ in range(4)], 12000, 44000)
+        elif r < 0.85:
+            round_wind = 1
+            oya = random.choice([0, 1, 2])
+            scores = _rebalance([random.gauss(25000, 9500) for _ in range(4)], 6000, 52000)
+        else:
+            round_wind = 1
+            oya = 3
+            tpl = random.choice([
+                [28500, 26500, 23500, 21500],
+                [36000, 33500, 18500, 12000],
+                [42000, 23500, 18500, 16000],
+                [38000, 28000, 21000, 13000],
+            ])
+            random.shuffle(tpl)
+            scores = _rebalance([a + random.gauss(0, 1400) for a in tpl], 4000, 60000)
+
+        return {
+            "round_wind": round_wind,
+            "oya": oya,
+            "scores": scores,
+            "honba": honba,
+            "kyotaku": kyotaku,
+        }
+
     def _rollout_batch_rounds(
         self,
         target_stage: Optional[str] = None,
@@ -256,10 +312,12 @@ class PuzzleBank:
         rounds = []
         for _ in range(n_rounds):
             seed = random.randint(1, 2147483647)
+            init_st = self._sample_kyoku_init()
             env = riichienv.RiichiEnv(game_mode=game_mode, seed=seed)
-            obs_map = env.reset()
+            obs_map = env.reset(**init_st)
             rounds.append({
                 "seed": seed,
+                "init_state": init_st,
                 "env": env,
                 "obs_map": obs_map,
                 "states": [V4PlayerState(i, quick_eval=True) for i in range(4)],
@@ -354,6 +412,7 @@ class PuzzleBank:
                                     "game_mode": game_mode,
                                     "difficulties": ["saint", "saint", "saint"],
                                     "pov_seat": p,
+                                    "init_state": r["init_state"],
                                     "steps": list(r["replay_steps"]),
                                 },
                             },
@@ -574,11 +633,14 @@ class PuzzleBank:
         steps: List[Dict[str, int]],
         difficulties: Optional[List[str]] = None,
         max_choices: int = 4,
+        init_state: Optional[dict] = None,
     ) -> dict:
         """Convert ANY live-game replay snapshot into an interactive 一念之间 puzzle with rollout analysis."""
         self.start_worker()
         pov = int(pov_seat) % 4
-        env, obs_map, states, kyoku_start = replay_env_to_steps(seed, game_mode, steps, encode_seat=pov)
+        env, obs_map, states, kyoku_start = replay_env_to_steps(
+            seed, game_mode, steps, encode_seat=pov, init_state=init_state
+        )
         if env.done() or pov not in obs_map:
             raise ValueError("该局面当前不是可操作回合，无法转为一念之间题目")
 
@@ -602,6 +664,7 @@ class PuzzleBank:
             "game_mode": game_mode,
             "difficulties": difficulties or ["saint", "saint", "saint"],
             "pov_seat": pov,
+            "init_state": init_state,
             "steps": list(steps),
         }
         pz_obj, job_meta = self._finalize_puzzle_obj(

@@ -93,6 +93,7 @@ class GameSession:
         auto_riichi_tsumogiri: bool = True,
         seed: Optional[int] = None,
         human_seat: int = 0,
+        init_state: Optional[dict] = None,
     ):
         self.lock = threading.Lock()
         self.model = MortalModel.get()
@@ -104,9 +105,19 @@ class GameSession:
         self._apply_difficulties_unlocked(diffs)
         self.auto_riichi_tsumogiri = auto_riichi_tsumogiri
         self.seed = int(seed) if seed is not None else random.randint(1, 2147483647)
+        self.init_state = dict(init_state) if init_state else None
+        self.human_stats = {"rounds": 0, "wins": 0, "tsumos": 0, "deal_ins": 0, "riichis": 0, "calls": 0}
+        self._round_flags = {"riichi": False, "call": False}
+        self._round_eval = self._make_empty_round_eval()
+        self._human_match_eval = {"decisions": 0, "top1_hits": 0, "bad_moves": 0, "q_loss_sum": 0.0, "recent": []}
+        self._match_eval = [{"play": [], "luck": []} for _ in range(4)]
+        self._undo_stack: List[dict] = []
+        self._init_env_unlocked(fast_only=False)
+
+    def _init_env_unlocked(self, fast_only: bool = False):
         self.replay_steps: List[Dict[str, int]] = []
         self.env = riichienv.RiichiEnv(game_mode=self.game_mode, seed=self.seed)
-        self.obs_map = self.env.reset()
+        self.obs_map = self.env.reset(**self.init_state) if self.init_state else self.env.reset()
         self._step_id = 0
         self._synced_step = [-1, -1, -1, -1]
         self.states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
@@ -114,15 +125,7 @@ class GameSession:
         self.kyoku_start_idx = 0
         self.pending_round_summary: Optional[dict] = None
         self.last_hint: Optional[dict] = None
-        self.human_stats = {"rounds": 0, "wins": 0, "tsumos": 0, "deal_ins": 0, "riichis": 0, "calls": 0}
-        self._round_flags = {"riichi": False, "call": False}
-        self._round_eval = self._make_empty_round_eval()
-        self._human_match_eval = {"decisions": 0, "top1_hits": 0, "bad_moves": 0, "q_loss_sum": 0.0, "recent": []}
-        self._match_eval = [{"play": [], "luck": []} for _ in range(4)]
-        self._undo_stack: List[dict] = []
-
-        # Sync initial events (bots will step at 1s interval from frontend if not human's turn)
-        self._sync_all_present()
+        self._sync_all_present(fast_only=fast_only)
         self._process_new_log_events()
 
     def _ui_order(self) -> List[int]:
@@ -364,18 +367,7 @@ class GameSession:
             snap = self._undo_stack.pop()
             target_steps = list(self.replay_steps[: snap["step_count"]])
 
-            self.replay_steps = []
-            self.env = riichienv.RiichiEnv(game_mode=self.game_mode, seed=self.seed)
-            self.obs_map = self.env.reset()
-            self._step_id = 0
-            self._synced_step = [-1, -1, -1, -1]
-            self.states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
-            self.mjai_cursor = 0
-            self.kyoku_start_idx = 0
-            self.pending_round_summary = None
-            self.last_hint = None
-            self._sync_all_present(fast_only=bool(target_steps))
-            self._process_new_log_events()
+            self._init_env_unlocked(fast_only=bool(target_steps))
             if target_steps:
                 self._replay_steps_unlocked(target_steps)
             self._sync_all_present(fast_only=False)
@@ -816,6 +808,7 @@ class GameSession:
                 "game_mode": self.game_mode,
                 "difficulties": ui_diffs,
                 "pov_seat": h,
+                "init_state": self.init_state,
                 "steps": self.replay_steps,
             },
         }
@@ -859,6 +852,7 @@ class ImportGameReq(BaseModel):
     difficulties: List[str] = ["saint", "saint", "saint"]
     auto_riichi_tsumogiri: bool = True
     pov_seat: int = 0
+    init_state: Optional[dict] = None
     steps: List[Dict[str, int]] = []
     max_choices: int = 2
 
@@ -928,7 +922,14 @@ def api_puzzle_analysis(puzzle_id: str):
 @app.post("/api/import_game")
 def api_import_game(req: ImportGameReq):
     global _session
-    sess = GameSession(req.game_mode, _normalize_diffs(req.difficulties), req.auto_riichi_tsumogiri, seed=req.seed, human_seat=req.pov_seat)
+    sess = GameSession(
+        req.game_mode,
+        _normalize_diffs(req.difficulties),
+        req.auto_riichi_tsumogiri,
+        seed=req.seed,
+        human_seat=req.pov_seat,
+        init_state=req.init_state,
+    )
     state = sess.replay_from_steps(req.steps)
     _session = sess
     return state
@@ -944,6 +945,7 @@ def api_import_as_puzzle(req: ImportGameReq):
             steps=req.steps,
             difficulties=_normalize_diffs(req.difficulties),
             max_choices=req.max_choices,
+            init_state=req.init_state,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

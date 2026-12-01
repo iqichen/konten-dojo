@@ -50,11 +50,12 @@ def replay_env_to_steps(
     game_mode: str,
     steps: List[Dict[str, int]],
     encode_seat: Optional[int] = None,
+    init_state: Optional[dict] = None,
 ) -> Tuple[riichienv.RiichiEnv, dict, List[Any], int]:
     """Deterministically recreate a RiichiEnv + 4 synced V4PlayerStates at the exact step."""
     mode = game_mode if game_mode in ("4p-red-half", "4p-red-east") else "4p-red-half"
     env = riichienv.RiichiEnv(game_mode=mode, seed=int(seed))
-    obs_map = env.reset()
+    obs_map = env.reset(**init_state) if init_state else env.reset()
     states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
     step_id = 0
     synced = [-1, -1, -1, -1]
