@@ -197,8 +197,22 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
                     # If the riichi declaration discard was called away, the next discard becomes sideways (Tenhou/Majsoul rule)
                     discards[target][-1]["riichi"] = False
                     reach_pending[target] = True
-            tiles_all = sorted([pai] + list(consumed), key=sort_tile_key)
-            melds[a].append({"type": t, "tiles": tiles_all, "called": pai, "from": target})
+            from_rel = 3 if t == "chi" else ((target - a) % 4 if 0 <= target < 4 else 3)
+            rest = sorted(list(consumed), key=sort_tile_key)
+            if from_rel == 3:
+                tiles_all, called_idx = [pai] + rest, 0
+            elif from_rel == 2:
+                tiles_all, called_idx = [rest[0], pai] + rest[1:], 1
+            else:
+                tiles_all, called_idx = rest + [pai], len(rest)
+            melds[a].append({
+                "type": t,
+                "tiles": tiles_all,
+                "called": pai,
+                "called_idx": called_idx,
+                "from": target,
+                "from_rel": from_rel,
+            })
             last_actor = a
             last_tile = pai
         elif t == "ankan":
@@ -216,7 +230,10 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
             for m in melds[a]:
                 if m["type"] == "pon" and mjai_to_deaka(m["tiles"][0]) == d:
                     m["type"] = "kakan"
-                    m["tiles"] = sorted(m["tiles"] + [pai], key=sort_tile_key)
+                    cidx = m.get("called_idx", 0)
+                    new_tiles = list(m["tiles"])
+                    new_tiles.insert(cidx + 1, pai)
+                    m["tiles"] = new_tiles
                     updated = True
                     break
             if not updated:

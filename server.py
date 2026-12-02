@@ -486,6 +486,7 @@ class GameSession:
                 "deltas": [total_deltas[s] for s in order],
                 "scores": [new_scores[s] for s in order],
                 "dora_markers": snap["dora_markers"],
+                "dora_tiles": snap["dora_tiles"],
                 "ura_markers": ura_markers,
                 "ura_tiles": [dora_from_marker(m) for m in ura_markers],
                 "all_hands": [sorted(snap["hands"][s], key=sort_tile_key) for s in order],

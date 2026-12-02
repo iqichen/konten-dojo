@@ -466,8 +466,8 @@
     content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
     width: 5px; height: 5px; border-radius: 50%; background: #ef4444;
   }
-  .riichi-bar.on-bottom { bottom: clamp(32px, 4.6cqh, 40px); left: 50%; transform: translateX(-50%); }
-  .riichi-bar.on-top    { top: clamp(32px, 4.6cqh, 40px); left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-bottom { bottom: clamp(27px, 4.0cqh, 34px); left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-top    { top: clamp(27px, 4.0cqh, 34px); left: 50%; transform: translateX(-50%); }
   .riichi-bar.on-right  { right: 2px; top: 50%; transform: translateY(-50%) rotate(-90deg); }
   .riichi-bar.on-left   { left: 2px; top: 50%; transform: translateY(-50%) rotate(90deg); }
 
@@ -852,6 +852,10 @@
   .pz-card .tile.sm { width: 34px; height: 46px; }
   .pz-options.compact-6 .pz-card { padding: 7px 9px; gap: 8px; font-size: 12.5px; }
   .pz-options.compact-6 .pz-card .tile.sm { width: 30px; height: 41px; }
+  .pz-card-body { text-align: left; min-width: 0; overflow: hidden; }
+  .pz-card-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pz-card-sub { font-size: 11px; color: #8fb8aa; font-weight: 400; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pz-card-sub.picked { color: #6ee7b7; font-weight: 600; }
   .pz-card:hover:not(.locked) {
     transform: translateY(-2px);
     border-color: var(--cyan);
@@ -1512,7 +1516,7 @@ function initTileBack() {
 }
 
 /** Shared Tenhou-style wide table renderer used by BOTH 实战练习 (prefix="") and 一念之间 (prefix="pz"). */
-function renderSharedTable(prefix, board, shanten, waits, atFuriten) {
+function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = false) {
   const id = (base) => prefix ? prefix + base[0].toUpperCase() + base.slice(1) : base;
   const dt = board.dora_tiles || [];
 
@@ -1530,18 +1534,22 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten) {
   }
   document.getElementById(id("doraBox")).innerHTML = doraHtml;
 
-  // Helper: render meld with authentic called-tile rotation & ankan hidden ends
+  // Helper: render meld with authentic called-tile position (上家/对家/下家) & ankan hidden ends
   const renderMeld = (m, seat) => {
     const isSide = (seat === 1 || seat === 3);
     const isAnkan = m.type === "ankan";
-    const calledPai = m.called || null;
-    let calledMarked = false;
-    const tilesHtml = (m.tiles || []).map((t, idx, arr) => {
-      if (isAnkan && (idx === 0 || idx === arr.length - 1)) {
+    const rawTiles = m.tiles || [];
+    let cIdx = (typeof m.called_idx === "number") ? m.called_idx : -1;
+    if (!isAnkan && cIdx < 0 && m.called) {
+      cIdx = m.type === "chi" ? 0 : rawTiles.indexOf(m.called);
+    }
+    const items = rawTiles.map((t, idx) => ({ t, isCalled: !isAnkan && idx === cIdx, isEnd: idx === 0 || idx === rawTiles.length - 1 }));
+    // For seat 1 (下家, right) and seat 2 (对家, top), reverse display order so the called tile sits on the side facing its source player
+    if (seat === 1 || seat === 2) items.reverse();
+    const tilesHtml = items.map(({ t, isCalled, isEnd }) => {
+      if (isAnkan && isEnd) {
         return `<div class="tile ${isSide ? 'meld-v' : 'meld-h'} back"></div>`;
       }
-      const isCalled = !isAnkan && !calledMarked && calledPai && t === calledPai;
-      if (isCalled) calledMarked = true;
       if (isSide) {
         const cls = isCalled ? "meld-v called-upright" : (seat === 3 ? "meld-v left-rot" : "meld-v");
         return tileHtmlForBoard(t, dt, cls);
@@ -1604,8 +1612,10 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten) {
   document.getElementById(id("oppBacks") + "1").innerHTML = Array(board.opp_hand_counts[1]).fill(`<div class="tile back opp-back-v"></div>`).join("");
 
   const shEl = document.getElementById(id("shantenBadge"));
-  if (shanten < 0) {
+  if (shanten < 0 && canWin) {
     shEl.innerHTML = `<span class="tenpai-pill" style="background:rgba(34,197,94,0.22);border-color:rgba(74,222,128,0.65);color:#86efac;">可和牌</span>`;
+  } else if (shanten < 0) {
+    shEl.innerHTML = `<span class="tenpai-pill" style="background:rgba(148,163,184,0.18);border-color:rgba(148,163,184,0.5);color:#cbd5e1;">无役 (和牌形)</span>`;
   } else if (shanten === 0 && waits && waits.length > 0) {
     shEl.innerHTML = `<span class="tenpai-pill">听牌：${waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
   } else if (shanten === 0) {
@@ -1895,10 +1905,11 @@ function render() {
   document.getElementById("diff2").value = gState.difficulties[1];
   document.getElementById("diff3").value = gState.difficulties[2];
 
-  renderSharedTable("", gState, gState.shanten, gState.waits, gState.at_furiten);
+  const legal = gState.legal_actions || [];
+  const canWin = legal.some(a => a.kind === "tsumo" || a.kind === "ron");
+  renderSharedTable("", gState, gState.shanten, gState.waits, gState.at_furiten, canWin);
 
   // Map legal discard actions by tile string (and keep exact idx)
-  const legal = gState.legal_actions || [];
   const discardMap = {};
   const nonDiscard = [];
   for (const a of legal) {
@@ -1985,23 +1996,24 @@ function render() {
     const r = gState.pending_round_summary;
     let body = `<h2>${r.round_label} — ${r.is_ryukyoku ? "流局" : "和了结算"}</h2>`;
     if (!r.is_ryukyoku) {
+      const sumDora = [...(r.dora_tiles || []), ...(r.ura_tiles || [])];
       for (const w of r.winners) {
         const who = w.is_tsumo ? `${w.actor_name} 自摸` : `${w.actor_name} 荣和 ${w.target_name}`;
-        const hHtml = w.hand.map(t => tileHtml(t, "win-md")).join("");
-        const mHtml = w.melds.map(m => `<div class="meld-group">${m.tiles.map(t => tileHtml(t, "sm")).join("")}</div>`).join("");
+        const hHtml = w.hand.map(t => tileHtmlForBoard(t, sumDora, "win-md")).join("");
+        const mHtml = w.melds.map(m => `<div class="meld-group">${m.tiles.map(t => tileHtmlForBoard(t, sumDora, "sm")).join("")}</div>`).join("");
         body += `<div class="win-box">
           <div style="margin-bottom:8px;font-size:15px;"><b>${who}</b> <span class="delta-pos">+${w.delta}</span></div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <div style="display:flex;gap:2px;flex-wrap:wrap;">${hHtml}</div>
-            ${w.win_tile ? `<span style="color:#f5c542;font-size:12px;">和牌:</span>${tileHtml(w.win_tile, "win-md", "latest")}` : ""}
+            ${w.win_tile ? `<span style="color:#f5c542;font-size:12px;">和牌:</span>${tileHtmlForBoard(w.win_tile, sumDora, "win-md", "latest")}` : ""}
             <div class="melds-wrap">${mHtml}</div>
           </div>
         </div>`;
       }
       if (r.ura_markers && r.ura_markers.length > 0) {
         body += `<div style="margin-bottom:10px;font-size:12px;display:flex;align-items:center;gap:6px;">
-          <span class="dora-lbl">里指</span>${r.ura_markers.map(t => tileHtml(t, "sm", "", "", true)).join("")}
-          <span class="dora-lbl gold" style="margin-left:6px;">里宝</span>${(r.ura_tiles || []).map(t => tileHtml(t, "sm", "dora", "", true)).join("")}
+          <span class="dora-lbl">里指</span>${r.ura_markers.map(t => tileHtmlForBoard(t, sumDora, "sm", "", "", true)).join("")}
+          <span class="dora-lbl gold" style="margin-left:6px;">里宝</span>${(r.ura_tiles || []).map(t => tileHtmlForBoard(t, sumDora, "sm", "dora", "", true)).join("")}
         </div>`;
       }
     }
@@ -2526,7 +2538,8 @@ function renderPuzzle() {
   const dt = b.dora_tiles;
   const bwMode = isBestWorstPuzzle();
 
-  renderSharedTable("pz", b, pzData.shanten, pzData.waits, pzData.at_furiten);
+  const pzCanWin = (pzData.options || []).some(o => o.mjai_type === "hora");
+  renderSharedTable("pz", b, pzData.shanten, pzData.waits, pzData.at_furiten, pzCanWin);
 
   // Step indicator pill for 6 选 2 mode
   const pill = document.getElementById("pzStepPill");
@@ -2605,13 +2618,13 @@ function renderPuzzle() {
     const visual = opt.pai ? tileHtmlForBoard(opt.pai, dt, "sm") : "";
     const shortTitle = opt.mjai_type === "dahai" ? opt.label.replace(/\s*\([^)]*\)$/, "") : opt.label;
     const subLine = roleTag
-      ? `<div style="font-size:11px;color:#6ee7b7;margin-top:2px;">${roleTag}</div>`
-      : `<div style="font-size:11px;color:#8fb8aa;font-weight:400;margin-top:2px;">快捷键 ${idx + 1} / ${opt.letter}</div>`;
+      ? `<div class="pz-card-sub picked">${roleTag}</div>`
+      : `<div class="pz-card-sub">快捷键 ${idx + 1} / ${opt.letter}</div>`;
     return `<div class="${cls}" onclick="answerPuzzle('${opt.letter}')">
       <span class="pz-letter">${opt.letter}</span>
       ${visual}
-      <div style="text-align:left;min-width:0;">
-        <div>${shortTitle}</div>
+      <div class="pz-card-body">
+        <div class="pz-card-title">${shortTitle}</div>
         ${subLine}
       </div>
     </div>`;
