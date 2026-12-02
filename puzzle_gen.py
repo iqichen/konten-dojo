@@ -506,10 +506,20 @@ class PuzzleBank:
                 **uke,
             })
 
-        shuffled = list(ranked)
-        random.shuffle(shuffled)
+        hand_pos: Dict[str, int] = {}
+        for idx_h, p in enumerate(board["human_hand"]):
+            if p not in hand_pos:
+                hand_pos[p] = idx_h
+        non_discard_order = {"reach": 0, "pon": 1, "chi": 2, "daiminkan": 3, "ankan": 4, "kakan": 5, "none": 9}
+
+        def _opt_order_key(opt: dict):
+            if opt["mjai_type"] == "dahai" and opt.get("pai") in hand_pos:
+                return (0, hand_pos[opt["pai"]], "")
+            return (1, non_discard_order.get(opt["mjai_type"], 8), opt.get("label", ""))
+
+        ordered = sorted(ranked, key=_opt_order_key)
         letters = ["A", "B", "C", "D", "E", "F"]
-        for i, opt in enumerate(shuffled):
+        for i, opt in enumerate(ordered):
             opt["letter"] = letters[i]
 
         stage_cn = {"early": "初盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "残局 (11巡+/押引)"}[stage]
@@ -530,7 +540,7 @@ class PuzzleBank:
             "board": board,
             "hidden_hands": extract_hidden_hands(env_snap, pov_seat),
             "replay": replay_info,
-            "options": shuffled,
+            "options": ordered,
             "ranked": ranked,
             "model_tag": self.model.tag,
             "analysis_status": "computing",
