@@ -651,17 +651,39 @@
   }
   .action-bar:empty { display: none; }
   .act-btn {
-    padding: 6px 13px; font-size: 13.5px; font-weight: 700; border-radius: 8px; border: 2px solid transparent;
-    flex-shrink: 0;
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 12px 5px 6px; font-size: 13px; font-weight: 700; border-radius: 8px;
+    background: linear-gradient(180deg, rgba(16, 42, 33, 0.94), rgba(9, 26, 20, 0.96));
+    border: 1px solid rgba(245, 197, 66, 0.28); color: #f1f5f9;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+    flex-shrink: 0; transition: transform 0.12s, border-color 0.15s, box-shadow 0.15s;
   }
-  .act-btn.win { background: #dc2626; border-color: #fca5a5; color: #fff; animation: pulse 1.2s infinite; }
-  .act-btn.riichi { background: #d97706; border-color: #fde68a; color: #fff; }
-  .act-btn.call { background: #2563eb; border-color: #93c5fd; color: #fff; }
-  .act-btn.pass { background: #334155; border-color: #94a3b8; color: #e2e8f0; }
+  .act-btn:hover { transform: translateY(-1px); background: linear-gradient(180deg, rgba(22, 56, 44, 0.96), rgba(12, 34, 26, 0.98)); }
+  .act-btn.win { border-color: rgba(253, 224, 71, 0.78); color: #fffbeb; animation: pulse 1.4s infinite; }
+  .act-btn.riichi { border-color: rgba(248, 113, 113, 0.65); }
+  .act-btn.call { border-color: rgba(56, 189, 248, 0.48); }
+  .act-btn.pass { border-color: rgba(148, 163, 184, 0.28); color: #94a3b8; }
+  .act-btn .pz-btn-let {
+    font-size: 11px; font-weight: 800; color: var(--gold);
+    background: rgba(245, 197, 66, 0.16); padding: 1px 5px; border-radius: 4px;
+  }
+
+  /* Unified Japanese seal badge (和/立/碰/吃/杠/过) matching 魂天道场 emblem */
+  .act-seal {
+    width: 24px; height: 24px; border-radius: 5px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 900; font-family: "KaiTi", "STKaiti", "Songti SC", serif;
+    border: 1.2px solid transparent; line-height: 1;
+  }
+  .act-seal.lg { width: 34px; height: 46px; font-size: 18px; border-radius: 6px; }
+  .act-seal.win { background: linear-gradient(145deg, #d97706, #92400e); border-color: #fde68a; color: #fffbeb; }
+  .act-seal.riichi { background: rgba(185, 28, 28, 0.90); border-color: #fca5a5; color: #fff5f5; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.16); }
+  .act-seal.call { background: rgba(15, 76, 129, 0.90); border-color: #7dd3fc; color: #e0f2fe; }
+  .act-seal.pass { background: rgba(51, 65, 85, 0.78); border-color: #94a3b8; color: #cbd5e1; }
 
   @keyframes pulse {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.6); }
-    50% { box-shadow: 0 0 14px 4px rgba(239,68,68,0.8); }
+    0%, 100% { box-shadow: 0 0 0 0 rgba(245, 197, 66, 0.45); }
+    50% { box-shadow: 0 0 14px 3px rgba(245, 197, 66, 0.7); }
   }
 
   .hand-wrap {
@@ -863,6 +885,22 @@
     box-shadow: 0 5px 14px rgba(0,0,0,0.35);
   }
   .pz-card.pick-best { border-color: #34d399; background: rgba(16, 185, 129, 0.28); box-shadow: 0 0 14px rgba(52, 211, 153, 0.45); }
+  .pz-card.act-win { border-color: rgba(253, 224, 71, 0.72); }
+  .pz-card.act-riichi { border-color: rgba(248, 113, 113, 0.62); }
+  .pz-card.act-call { border-color: rgba(56, 189, 248, 0.46); }
+  .pz-card.act-pass { border-color: rgba(148, 163, 184, 0.28); }
+  .pz-options.compact-6 .act-seal.lg { width: 30px; height: 41px; font-size: 16px; }
+  .pz-action-bar {
+    display: none; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .pz-action-bar.show { display: flex; }
+  .pz-riichi-banner {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 12px 4px 6px; border-radius: 8px; font-size: 12px; font-weight: 700;
+    background: linear-gradient(180deg, rgba(16, 42, 33, 0.94), rgba(9, 26, 20, 0.96));
+    border: 1px solid rgba(248, 113, 113, 0.6); color: #fecaca;
+  }
   .pz-letter {
     width: 24px; height: 24px; border-radius: 6px;
     background: rgba(245, 197, 66, 0.2); color: var(--gold);
@@ -1361,6 +1399,7 @@
 
     <!-- Clean Bottom Self Hand (options moved into right sidebar!) -->
     <div class="bottom-zone">
+      <div class="pz-action-bar" id="pzActionBar"></div>
       <div class="hand-wrap" style="margin-top:clamp(10px, 1.8cqh, 18px);">
         <div class="hand-tiles" id="pzHumanHand"></div>
         <div id="pzMelds0" class="melds-wrap"></div>
@@ -1486,6 +1525,16 @@ function initHandHoverHighlight(handId, viewId) {
     ).forEach(el => el.classList.add("same-hi"));
   });
   handEl.addEventListener("mouseleave", clear);
+}
+
+function actionSealMeta(kind) {
+  if (kind === "tsumo" || kind === "ron" || kind === "hora") return { ch: "和", cls: "win" };
+  if (kind === "riichi" || kind === "reach") return { ch: "立", cls: "riichi" };
+  if (kind === "pon") return { ch: "碰", cls: "call" };
+  if (kind === "chi") return { ch: "吃", cls: "call" };
+  if (kind === "ankan" || kind === "kakan" || kind === "daiminkan") return { ch: "杠", cls: "call" };
+  if (kind === "kyushu" || kind === "ryukyoku") return { ch: "流", cls: "pass" };
+  return { ch: "过", cls: "pass" };
 }
 
 function tileHtml(pai, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
@@ -1964,21 +2013,19 @@ function render() {
 
     bar.classList.add("has-actions");
     bar.innerHTML = nonDiscard.map(a => {
-      let cls = "act-btn ", label = a.kind;
-      if (a.kind === "tsumo") { cls += "win"; label = "🎉 自摸"; }
-      else if (a.kind === "ron") { cls += "win"; label = "🔥 荣和"; }
-      else if (a.kind === "riichi") { cls += "riichi"; label = "⚡ 立直"; }
-      else if (a.kind === "pon") {
-        cls += "call";
-        label = ponCount > 1 ? `碰 (${fmtConsume(a.consume)})` : `碰 ${fmtCallTile(a.tile)}`;
-      }
-      else if (a.kind === "chi") { cls += "call"; label = `吃 (${fmtConsume(a.consume)})`; }
-      else if (a.kind === "ankan") { cls += "call"; label = `暗杠 ${fmtCallTile(a.consume && a.consume[0])}`; }
-      else if (a.kind === "kakan") { cls += "call"; label = `加杠 ${fmtCallTile(a.tile)}`; }
-      else if (a.kind === "daiminkan") { cls += "call"; label = `大明杠 ${fmtCallTile(a.tile)}`; }
-      else if (a.kind === "kyushu") { cls += "pass"; label = "九种九牌"; }
-      else if (a.kind === "pass") { cls += "pass"; label = "跳过 (Esc)"; }
-      return `<button class="${cls}" onclick="doAction(${a.idx})">${label}</button>`;
+      const sm = actionSealMeta(a.kind);
+      let label = a.kind;
+      if (a.kind === "tsumo") label = "自摸";
+      else if (a.kind === "ron") label = "荣和";
+      else if (a.kind === "riichi") label = "立直";
+      else if (a.kind === "pon") label = ponCount > 1 ? `碰 (${fmtConsume(a.consume)})` : `碰 ${fmtCallTile(a.tile)}`;
+      else if (a.kind === "chi") label = `吃 (${fmtConsume(a.consume)})`;
+      else if (a.kind === "ankan") label = `暗杠 ${fmtCallTile(a.consume && a.consume[0])}`;
+      else if (a.kind === "kakan") label = `加杠 ${fmtCallTile(a.tile)}`;
+      else if (a.kind === "daiminkan") label = `大明杠 ${fmtCallTile(a.tile)}`;
+      else if (a.kind === "kyushu") label = "九种九牌";
+      else if (a.kind === "pass") label = "跳过 (Esc)";
+      return `<button class="act-btn ${sm.cls}" onclick="doAction(${a.idx})"><span class="act-seal ${sm.cls}">${sm.ch}</span><span>${label}</span></button>`;
     }).join("");
   }
 
@@ -2597,6 +2644,25 @@ function renderPuzzle() {
     return `<div class="hand-slot">${tagHtml}${tileHtmlForBoard(pai, dt, "lg", extra, clickJs)}</div>`;
   }).join("");
 
+  // Hand-area action bar for non-discard options (立直/碰/吃/杠/跳过) & declared-riichi banner
+  const pzActBar = document.getElementById("pzActionBar");
+  if (pzActBar) {
+    const parts = [];
+    if (b.riichi_declared && b.riichi_declared[0]) {
+      parts.push(`<span class="pz-riichi-banner"><span class="act-seal riichi">立</span>已宣言立直 — 请选择立直宣言切牌</span>`);
+    }
+    if (!pzRevealed) {
+      for (const opt of pzData.options) {
+        if (opt.mjai_type === "dahai") continue;
+        const sm = actionSealMeta(opt.mjai_type);
+        const pickedMark = (bwMode && opt.letter === pzBestPick) ? "★ " : "";
+        parts.push(`<button class="act-btn ${sm.cls}" onclick="answerPuzzle('${opt.letter}')"><span class="act-seal ${sm.cls}">${sm.ch}</span><span>${pickedMark}${opt.label}</span><span class="pz-btn-let">${opt.letter}</span></button>`);
+      }
+    }
+    pzActBar.className = "pz-action-bar" + (parts.length ? " show" : "");
+    pzActBar.innerHTML = parts.join("");
+  }
+
   // Render Option Cards inside right sidebar (hidden once revealed so analysis cards get 100% height!)
   const optsEl = document.getElementById("pzOptions");
   const cardTitleEl = document.getElementById("pzCardTitle");
@@ -2609,14 +2675,18 @@ function renderPuzzle() {
     + (pzData.options.length >= 6 ? " compact-6" : "")
     + (pzRevealed ? " hidden-opts" : "");
   optsEl.innerHTML = pzRevealed ? "" : pzData.options.map((opt, idx) => {
-    let cls = "pz-card";
+    const isDiscard = opt.mjai_type === "dahai";
+    const sm = isDiscard ? null : actionSealMeta(opt.mjai_type);
+    let cls = "pz-card" + (sm ? ` act-${sm.cls}` : "");
     let roleTag = "";
     if (bwMode && opt.letter === pzBestPick) {
       cls += " pick-best";
       roleTag = "⭐ 已选最优";
     }
-    const visual = opt.pai ? tileHtmlForBoard(opt.pai, dt, "sm") : "";
-    const shortTitle = opt.mjai_type === "dahai" ? opt.label.replace(/\s*\([^)]*\)$/, "") : opt.label;
+    const visual = isDiscard
+      ? (opt.pai ? tileHtmlForBoard(opt.pai, dt, "sm") : "")
+      : `<span class="act-seal lg ${sm.cls}">${sm.ch}</span>`;
+    const shortTitle = isDiscard ? opt.label.replace(/\s*\([^)]*\)$/, "") : opt.label;
     const subLine = roleTag
       ? `<div class="pz-card-sub picked">${roleTag}</div>`
       : `<div class="pz-card-sub">快捷键 ${idx + 1} / ${opt.letter}</div>`;
