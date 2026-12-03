@@ -1150,9 +1150,23 @@
 </head>
 <body>
 
-<input type="file" id="jsonFileInput" accept=".json,application/json" style="display:none;" onchange="handleImportJson(event)" />
+<input type="file" id="jsonFileInput" accept=".json,.mjlog,.xml,application/json,text/xml" style="display:none;" onchange="handleImportJson(event)" />
 <div id="toastMsg" class="toast"></div>
-<div id="dropOverlay" class="drop-overlay">📂 松开鼠标即可导入牌局复刻局面</div>
+<div id="dropOverlay" class="drop-overlay">📂 松开鼠标即可导入牌谱（支持雀魂/天凤复盘图或难题复刻）</div>
+<div id="paipuReportModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(4,8,18,0.86);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;" onclick="if(event.target===this)closePaipuReportModal()">
+  <div style="background:#0c1426;border:1px solid rgba(56,189,248,0.35);border-radius:14px;max-width:94vw;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,0.72);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,0.1);gap:12px;">
+      <span id="paipuReportTitle" style="font-size:14px;font-weight:700;color:#e2e8f0;">📊 Mortal-S42 牌谱复盘战报</span>
+      <div style="display:flex;gap:8px;">
+        <a id="paipuReportDownload" download="复盘战报.png" style="padding:5px 12px;border-radius:8px;background:#0284c7;color:#fff;font-size:12.5px;font-weight:600;text-decoration:none;cursor:pointer;">💾 保存 PNG</a>
+        <button onclick="closePaipuReportModal()" style="padding:5px 12px;border-radius:8px;background:rgba(255,255,255,0.1);color:#e2e8f0;border:none;font-size:12.5px;font-weight:600;cursor:pointer;">✕ 关闭</button>
+      </div>
+    </div>
+    <div style="overflow:auto;padding:12px;text-align:center;">
+      <img id="paipuReportImg" alt="Mortal-S42 复盘战报" style="max-width:100%;height:auto;border-radius:8px;display:block;margin:0 auto;" />
+    </div>
+  </div>
+</div>
 
 <div class="topbar">
   <div class="brand" title="魂天道场">
@@ -3126,11 +3140,79 @@ async function takeOverPuzzleInPlay() {
   }
 }
 
+function closePaipuReportModal() {
+  const m = document.getElementById("paipuReportModal");
+  if (m) m.style.display = "none";
+}
+
+function _arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function _isExternalPaipu(filename, text, parsedJson) {
+  const low = String(filename || "").toLowerCase();
+  if (low.endsWith(".mjlog") || low.endsWith(".xml")) return true;
+  const trimmed = String(text || "").trimStart();
+  if (trimmed.startsWith("<mjloggm")) return true;
+  if (parsedJson && typeof parsedJson === "object") {
+    if (Array.isArray(parsedJson.rounds) && (parsedJson.head || parsedJson.uuid)) return true; // Majsoul JSON
+    if (Array.isArray(parsedJson.log) && Array.isArray(parsedJson.name)) return true;          // Tenhou JSON
+  }
+  return false;
+}
+
+async function _reviewExternalPaipuFile(file, arrayBuf) {
+  showToast("⏳ 正在用 Mortal-S42 复盘并生成高清战报图...");
+  const res = await fetch("/api/review_paipu", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      filename: file.name || "paipu.json",
+      content_b64: _arrayBufferToBase64(arrayBuf),
+    }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  const out = await res.json();
+  const dataUrl = "data:image/png;base64," + out.image_b64;
+  document.getElementById("paipuReportImg").src = dataUrl;
+  const dl = document.getElementById("paipuReportDownload");
+  dl.href = dataUrl;
+  dl.download = out.download_name || "复盘战报.png";
+  const rp = out.report || {};
+  document.getElementById("paipuReportTitle").textContent =
+    `📊 ${rp.source || ""}复盘 · ${rp.pov_name || ""}（操作 ${rp.overall_play ?? "-"} 分 · 运气 ${rp.overall_luck ?? "-"} ${rp.overall_luck_tag || ""}）`;
+  document.getElementById("paipuReportModal").style.display = "flex";
+  showToast(`✅ 复盘完成：操作 ${rp.overall_play} 分 · 恶手 ${rp.bad_moves} 手`);
+}
+
 async function importJsonFile(file) {
   if (!file) return;
   try {
-    const text = await file.text();
-    const data = JSON.parse(text);
+    const arrayBuf = await file.arrayBuffer();
+    const lowName = String(file.name || "").toLowerCase();
+    // Gzipped .mjlog or XML -> send directly to Mortal paipu reviewer!
+    const headBytes = new Uint8Array(arrayBuf.slice(0, 2));
+    const isGzip = headBytes.length >= 2 && headBytes[0] === 0x1f && headBytes[1] === 0x8b;
+    if (isGzip || lowName.endsWith(".mjlog") || lowName.endsWith(".xml")) {
+      await _reviewExternalPaipuFile(file, arrayBuf);
+      return;
+    }
+
+    const text = new TextDecoder("utf-8").decode(arrayBuf);
+    let data = null;
+    try { data = JSON.parse(text); } catch (_) {}
+
+    if (_isExternalPaipu(file.name, text, data)) {
+      await _reviewExternalPaipuFile(file, arrayBuf);
+      return;
+    }
+    if (!data) throw new Error("文件不是有效的 JSON 或天凤牌谱格式");
 
     // Import target follows the currently active tab so BOTH tabs interoperate seamlessly!
     if (activeTab === "play") {
