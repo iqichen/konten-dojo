@@ -38,6 +38,7 @@
     replays: new Map(),       // uuid -> decoded full paipu object
     aiScores: new Map(),      // uuid -> { loading, error, data }
     activeReviewUuid: null,   // uuid currently open in left detail review drawer
+    activeReviewSeat: null,   // null = auto-detect self; 0-3 = manually selected player seat
     expandedDetailRounds: new Set(), // expanded round indices in left detail review drawer
     expandedUuids: new Set(), // expanded replay card uuids (latest 1 auto-expanded)
     dojoOffline: false,       // stop auto-retrying when local server is offline
@@ -519,6 +520,10 @@
       }).head;
 
       const head = normalizeHead(headClean);
+      const selfInfo = detectSelfIdentity();
+      if (head && selfInfo.accountId && !head.accountId) {
+        head.accountId = selfInfo.accountId;
+      }
       const uuid = (head && head.uuid) || `unknown_${Date.now()}`;
 
       let detailBytes = toUint8Array(rawObj.data);
@@ -745,11 +750,65 @@
     }
   }
 
-  function toggleDetailReview(uuid) {
+  function detectSelfIdentity() {
+    let accountId = null;
+    let nickname = '';
+    let replaySeat = null;
+    try {
+      const gm = PAGE_WIN.GameMgr && PAGE_WIN.GameMgr.Inst;
+      if (gm) {
+        if (gm.account_id) accountId = Number(gm.account_id);
+        if (gm.account_data) {
+          if (!accountId && gm.account_data.account_id) accountId = Number(gm.account_data.account_id);
+          if (gm.account_data.nickname) nickname = String(gm.account_data.nickname);
+        }
+      }
+      const dm = PAGE_WIN.view && PAGE_WIN.view.DesktopMgr && PAGE_WIN.view.DesktopMgr.Inst;
+      if (dm && typeof dm.seat === 'number' && dm.seat >= 0 && dm.seat <= 3) {
+        replaySeat = dm.seat;
+      }
+    } catch {
+      // ignore if Majsoul globals are not ready
+    }
+    return { accountId, nickname, replaySeat };
+  }
+
+  function resolveSelfSeat(rep, data) {
+    const self = detectSelfIdentity();
+    const players = (rep && rep.head && Array.isArray(rep.head.players)) ? rep.head.players : [];
+    const targetAccId = self.accountId || (rep && rep.head && rep.head.accountId) || null;
+    if (targetAccId) {
+      const hit = players.find((p) => Number(p.accountId) === Number(targetAccId));
+      if (hit && typeof hit.seat === 'number') return hit.seat;
+    }
+    if (self.nickname) {
+      const hit = players.find((p) => p.nickname === self.nickname);
+      if (hit && typeof hit.seat === 'number') return hit.seat;
+    }
+    if (typeof self.replaySeat === 'number') return self.replaySeat;
+    if (data && typeof data.pov_seat === 'number') return data.pov_seat;
+    return 0;
+  }
+
+  function toggleDetailReview(uuid, seat = null) {
+    if (seat !== null) {
+      if (state.activeReviewUuid === uuid && state.activeReviewSeat === seat) {
+        state.activeReviewUuid = null;
+        state.activeReviewSeat = null;
+      } else {
+        state.activeReviewUuid = uuid;
+        state.activeReviewSeat = seat;
+        state.expandedDetailRounds.clear();
+      }
+      renderUi();
+      return;
+    }
     if (state.activeReviewUuid === uuid) {
       state.activeReviewUuid = null;
+      state.activeReviewSeat = null;
     } else {
       state.activeReviewUuid = uuid;
+      state.activeReviewSeat = null;
       state.expandedDetailRounds.clear();
     }
     renderUi();
@@ -1202,12 +1261,14 @@
     uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
     uiRefs.drawerClose.addEventListener('click', () => {
       state.activeReviewUuid = null;
+      state.activeReviewSeat = null;
       renderUi();
     });
     uiRefs.drawerExpandAll.addEventListener('click', () => {
       const uuid = state.activeReviewUuid;
+      const rep = uuid ? state.replays.get(uuid) : null;
       const scoreRec = uuid ? state.aiScores.get(uuid) : null;
-      const seatData = getPovSeatData(scoreRec && scoreRec.data);
+      const seatData = getPovSeatData(rep, scoreRec && scoreRec.data);
       const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
       const badRoundIdxs = rounds.filter((r) => r.bad_moves && r.bad_moves.length > 0).map((r) => r.idx);
       const allOpen = badRoundIdxs.length > 0 && badRoundIdxs.every((i) => state.expandedDetailRounds.has(i));
@@ -1219,6 +1280,7 @@
       state.replays.clear();
       state.aiScores.clear();
       state.activeReviewUuid = null;
+      state.activeReviewSeat = null;
       state.expandedDetailRounds.clear();
       state.expandedUuids.clear();
       renderUi();
@@ -1280,7 +1342,7 @@
         const mbHtml = s.macro_bonus
           ? `<div class="mb-tag ${s.macro_bonus > 0 ? 'pos' : 'neg'}">${escHtml(s.macro_tag)}${s.macro_bonus > 0 ? '+' : ''}${s.macro_bonus}</div>`
           : '';
-        return `<tr class="${rCls}">
+        return `<tr class="${rCls}" data-seat="${s.seat}" style="cursor:pointer;" title="点击查看 ${escHtml(String(s.name || `席${s.seat}`))} 的详细复盘">
           <td>
             <div class="p-name"><span class="rk-pill ${rCls}">${s.rank}</span><span>${escHtml(String(s.name || `席${s.seat}`).slice(0, 10))}</span></div>
             <div class="p-pts">${fmtPts(s.score)} 点</div>
@@ -1336,12 +1398,13 @@
     return `${errHtml}<table class="ai-tbl"><tbody>${rows}</tbody></table>`;
   }
 
-  function getPovSeatData(data) {
+  function getPovSeatData(rep, data) {
     if (!data || !Array.isArray(data.seats) || data.seats.length === 0) return null;
-    if (typeof data.pov_seat === 'number') {
-      const found = data.seats.find((s) => s.seat === data.pov_seat);
-      if (found) return found;
-    }
+    const targetSeat = (typeof state.activeReviewSeat === 'number')
+      ? state.activeReviewSeat
+      : resolveSelfSeat(rep, data);
+    const found = data.seats.find((s) => s.seat === targetSeat);
+    if (found) return found;
     return data.seats[0];
   }
 
@@ -1352,6 +1415,7 @@
       uiRefs.drawer.className = 'drawer';
       return;
     }
+    const rep = state.replays.get(uuid);
     const scoreRec = state.aiScores.get(uuid);
     uiRefs.drawer.className = 'drawer open';
 
@@ -1361,7 +1425,7 @@
       uiRefs.drawerBody.innerHTML = `<div class="drawer-state">⏳ 正在等待 Mortal-S42 评分完成...</div>`;
       return;
     }
-    const seatData = getPovSeatData(scoreRec.data);
+    const seatData = getPovSeatData(rep, scoreRec.data);
     const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : null;
     if (!seatData || !rounds) {
       uiRefs.drawerSub.textContent = '';
@@ -1499,6 +1563,12 @@
       });
 
       if (isOpen) {
+        card.querySelectorAll('tr[data-seat]').forEach((tr) => {
+          tr.addEventListener('click', () => {
+            const seat = Number(tr.getAttribute('data-seat'));
+            if (Number.isFinite(seat)) toggleDetailReview(rep.uuid, seat);
+          });
+        });
         card.querySelector('[data-act="detail"]').addEventListener('click', () => {
           toggleDetailReview(rep.uuid);
         });
