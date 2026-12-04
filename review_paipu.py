@@ -194,6 +194,7 @@ def _convert_majsoul(data: dict) -> dict:
             mjai_evs.append({"type": "tsumo", "actor": oya, "pai": first_tsumo})
 
         hands = [list(h) for h in init_hands]
+        pon_melds: List[dict] = [{}, {}, {}, {}]
         emitted_doras = list(doras_start)
         pending_reach = None
         last_discard_seat = None
@@ -253,6 +254,8 @@ def _convert_majsoul(data: dict) -> dict:
                         if t in hands[s]:
                             hands[s].remove(t)
                 op_name = {0: "chi", 1: "pon", 2: "daiminkan"}.get(op, "pon")
+                if op_name == "pon" and pai is not None:
+                    pon_melds[s][mjai_to_deaka(pai)] = [pai] + list(consumed)
                 mjai_evs.append({"type": op_name, "actor": s, "target": target, "pai": pai, "consumed": consumed})
 
             elif et == "RecordAnGangAddGang":
@@ -263,7 +266,10 @@ def _convert_majsoul(data: dict) -> dict:
                     if tile in hands[s]:
                         hands[s].remove(tile)
                     base = mjai_to_deaka(tile)
-                    mjai_evs.append({"type": "kakan", "actor": s, "pai": tile, "consumed": [base, base, base]})
+                    prev_pon = pon_melds[s].pop(base, None)
+                    kakan_consumed = prev_pon if (prev_pon and len(prev_pon) == 3) else [base, base, base]
+                    mjai_evs.append({"type": "kakan", "actor": s, "pai": tile, "consumed": kakan_consumed})
+                    last_discard_seat = s
                 else:
                     base = mjai_to_deaka(tile)
                     consumed = []
@@ -289,10 +295,13 @@ def _convert_majsoul(data: dict) -> dict:
                     mjai_evs.append({"type": "hora", "actor": w, "target": target, "deltas": deltas, "ura_markers": li})
 
             elif et == "RecordNoTile":
+                tot_ds = [0, 0, 0, 0]
                 for sc in d.get("scores") or []:
                     ds = sc.get("deltaScores") or sc.get("delta_scores")
-                    if ds:
-                        deltas = [int(x) for x in ds]
+                    if ds and len(ds) >= 4:
+                        for i in range(4):
+                            tot_ds[i] += int(ds[i])
+                deltas = tot_ds
                 mjai_evs.append({"type": "ryukyoku", "deltas": deltas})
 
             elif et == "RecordLiuJu":
