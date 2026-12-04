@@ -3019,7 +3019,7 @@ function exportCurrentJson() {
         ? { letter: pickedBestObj.letter, label: pickedBestObj.label, is_best: !!pickedBestObj.is_best }
         : null;
     }
-    filename = `魂天道场_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
+    filename = `道场_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
   } else {
     if (!gState) {
       alert("牌局尚未加载完成，请稍候再导出。");
@@ -3039,7 +3039,7 @@ function exportCurrentJson() {
     });
     payload.game_mode = gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场";
     payload.mortal_hint = gState.hint && gState.hint.available ? gState.hint.top : null;
-    filename = `魂天道场_${gState.round_label}_第${turnNum}巡_${tsFile}.json`;
+    filename = `道场_${gState.round_label}_第${turnNum}巡_${tsFile}.json`;
   }
 
   const jsonStr = JSON.stringify(payload, null, 2);

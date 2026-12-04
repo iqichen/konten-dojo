@@ -44,7 +44,7 @@ from mortal_engine import (
     tile136_to_mjai,
 )
 from puzzle_gen import get_puzzle_bank
-from review_paipu import review_paipu_to_png
+from review_paipu import evaluate_all_seats, review_paipu_to_png
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -907,6 +907,15 @@ def api_review_paipu(req: ReviewPaipuReq):
             "image_b64": base64.b64encode(png_bytes).decode("ascii"),
             "download_name": f"复盘_{stem}.png",
         }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/review_all_seats")
+def api_review_all_seats(req: ReviewPaipuReq):
+    try:
+        raw_bytes = base64.b64decode(req.content_b64)
+        return evaluate_all_seats(raw_bytes, model=MortalModel.get())
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

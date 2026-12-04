@@ -11,9 +11,11 @@ weights/*.pth
 weights/*.pt
 weights/*.onnx
 
-# Temporary / local files
+# Local paipu, scorecards & temporary files
+牌谱/
 对局文件/
 难题/
+近7局/
 _tmp*
 *.log
 .DS_Store

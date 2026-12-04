@@ -1260,6 +1260,39 @@ def review_paipu_to_png(raw_bytes: bytes, out_path: Optional[Path] = None, seat:
     return report, png_bytes
 
 
+def evaluate_all_seats(raw_bytes: bytes, model: Optional[MortalModel] = None) -> dict:
+    """Evaluate all 4 seats of a Majsoul/Tenhou paipu for the Tampermonkey companion overlay."""
+    game = load_paipu_bytes(raw_bytes)
+    if model is None:
+        model = MortalModel.get()
+    seats_out = []
+    for s in range(4):
+        rep = evaluate_game(game, seat=s, model=model)
+        seats_out.append({
+            "seat": s,
+            "name": rep["pov_name"],
+            "rank": rep["pov_rank"],
+            "score": rep["pov_score"],
+            "overall_play": rep["overall_play"],
+            "macro_bonus": rep["macro_bonus"],
+            "macro_tag": rep["macro_tag"],
+            "overall_luck": rep["overall_luck"],
+            "overall_luck_tag": rep["overall_luck_tag"],
+            "match_rate": rep["match_rate"],
+            "decisions": rep["decisions"],
+            "bad_moves": rep["bad_moves"],
+            "wins": rep["wins"],
+            "deal_ins": rep["deal_ins"],
+        })
+    seats_out.sort(key=lambda x: x["rank"])
+    return {
+        "source": game["source"],
+        "room": game["room"],
+        "num_rounds": len(game["rounds"]),
+        "seats": seats_out,
+    }
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="雀魂 / 天凤牌谱 Mortal-S42 全自动复盘出图工具")
@@ -1272,7 +1305,14 @@ def main() -> int:
         print(f"找不到牌谱文件: {args.input}", file=sys.stderr)
         return 1
 
-    out_png = args.output if args.output is not None else args.input.with_name(f"复盘_{args.input.stem}.png")
+    if args.output is not None:
+        out_png = args.output
+    elif args.input.parent.name == "牌谱":
+        out_dir = args.input.parent / "复盘图"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_png = out_dir / f"复盘_{args.input.stem}.png"
+    else:
+        out_png = args.input.with_name(f"复盘_{args.input.stem}.png")
     report, _ = review_paipu_to_png(args.input.read_bytes(), out_path=out_png, seat=args.seat)
     mb_str = f" ({report['macro_tag']}{report['macro_bonus']:+d})" if report.get("macro_bonus") else ""
     print(
