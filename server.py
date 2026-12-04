@@ -18,8 +18,10 @@ import riichienv
 
 from board_utils import (
     WIND_CN,
+    aggregate_game_luck,
     compute_hand_shanten_waits,
     compute_kyoku_luck,
+    compute_macro_play_bonus,
     dora_from_marker,
     extract_hidden_hands,
     find_legal_idx,
@@ -678,21 +680,23 @@ class GameSession:
         if self.env.done():
             sc = list(self.env.scores())
             rks = list(self.env.ranks())
-            standings = sorted(
-                [
-                    {
-                        "seat": (s - h) % 4,
-                        "name": self.names[s],
-                        "difficulty": self.difficulties[s],
-                        "score": sc[s],
-                        "rank": rks[s],
-                        "avg_play": round(sum(self._match_eval[s]["play"]) / max(1, len(self._match_eval[s]["play"])), 1),
-                        "avg_luck": round(sum(self._match_eval[s]["luck"]) / max(1, len(self._match_eval[s]["luck"])), 1),
-                    }
-                    for s in range(4)
-                ],
-                key=lambda x: x["rank"],
-            )
+            standings = []
+            for s in range(4):
+                g_luck = aggregate_game_luck(self._match_eval[s]["luck"])
+                base_p = sum(self._match_eval[s]["play"]) / max(1, len(self._match_eval[s]["play"]))
+                d_ins = self.human_stats["deal_ins"] if s == h else 0
+                mb, mtag = compute_macro_play_bonus(g_luck, rks[s], sc[s], d_ins)
+                standings.append({
+                    "seat": (s - h) % 4,
+                    "name": self.names[s],
+                    "difficulty": self.difficulties[s],
+                    "score": sc[s],
+                    "rank": rks[s],
+                    "avg_play": round(max(0.0, min(100.0, base_p + mb)), 1),
+                    "avg_luck": g_luck,
+                    "macro_tag": mtag,
+                })
+            standings.sort(key=lambda x: x["rank"])
             game_over_info = {
                 "standings": standings,
                 "human_stats": self.human_stats,

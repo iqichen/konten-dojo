@@ -36,7 +36,7 @@ sys.path.insert(0, str(MORTAL_DIR))
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from board_utils import compute_kyoku_luck, dora_from_marker, luck_tag_for
+from board_utils import aggregate_game_luck, compute_kyoku_luck, compute_macro_play_bonus, dora_from_marker, luck_tag_for
 from mortal_engine import (
     ACTION_SPACE,
     MortalModel,
@@ -907,8 +907,10 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
         for i, s in enumerate(order)
     ]
 
-    overall_play = compute_play_score(tot_q, tot_decs)
-    overall_luck = int(round(sum(r["luck_score"] for r in round_reports) / max(1, len(round_reports))))
+    overall_luck = aggregate_game_luck([r["luck_score"] for r in round_reports])
+    base_play = compute_play_score(tot_q, tot_decs)
+    macro_bonus, macro_tag = compute_macro_play_bonus(overall_luck, pov_rank, game["final_scores"][pov], tot_deal_ins)
+    overall_play = max(0, min(100, base_play + macro_bonus))
     match_rate = round(100.0 * tot_best / tot_decs, 1) if tot_decs else 0.0
 
     return {
@@ -919,6 +921,8 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
         "pov_rank": pov_rank,
         "pov_score": game["final_scores"][pov],
         "overall_play": overall_play,
+        "macro_bonus": macro_bonus,
+        "macro_tag": macro_tag,
         "overall_luck": overall_luck,
         "overall_luck_tag": luck_tag_for(overall_luck),
         "match_rate": match_rate,
@@ -1135,6 +1139,15 @@ def render_review_png(report: dict, out_path: Optional[Path] = None) -> bytes:
     rbb = draw.textbbox((0, 0), rk_txt, font=f_mdb)
     draw.rounded_rectangle([ix, y0 + 60, ix + (rbb[2] - rbb[0]) + 18, y0 + 88], radius=7, fill=rk_bg)
     draw.text((ix + 9, y0 + 63), rk_txt, font=f_mdb, fill=rk_col)
+    if report.get("macro_tag") and report.get("macro_bonus"):
+        mb = report["macro_bonus"]
+        mb_txt = f"{report['macro_tag']} {mb:+d}"
+        m_col = (74, 222, 128) if mb > 0 else (253, 164, 175)
+        m_bg = (16, 62, 42) if mb > 0 else (76, 20, 32)
+        mx = ix + (rbb[2] - rbb[0]) + 26
+        mbb = draw.textbbox((0, 0), mb_txt, font=f_sm)
+        draw.rounded_rectangle([mx, y0 + 62, mx + (mbb[2] - mbb[0]) + 14, y0 + 86], radius=6, fill=m_bg)
+        draw.text((mx + 7, y0 + 65), mb_txt, font=f_sm, fill=m_col)
 
     draw.text((ix, y0 + 99), f"一致 {report['match_rate']}%  ·  恶手 {report['bad_moves']}/{report['decisions']}", font=f_md, fill=(203, 213, 225))
     draw.text((ix, y0 + 125), f"{report['source']} · {report['room']} ({len(report['rounds'])}局) · {report['wins']}和 {report['deal_ins']}铳", font=f_sm, fill=(148, 163, 184))
@@ -1261,9 +1274,10 @@ def main() -> int:
 
     out_png = args.output if args.output is not None else args.input.with_name(f"复盘_{args.input.stem}.png")
     report, _ = review_paipu_to_png(args.input.read_bytes(), out_path=out_png, seat=args.seat)
+    mb_str = f" ({report['macro_tag']}{report['macro_bonus']:+d})" if report.get("macro_bonus") else ""
     print(
         f"复盘完成: {report['pov_name']} ({report['pov_rank']}位 {report['pov_score']}点) | "
-        f"操作={report['overall_play']}分 | 运气={report['overall_luck']}({report['overall_luck_tag']}) | "
+        f"操作={report['overall_play']}分{mb_str} | 运气={report['overall_luck']}({report['overall_luck_tag']}) | "
         f"一致={report['match_rate']}% | 恶手={report['bad_moves']}/{report['decisions']}"
     )
     print(f"已生成高清复盘图: {out_png}")

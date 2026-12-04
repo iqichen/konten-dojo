@@ -1,3 +1,4 @@
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 import riichienv
@@ -619,3 +620,33 @@ def compute_kyoku_luck(
         "draw_excess": round(draw_excess, 2),
         "pushes": len(push_events),
     }
+
+
+def aggregate_game_luck(round_lucks: List[int]) -> int:
+    """Whole-game luck score with sqrt(N) variance restoration around neutral midpoint 66.0."""
+    if not round_lucks:
+        return 66
+    n = len(round_lucks)
+    mean_s = sum(round_lucks) / float(n)
+    scale = min(2.2, math.sqrt(n / 2.2))
+    val = 66.0 + (mean_s - 66.0) * scale
+    return int(round(max(5.0, min(99.0, val))))
+
+
+def compute_macro_play_bonus(overall_luck: int, rank: int, final_score: int, deal_ins: int) -> Tuple[int, str]:
+    """Bounded macro-awareness adjustment (+/-6 pts max) rewarding bad-luck 4th-avoidance & good-luck conversion."""
+    if overall_luck < 60:
+        if rank <= 2:
+            return 6, "逆境掌控"
+        if rank == 3:
+            return 3, "逆风避四"
+        if rank == 4 and deal_ins >= 2:
+            return -3, "逆风失控"
+        return 0, ""
+    if overall_luck >= 75:
+        if rank == 1 or final_score >= 35000:
+            return 4, "顺风收割"
+        if rank >= 3:
+            return -4, "错失好局"
+        return 0, ""
+    return 0, ""
