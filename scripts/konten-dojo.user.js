@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         魂天道场 · 雀魂牌谱 AI 伴侣 (Konten-Dojo Companion)
+// @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
 // @version      2.1.0
 // @description  纯被动捕获已结束雀魂牌谱，直连本地「魂天道场 (127.0.0.1:8765)」自动展示四家 Mortal-S42 操作分与过程运气分并下载高清复盘长图；支持导出雀魂完整牌谱 JSON。仅限历史牌谱复盘，绝不介入实时对局。
@@ -547,9 +547,8 @@
       };
 
       state.replays.set(uuid, replay);
-      // Auto-expand latest 2 replays by default
-      const recent2 = Array.from(state.replays.keys()).slice(-2);
-      state.expandedUuids = new Set(recent2);
+      // Auto-expand latest 1 replay by default
+      state.expandedUuids = new Set([uuid]);
       diag('info', `成功解码牌谱 ${uuid}：共 ${rounds.length} 局 / ${actions.length} 条事件`);
       if (!state.dojoOffline) {
         requestDojoAllSeats(replay, true);
@@ -826,8 +825,8 @@
           resize: none; border-radius: 999px;
         }
         .shell.expanded {
-          width: 504px; height: min(760px, 86vh);
-          min-width: 440px; min-height: 280px; max-width: 92vw; max-height: 92vh;
+          width: 432px; height: 356px;
+          min-width: 390px; min-height: 240px; max-width: 90vw; max-height: 90vh;
           resize: both;
         }
 
@@ -944,13 +943,6 @@
         .wl-win { color: #4ade80; font-weight: 700; font-size: 12.5px; }
         .wl-lose { color: #fca5a5; font-weight: 700; font-size: 12.5px; }
 
-        .png-btn {
-          background: rgba(146, 64, 14, 0.55); border: 1px solid rgba(245, 197, 66, 0.55);
-          color: #fde68a; border-radius: 6px; padding: 4px 7px; font-size: 12px;
-          cursor: pointer; transition: all 0.12s; white-space: nowrap;
-        }
-        .png-btn:hover { background: rgba(180, 83, 9, 0.85); border-color: #fde047; transform: translateY(-1px); }
-
         .card-actions {
           display: flex; gap: 8px; margin-top: 8px; padding-top: 8px;
           border-top: 1px solid rgba(255,255,255,0.08);
@@ -964,6 +956,8 @@
         .btn:hover { background: rgba(42, 74, 62, 0.95); border-color: #60a5fa; }
         .btn.dojo { background: #135c3e; border-color: #34d399; color: #ecfdf5; }
         .btn.dojo:hover { background: #197851; border-color: #6ee7b7; }
+        .btn.gold { background: rgba(146, 64, 14, 0.65); border-color: rgba(245, 197, 66, 0.62); color: #fef3c7; }
+        .btn.gold:hover { background: rgba(180, 83, 9, 0.88); border-color: #fde047; }
         .btn:disabled { opacity: 0.45; cursor: not-allowed; }
       </style>
 
@@ -1102,9 +1096,6 @@
             <div style="font-size:12.5px;font-weight:700;color:#e2e8f0;">${s.match_rate}%</div>
             <div class="sub-meta">${s.bad_moves}恶手</div>
           </td>
-          <td class="num">
-            <button class="png-btn" data-png-seat="${s.seat}" title="下载 ${escHtml(s.name)} 的高清复盘长图">🖼️ 长图</button>
-          </td>
         </tr>`;
       }).join('');
       return `<table class="ai-tbl">
@@ -1115,7 +1106,6 @@
             <th class="num">运气分</th>
             <th class="num">和 / 铳</th>
             <th class="num">一致 · 恶手</th>
-            <th class="num">复盘</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -1176,8 +1166,8 @@
           <div class="card-body">
             ${renderScoreTable(rep, scoreRec)}
             <div class="card-actions">
-              <button class="btn dojo" data-act="ai" ${isLoading ? 'disabled' : ''}>${scoreRec && scoreRec.data ? '🔄 重新评分' : '📊 四家 AI 评分'}</button>
-              <button class="btn" data-act="json">📥 导出雀魂牌谱</button>
+              <button class="btn gold" data-act="png" ${isLoading ? 'disabled' : ''}>🖼️ 复盘长图</button>
+              <button class="btn" data-act="json">📥 导出牌谱</button>
             </div>
           </div>
         ` : ''}
@@ -1190,17 +1180,13 @@
       });
 
       if (isOpen) {
-        card.querySelector('[data-act="ai"]').addEventListener('click', () => {
-          state.dojoOffline = false;
-          requestDojoAllSeats(rep, false);
+        card.querySelector('[data-act="png"]').addEventListener('click', () => {
+          requestDojoReviewPng(rep, null);
         });
         card.querySelector('[data-act="json"]').addEventListener('click', () => {
           const fname = replayFileName(rep);
           downloadBlob(fname, JSON.stringify(rep, null, 2));
           uiRefs.showToast(`已导出 ${fname}`);
-        });
-        card.querySelectorAll('[data-png-seat]').forEach((btn) => {
-          btn.addEventListener('click', () => requestDojoReviewPng(rep, Number(btn.dataset.pngSeat)));
         });
       }
 
