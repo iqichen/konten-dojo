@@ -21,6 +21,11 @@
 
 - **启动服务**：双击 [`start_mortal.bat`](start_mortal.bat)（或运行 `.\.venv\Scripts\python.exe server.py --open`），自动打开 `http://127.0.0.1:8765`。默认使用 Apache-2.0 权重 `weights/s42-inference.pth`，可通过 `MORTAL_DEVICE=cpu` 强制走 CPU。
 
+- **安装 / 更新雀魂复盘脚本（当前 `v1.2`）**：
+  1. 浏览器安装 [Tampermonkey（油猴）](https://www.tampermonkey.net/) 扩展。
+  2. 点击 [**一键安装 / 更新至 v1.2**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动复制 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js) 保存）。
+  3. 使用实时复盘时需保持本地 `start_mortal.bat` 运行。
+
 ---
 
 ## 🧩 核心板块与使用教程
@@ -42,14 +47,10 @@
 ### 3. 📊 雀魂实时 AI 复盘（油猴脚本 `v1.2`）
 ![雀魂实时 AI 复盘](docs/review.png)
 
-- **安装与更新**：
-  1. 浏览器安装 [Tampermonkey（油猴）](https://www.tampermonkey.net/) 扩展。
-  2. 点击 [**一键安装 / 更新至 v1.2**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或在油猴中新建脚本，完整复制 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js) 保存）。
-  3. 本地保持 `start_mortal.bat` 运行。
-- **使用方法**：
+- **使用方法**（先按上方完成油猴脚本安装并保持 `start_mortal.bat` 运行）：
   1. 在雀魂内打开任意**已结束的历史牌谱回放**，脚本自动捕获并直连本地 `127.0.0.1:8765` 算出**四家操作分（含大局观微调）与 6 档过程运气分**。
   2. 右上角支持原位展开/收起（快捷键 **`Alt+M`**），可自由拖拽与拉伸。
-  3. 点击 **`📊 详细复盘`** 向左 0 延迟展开逐局手风琴窗口：每小局一行展示得失点、操作分、运气分与恶手数（统一阈值 `Q ≥ 1.0`），红条自动高亮本场 Top 3 重点局，点击任意局按巡目展开分色恶手对比；点击 **`📥 导出牌谱`** 可保存完整雀魂 JSON。
+  3. 点击 **`📊 详细复盘`** 向左 0 延迟展开逐局手风琴窗口：自动锁定本人视角（支持点击顶部 4 人标签或右侧任意玩家行切换视角），每小局一行展示得失点、操作分、运气分与恶手数（统一阈值 `Q ≥ 1.0`），红条自动高亮本场 Top 3 重点局，点击任意局按巡目展开分色恶手对比；点击 **`📥 导出牌谱`** 可保存完整雀魂 JSON。
 - *合规声明：脚本纯被动监听历史牌谱回放，仅供赛后复盘学习，绝不介入任何实时对局。*
 - *进阶命令行工具*：仓库内另附 `review_paipu.py`（终端逐局复盘）与 `sim_turn.py`（争议切牌 500 盘同牌山蒙特卡洛验算）。
 
