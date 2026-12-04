@@ -24,6 +24,34 @@
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
+  const STORAGE_ACC_KEY = 'kd_self_account_id';
+  const STORAGE_NICK_KEY = 'kd_self_nickname';
+
+  function loadStoredSelf() {
+    try {
+      const id = Number(localStorage.getItem(STORAGE_ACC_KEY) || 0);
+      const nick = String(localStorage.getItem(STORAGE_NICK_KEY) || '');
+      return { accountId: id > 0 ? id : null, nickname: nick };
+    } catch {
+      return { accountId: null, nickname: '' };
+    }
+  }
+
+  function saveSelfIdentity(accountId, nickname = '') {
+    const id = Number(accountId || 0);
+    if (id > 0) {
+      state.myAccountId = id;
+      try { localStorage.setItem(STORAGE_ACC_KEY, String(id)); } catch {}
+    }
+    if (nickname) {
+      state.myNickname = String(nickname);
+      try { localStorage.setItem(STORAGE_NICK_KEY, state.myNickname); } catch {}
+    }
+    scheduleUiUpdate();
+  }
+
+  const _storedSelf = loadStoredSelf();
+
   // =========================================================================
   // Global State
   // =========================================================================
@@ -37,6 +65,8 @@
     rawQueue: [],             // frames buffered before pbRoot is ready
     replays: new Map(),       // uuid -> decoded full paipu object
     aiScores: new Map(),      // uuid -> { loading, error, data }
+    myAccountId: _storedSelf.accountId,
+    myNickname: _storedSelf.nickname,
     activeReviewUuid: null,   // uuid currently open in left detail review drawer
     activeReviewSeat: null,   // null = auto-detect self; 0-3 = manually selected player seat
     expandedDetailRounds: new Set(), // expanded round indices in left detail review drawer
@@ -402,16 +432,25 @@
 
         const methodName = pending.methodName;
         const shortName = methodName.split('.').pop() || '';
-        if (!/^fetchGameRecord$/i.test(shortName)) return;
+        const isRecord = /^fetchGameRecord$/i.test(shortName);
+        const isRecordList = /^fetchGameRecordList$/i.test(shortName);
+        const isLoginLike = /^(oauth2Login|login|emailLogin|fetchAccountInfo|fetchSelfInfo)$/i.test(shortName);
+        if (!isRecord && !isRecordList && !isLoginLike) return;
 
         const wrapper = decodeWrapper(bytes.subarray(3));
         const resType = resolveRpcResponseType(methodName);
         if (!resType) {
-          diag('warn', `未找到响应类型: ${methodName}`);
+          if (isRecord) diag('warn', `未找到响应类型: ${methodName}`);
           return;
         }
         const decodedMsg = resType.decode(wrapper.data);
-        handleSingleRecordResponse(resType, decodedMsg);
+        if (isRecord) {
+          handleSingleRecordResponse(resType, decodedMsg);
+        } else if (isLoginLike) {
+          handleLoginIdentityResponse(resType, decodedMsg);
+        } else if (isRecordList) {
+          handleRecordListIdentityResponse(resType, decodedMsg);
+        }
       }
     } catch (e) {
       diag('warn', '解码 WebSocket 帧时出错', String(e));
@@ -451,6 +490,51 @@
   // =========================================================================
   // 3. Record List & Full Replay Decoding
   // =========================================================================
+  function handleLoginIdentityResponse(resType, decodedMsg) {
+    try {
+      const obj = resType.toObject(decodedMsg, { longs: Number, enums: Number, bytes: String, defaults: false });
+      const acc = obj.account || {};
+      const id = pick(obj, 'accountId', 'account_id') || pick(acc, 'accountId', 'account_id');
+      const nick = acc.nickname || obj.nickname || '';
+      if (id) {
+        saveSelfIdentity(id, nick);
+        diag('info', `已识别当前账号: ${nick || id} (${id})`);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleRecordListIdentityResponse(resType, decodedMsg) {
+    try {
+      const obj = resType.toObject(decodedMsg, { longs: Number, enums: Number, bytes: String, defaults: false });
+      const list = pick(obj, 'recordList', 'record_list') || [];
+      if (!Array.isArray(list) || list.length < 2) return;
+      const freq = new Map();
+      const nicks = new Map();
+      for (const rec of list) {
+        const seenInGame = new Set();
+        for (const acc of (rec && rec.accounts) || []) {
+          const id = Number(pick(acc, 'accountId', 'account_id') || 0);
+          if (!id || seenInGame.has(id)) continue;
+          seenInGame.add(id);
+          freq.set(id, (freq.get(id) || 0) + 1);
+          if (acc.nickname) nicks.set(id, String(acc.nickname));
+        }
+      }
+      let bestId = 0, bestCnt = 0;
+      for (const [id, cnt] of freq.entries()) {
+        if (cnt > bestCnt) { bestId = id; bestCnt = cnt; }
+      }
+      if (bestId && bestCnt >= Math.max(2, Math.ceil(list.length * 0.6))) {
+        saveSelfIdentity(bestId, nicks.get(bestId) || '');
+        diag('info', `已从牌谱列表识别当前账号: ${nicks.get(bestId) || bestId} (${bestId})`);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   function normalizeHead(head) {
     if (!head) return null;
     const uuid = head.uuid || '';
@@ -751,16 +835,16 @@
   }
 
   function detectSelfIdentity() {
-    let accountId = null;
-    let nickname = '';
+    let accountId = state.myAccountId || null;
+    let nickname = state.myNickname || '';
     let replaySeat = null;
     try {
       const gm = PAGE_WIN.GameMgr && PAGE_WIN.GameMgr.Inst;
       if (gm) {
-        if (gm.account_id) accountId = Number(gm.account_id);
+        if (!accountId && gm.account_id) accountId = Number(gm.account_id);
         if (gm.account_data) {
           if (!accountId && gm.account_data.account_id) accountId = Number(gm.account_data.account_id);
-          if (gm.account_data.nickname) nickname = String(gm.account_data.nickname);
+          if (!nickname && gm.account_data.nickname) nickname = String(gm.account_data.nickname);
         }
       }
       const dm = PAGE_WIN.view && PAGE_WIN.view.DesktopMgr && PAGE_WIN.view.DesktopMgr.Inst;
@@ -786,8 +870,7 @@
       if (hit && typeof hit.seat === 'number') return hit.seat;
     }
     if (typeof self.replaySeat === 'number') return self.replaySeat;
-    if (data && typeof data.pov_seat === 'number') return data.pov_seat;
-    return 0;
+    return -1;
   }
 
   function toggleDetailReview(uuid, seat = null) {
@@ -1449,9 +1532,10 @@
 
   function getPovSeatData(rep, data) {
     if (!data || !Array.isArray(data.seats) || data.seats.length === 0) return null;
-    const targetSeat = (typeof state.activeReviewSeat === 'number')
+    let targetSeat = (typeof state.activeReviewSeat === 'number')
       ? state.activeReviewSeat
       : resolveSelfSeat(rep, data);
+    if (targetSeat < 0) targetSeat = (typeof data.pov_seat === 'number') ? data.pov_seat : 0;
     const found = data.seats.find((s) => s.seat === targetSeat);
     if (found) return found;
     return data.seats[0];
