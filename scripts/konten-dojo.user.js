@@ -923,6 +923,31 @@
           font-size: 12px; color: #8fb8aa; font-weight: 600; white-space: nowrap;
           overflow: hidden; text-overflow: ellipsis;
         }
+        .drawer-tabs {
+          display: none; align-items: center; gap: 5px;
+          padding: 6px 10px;
+          background: rgba(6, 18, 14, 0.52);
+          border-bottom: 1px solid rgba(255,255,255,0.08);
+          flex-shrink: 0;
+        }
+        .drawer-tabs.show { display: flex; }
+        .d-tab {
+          flex: 1; min-width: 0;
+          display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+          padding: 3px 6px; border-radius: 6px;
+          border: 1px solid rgba(148,163,184,0.2);
+          background: rgba(15, 34, 28, 0.65);
+          color: #94a3b8; font-size: 11px; font-weight: 600;
+          cursor: pointer; transition: all 0.12s;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .d-tab:hover { color: #f1f5f9; border-color: rgba(148,163,184,0.45); background: rgba(30, 52, 44, 0.85); }
+        .d-tab.active {
+          color: #fef08a; border-color: rgba(245, 197, 66, 0.58);
+          background: rgba(245, 197, 66, 0.16); font-weight: 700;
+        }
+        .d-tab-rk { font-size: 10px; opacity: 0.72; flex-shrink: 0; }
+        .d-tab-nm { overflow: hidden; text-overflow: ellipsis; }
         .drawer-body {
           flex: 0 1 auto; overflow-y: auto; overflow-x: hidden;
           padding: 8px 10px 10px; background: rgba(5, 14, 11, 0.42);
@@ -1129,9 +1154,22 @@
         .ai-tbl tr:last-child td { border-bottom: none; }
         .ai-tbl tr.r1 td:first-child { border-left: 3px solid #facc15; padding-left: 7px; }
         .ai-tbl tr.r4 td:first-child { border-left: 3px solid #f87171; padding-left: 7px; }
-        .ai-tbl tr:hover { background: rgba(56, 189, 248, 0.08); }
+        .ai-tbl tr.clickable { cursor: pointer; transition: background 0.12s; }
+        .ai-tbl tr.clickable:hover { background: rgba(56, 189, 248, 0.09); }
+        .ai-tbl tr.viewing { background: rgba(245, 197, 66, 0.12); box-shadow: inset -2px 0 0 rgba(245, 197, 66, 0.72); }
+        .ai-tbl tr.viewing:hover { background: rgba(245, 197, 66, 0.16); }
 
         .p-name { font-size: 13px; font-weight: 700; color: #f8fafc; display: flex; align-items: center; gap: 5px; }
+        .me-tag {
+          font-size: 10px; font-weight: 800; padding: 0 4px; line-height: 15px;
+          border-radius: 4px; background: rgba(245, 197, 66, 0.2);
+          color: #fde047; border: 1px solid rgba(245, 197, 66, 0.45); flex-shrink: 0;
+        }
+        .row-cue {
+          display: inline-block; margin-left: 3px; font-size: 12px; font-weight: 800;
+          color: #fde68a; opacity: 0; transition: opacity 0.12s;
+        }
+        .ai-tbl tr.clickable:hover .row-cue, .ai-tbl tr.viewing .row-cue { opacity: 0.85; }
         .rk-pill {
           display: inline-flex; align-items: center; justify-content: center;
           width: 19px; height: 19px; border-radius: 5px; font-size: 11px; font-weight: 800;
@@ -1179,6 +1217,7 @@
             <button class="hdr-btn" id="qh-drawer-expand-all" title="展开/收起全部有恶手的局">全展开</button>
             <button class="hdr-btn" id="qh-drawer-close" title="关闭详细复盘">✕</button>
           </div>
+          <div class="drawer-tabs" id="qh-drawer-tabs"></div>
           <div class="drawer-body" id="qh-drawer-body"></div>
         </div>
 
@@ -1225,6 +1264,7 @@
       host,
       drawer: $('qh-drawer'),
       drawerSub: $('qh-drawer-sub'),
+      drawerTabs: $('qh-drawer-tabs'),
       drawerExpandAll: $('qh-drawer-expand-all'),
       drawerClose: $('qh-drawer-close'),
       drawerBody: $('qh-drawer-body'),
@@ -1335,16 +1375,23 @@
       return `<div class="ai-msg">⏳ 正在调用本地魂天道场 Mortal-S42 计算四家操作分与运气分...</div>`;
     }
     if (scoreRec && scoreRec.data && Array.isArray(scoreRec.data.seats)) {
+      const selfSeat = resolveSelfSeat(rep, scoreRec.data);
+      const isThisOpen = state.uiExpanded && state.activeReviewUuid === rep.uuid;
+      const viewingSeat = isThisOpen
+        ? (typeof state.activeReviewSeat === 'number' ? state.activeReviewSeat : selfSeat)
+        : -1;
       const rows = scoreRec.data.seats.map((s) => {
         const pCol = s.overall_play >= 85 ? '#4ade80' : (s.overall_play >= 70 ? '#38bdf8' : '#fda4af');
         const lCol = s.overall_luck >= 90 ? '#fde047' : (s.overall_luck >= 75 ? '#f5c542' : (s.overall_luck >= 60 ? '#cbd5e1' : (s.overall_luck >= 45 ? '#c084fc' : '#f87171')));
         const rCls = s.rank === 1 ? 'r1' : (s.rank === 4 ? 'r4' : '');
+        const vCls = s.seat === viewingSeat ? 'viewing' : '';
+        const meHtml = s.seat === selfSeat ? `<span class="me-tag">我</span>` : '';
         const mbHtml = s.macro_bonus
           ? `<div class="mb-tag ${s.macro_bonus > 0 ? 'pos' : 'neg'}">${escHtml(s.macro_tag)}${s.macro_bonus > 0 ? '+' : ''}${s.macro_bonus}</div>`
           : '';
-        return `<tr class="${rCls}" data-seat="${s.seat}" style="cursor:pointer;" title="点击查看 ${escHtml(String(s.name || `席${s.seat}`))} 的详细复盘">
+        return `<tr class="${rCls} clickable ${vCls}" data-seat="${s.seat}" title="点击查看 ${escHtml(String(s.name || `席${s.seat}`))} 的详细复盘">
           <td>
-            <div class="p-name"><span class="rk-pill ${rCls}">${s.rank}</span><span>${escHtml(String(s.name || `席${s.seat}`).slice(0, 10))}</span></div>
+            <div class="p-name"><span class="rk-pill ${rCls}">${s.rank}</span><span>${escHtml(String(s.name || `席${s.seat}`).slice(0, 8))}</span>${meHtml}</div>
             <div class="p-pts">${fmtPts(s.score)} 点</div>
           </td>
           <td class="num">
@@ -1359,7 +1406,7 @@
             <div><span class="wl-win">${s.wins}和</span> <span class="wl-lose">${s.deal_ins}铳</span></div>
           </td>
           <td class="num">
-            <div style="font-size:12.5px;font-weight:700;color:#e2e8f0;">${s.match_rate}%</div>
+            <div style="font-size:12.5px;font-weight:700;color:#e2e8f0;">${s.match_rate}%<span class="row-cue">›</span></div>
             <div class="sub-meta">${s.bad_moves}恶手</div>
           </td>
         </tr>`;
@@ -1421,6 +1468,8 @@
 
     if (!scoreRec || scoreRec.loading) {
       uiRefs.drawerSub.textContent = '';
+      uiRefs.drawerTabs.className = 'drawer-tabs';
+      uiRefs.drawerTabs.innerHTML = '';
       uiRefs.drawerExpandAll.style.display = 'none';
       uiRefs.drawerBody.innerHTML = `<div class="drawer-state">⏳ 正在等待 Mortal-S42 评分完成...</div>`;
       return;
@@ -1429,12 +1478,34 @@
     const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : null;
     if (!seatData || !rounds) {
       uiRefs.drawerSub.textContent = '';
+      uiRefs.drawerTabs.className = 'drawer-tabs';
+      uiRefs.drawerTabs.innerHTML = '';
       uiRefs.drawerExpandAll.style.display = 'none';
       uiRefs.drawerBody.innerHTML = `<div class="drawer-state">⚠ 暂无逐局复盘数据，请重启本地魂天道场后重试</div>`;
       return;
     }
 
-    uiRefs.drawerSub.textContent = `· ${seatData.name}`;
+    const selfSeat = resolveSelfSeat(rep, scoreRec.data);
+    uiRefs.drawerSub.textContent = `· ${seatData.name}${seatData.seat === selfSeat ? ' (我)' : ''}`;
+
+    // Render 4-player quick switcher tabs
+    uiRefs.drawerTabs.className = 'drawer-tabs show';
+    uiRefs.drawerTabs.innerHTML = scoreRec.data.seats.map((s) => {
+      const active = s.seat === seatData.seat ? 'active' : '';
+      const label = escHtml(String(s.name || `席${s.seat}`).slice(0, 6));
+      const meMark = s.seat === selfSeat ? '·我' : '';
+      return `<button class="d-tab ${active}" data-tab-seat="${s.seat}" title="切换到 ${escHtml(String(s.name || `席${s.seat}`))} 的详细复盘"><span class="d-tab-rk">${s.rank}位</span><span class="d-tab-nm">${label}${meMark}</span></button>`;
+    }).join('');
+    uiRefs.drawerTabs.querySelectorAll('.d-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const seat = Number(btn.getAttribute('data-tab-seat'));
+        if (Number.isFinite(seat) && seat !== seatData.seat) {
+          state.activeReviewSeat = seat;
+          state.expandedDetailRounds.clear();
+          renderUi();
+        }
+      });
+    });
     const badRoundIdxs = rounds.filter((r) => r.bad_moves && r.bad_moves.length > 0).map((r) => r.idx);
     const allOpen = badRoundIdxs.length > 0 && badRoundIdxs.every((i) => state.expandedDetailRounds.has(i));
     uiRefs.drawerExpandAll.style.display = badRoundIdxs.length > 0 ? 'inline-flex' : 'none';
