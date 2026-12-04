@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>魂天道场 · 日麻决策与实战训练台</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E" />
 <style>
   :root {
     --bg: #0b1915;
@@ -1150,23 +1151,9 @@
 </head>
 <body>
 
-<input type="file" id="jsonFileInput" accept=".json,.mjlog,.xml,application/json,text/xml" style="display:none;" onchange="handleImportJson(event)" />
+<input type="file" id="jsonFileInput" accept=".json,application/json" style="display:none;" onchange="handleImportJson(event)" />
 <div id="toastMsg" class="toast"></div>
-<div id="dropOverlay" class="drop-overlay">📂 松开鼠标即可导入牌谱（支持雀魂/天凤复盘图或难题复刻）</div>
-<div id="paipuReportModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(4,8,18,0.86);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;" onclick="if(event.target===this)closePaipuReportModal()">
-  <div style="background:#0c1426;border:1px solid rgba(56,189,248,0.35);border-radius:14px;max-width:94vw;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,0.72);">
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,0.1);gap:12px;">
-      <span id="paipuReportTitle" style="font-size:14px;font-weight:700;color:#e2e8f0;">📊 Mortal-S42 牌谱复盘战报</span>
-      <div style="display:flex;gap:8px;">
-        <a id="paipuReportDownload" download="复盘战报.png" style="padding:5px 12px;border-radius:8px;background:#0284c7;color:#fff;font-size:12.5px;font-weight:600;text-decoration:none;cursor:pointer;">💾 保存 PNG</a>
-        <button onclick="closePaipuReportModal()" style="padding:5px 12px;border-radius:8px;background:rgba(255,255,255,0.1);color:#e2e8f0;border:none;font-size:12.5px;font-weight:600;cursor:pointer;">✕ 关闭</button>
-      </div>
-    </div>
-    <div style="overflow:auto;padding:12px;text-align:center;">
-      <img id="paipuReportImg" alt="Mortal-S42 复盘战报" style="max-width:100%;height:auto;border-radius:8px;display:block;margin:0 auto;" />
-    </div>
-  </div>
-</div>
+<div id="dropOverlay" class="drop-overlay">📂 松开鼠标即可导入道场牌谱或难题 JSON</div>
 
 <div class="topbar">
   <div class="brand" title="魂天道场">
@@ -3140,79 +3127,13 @@ async function takeOverPuzzleInPlay() {
   }
 }
 
-function closePaipuReportModal() {
-  const m = document.getElementById("paipuReportModal");
-  if (m) m.style.display = "none";
-}
-
-function _arrayBufferToBase64(buf) {
-  const bytes = new Uint8Array(buf);
-  let bin = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(bin);
-}
-
-function _isExternalPaipu(filename, text, parsedJson) {
-  const low = String(filename || "").toLowerCase();
-  if (low.endsWith(".mjlog") || low.endsWith(".xml")) return true;
-  const trimmed = String(text || "").trimStart();
-  if (trimmed.startsWith("<mjloggm")) return true;
-  if (parsedJson && typeof parsedJson === "object") {
-    if (Array.isArray(parsedJson.rounds) && (parsedJson.head || parsedJson.uuid)) return true; // Majsoul JSON
-    if (Array.isArray(parsedJson.log) && Array.isArray(parsedJson.name)) return true;          // Tenhou JSON
-  }
-  return false;
-}
-
-async function _reviewExternalPaipuFile(file, arrayBuf) {
-  showToast("⏳ 正在用 Mortal-S42 复盘并生成高清战报图...");
-  const res = await fetch("/api/review_paipu", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      filename: file.name || "paipu.json",
-      content_b64: _arrayBufferToBase64(arrayBuf),
-    }),
-  });
-  if (!res.ok) throw new Error(await res.text());
-  const out = await res.json();
-  const dataUrl = "data:image/png;base64," + out.image_b64;
-  document.getElementById("paipuReportImg").src = dataUrl;
-  const dl = document.getElementById("paipuReportDownload");
-  dl.href = dataUrl;
-  dl.download = out.download_name || "复盘战报.png";
-  const rp = out.report || {};
-  document.getElementById("paipuReportTitle").textContent =
-    `📊 ${rp.source || ""}复盘 · ${rp.pov_name || ""}（操作 ${rp.overall_play ?? "-"} 分 · 运气 ${rp.overall_luck ?? "-"} ${rp.overall_luck_tag || ""}）`;
-  document.getElementById("paipuReportModal").style.display = "flex";
-  showToast(`✅ 复盘完成：操作 ${rp.overall_play} 分 · 恶手 ${rp.bad_moves} 手`);
-}
-
 async function importJsonFile(file) {
   if (!file) return;
   try {
-    const arrayBuf = await file.arrayBuffer();
-    const lowName = String(file.name || "").toLowerCase();
-    // Gzipped .mjlog or XML -> send directly to Mortal paipu reviewer!
-    const headBytes = new Uint8Array(arrayBuf.slice(0, 2));
-    const isGzip = headBytes.length >= 2 && headBytes[0] === 0x1f && headBytes[1] === 0x8b;
-    if (isGzip || lowName.endsWith(".mjlog") || lowName.endsWith(".xml")) {
-      await _reviewExternalPaipuFile(file, arrayBuf);
-      return;
-    }
-
-    const text = new TextDecoder("utf-8").decode(arrayBuf);
+    const text = await file.text();
     let data = null;
     try { data = JSON.parse(text); } catch (_) {}
-
-    if (_isExternalPaipu(file.name, text, data)) {
-      await _reviewExternalPaipuFile(file, arrayBuf);
-      return;
-    }
-    if (!data) throw new Error("文件不是有效的 JSON 或天凤牌谱格式");
+    if (!data) throw new Error("文件不是有效的 JSON 格式");
 
     // Import target follows the currently active tab so BOTH tabs interoperate seamlessly!
     if (activeTab === "play") {

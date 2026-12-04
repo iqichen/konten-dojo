@@ -1,26 +1,25 @@
 #!/usr/bin/env python3
 """
-魂天道场 · Mortal-S42 牌谱全自动复盘出图工具 (review_paipu.py)
+魂天道场 · Mortal-S42 牌谱全自动复盘引擎 (review_paipu.py)
 
 支持格式：
-  1. 雀魂牌谱 JSON (majsoul-exporter 导出)
+  1. 雀魂牌谱 JSON (魂天道场油猴脚本导出)
   2. 天凤牌谱 JSON (tenhou.net/6 格式)
   3. 天凤牌谱 XML / .mjlog (<mjloggm> 格式，支持 gzip 压缩)
 
 特性：
   - 自动识别本家视角，无需手动选人
   - 统一复用魂天道场「操作分 + 运气分」评分体系
-  - 直接输出 1500px 宽暗夜电竞风高清复盘 PNG（左 22% 紧凑双行局总览 + 右 78% 双行恶手小卡，无恶手留空）
+  - 为本地服务 `/api/review_all_seats` 提供四家总览与逐局恶手明细
 
 用法：
-  python review_paipu.py <牌谱路径> [-o 输出.png] [--seat 0]
+  python review_paipu.py <牌谱路径> [--seat 0]
 """
 
 from __future__ import annotations
 
 import argparse
 import gzip
-import io
 import json
 import os
 import re
@@ -34,9 +33,8 @@ MORTAL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(MORTAL_DIR))
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
 
-from board_utils import aggregate_game_luck, compute_kyoku_luck, compute_macro_play_bonus, dora_from_marker, luck_tag_for
+from board_utils import aggregate_game_luck, compute_kyoku_luck, compute_macro_play_bonus, luck_tag_for
 from mortal_engine import (
     ACTION_SPACE,
     MortalModel,
@@ -868,7 +866,7 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
         n_dec = len(decs)
         q_sum = sum(min(d["q_loss"], 2.2) for d in decs)
         play_sc = compute_play_score(q_sum, n_dec)
-        bads = sorted([d for d in decs if d["is_bad"]], key=lambda x: -x["q_loss"])
+        bads = sorted([d for d in decs if d["is_bad"]], key=lambda x: (x["turn"], -x["q_loss"]))
 
         # Unified 5-dimension Process Luck Score v2 (shared with server.py)
         hora_info = rd["hora_info"]
@@ -936,330 +934,6 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
     }
 
 
-# =====================================================================
-# 4. Crisp Dark Cyber PNG Renderer (22% 2-Line Left | 78% 2-Line Mistake Cards)
-# =====================================================================
-def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-    candidates = (
-        [r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\simhei.ttf", r"C:\Windows\Fonts\msyh.ttc"]
-        if bold
-        else [r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"]
-    )
-    for p in candidates:
-        if os.path.exists(p):
-            try:
-                return ImageFont.truetype(p, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
-
-
-def _compact_action_tokens(idx: int) -> Tuple[str, Optional[str]]:
-    if 0 <= idx <= 36:
-        return "", TILE_NAMES_37[idx]
-    if idx == 37:
-        return "立直", None
-    if idx in (38, 39, 40):
-        return "吃", None
-    if idx == 41:
-        return "碰", None
-    if idx == 42:
-        return "杠", None
-    if idx == 43:
-        return "和", None
-    if idx == 44:
-        return "九种", None
-    return "过", None
-
-
-def _draw_mini_tile(draw: ImageDraw.ImageDraw, x: int, y: int, tile_mj: str, f_tile: ImageFont.FreeTypeFont) -> int:
-    w, h = 32, 26
-    is_red = tile_mj.endswith("r")
-    suit = tile_mj[1] if len(tile_mj) >= 2 else "z"
-    bg = (255, 241, 242) if is_red else (248, 250, 252)
-    border = (244, 63, 94) if is_red else (148, 163, 184)
-    draw.rounded_rectangle([x, y, x + w, y + h], radius=4, fill=bg, outline=border, width=1)
-
-    z_cn = {"E": "东", "S": "南", "W": "西", "N": "北", "P": "白", "F": "发", "C": "中"}
-    s_cn = {"m": "万", "p": "筒", "s": "索"}
-    if tile_mj in z_cn:
-        txt = z_cn[tile_mj]
-        col = (22, 163, 74) if tile_mj == "F" else ((220, 38, 38) if tile_mj == "C" else (30, 41, 59))
-    else:
-        txt = f"{tile_mj[0]}{s_cn.get(suit, '')}"
-        col = (220, 38, 38) if (suit == "m" or is_red) else ((29, 78, 216) if suit == "p" else (21, 128, 61))
-
-    bbox = draw.textbbox((0, 0), txt, font=f_tile)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    draw.text((x + (w - tw) / 2, y + (h - th) / 2 - 2), txt, font=f_tile, fill=col)
-    return w
-
-
-def _measure_2line_card(draw: ImageDraw.ImageDraw, m: dict, f_md: ImageFont.FreeTypeFont, f_sm: ImageFont.FreeTypeFont) -> int:
-    p1, tile1 = _compact_action_tokens(m["actual_idx"])
-    p2, tile2 = _compact_action_tokens(m["best_idx"])
-    top_w = 0
-    if p1:
-        top_w += int(draw.textlength(p1, font=f_md)) + 2
-    if tile1:
-        top_w += 34
-    top_w += int(draw.textlength("→", font=f_md)) + 4
-    if p2:
-        top_w += int(draw.textlength(p2, font=f_md)) + 2
-    if tile2:
-        top_w += 34
-    bot_txt = f"T{m['turn']} · -{m['q_loss']:.1f}"
-    bot_w = int(draw.textlength(bot_txt, font=f_sm))
-    return max(92, max(top_w, bot_w) + 18)
-
-
-def _draw_2line_card(
-    draw: ImageDraw.ImageDraw,
-    x: int,
-    y: int,
-    m: dict,
-    w: int,
-    f_md: ImageFont.FreeTypeFont,
-    f_sm: ImageFont.FreeTypeFont,
-    f_tile: ImageFont.FreeTypeFont,
-):
-    h = 54
-    severe = m["q_loss"] >= 1.8
-    bg = (64, 18, 32) if severe else (42, 30, 18)
-    bd = (244, 63, 94) if severe else (245, 158, 11)
-    q_col = (253, 164, 175) if severe else (253, 224, 71)
-
-    draw.rounded_rectangle([x, y, x + w, y + h], radius=8, fill=bg, outline=bd, width=1)
-
-    # Top line: [actual] -> [best] centered
-    p1, tile1 = _compact_action_tokens(m["actual_idx"])
-    p2, tile2 = _compact_action_tokens(m["best_idx"])
-    arrow_w = int(draw.textlength("→", font=f_md))
-    top_w = (int(draw.textlength(p1, font=f_md)) + 2 if p1 else 0) + (32 if tile1 else 0) + arrow_w + 6
-    top_w += (int(draw.textlength(p2, font=f_md)) + 2 if p2 else 0) + (32 if tile2 else 0)
-    cx = x + (w - top_w) // 2
-    ty = y + 5
-
-    if p1:
-        draw.text((cx, ty + 3), p1, font=f_md, fill=(254, 202, 202))
-        cx += int(draw.textlength(p1, font=f_md)) + 2
-    if tile1:
-        cx += _draw_mini_tile(draw, cx, ty, tile1, f_tile)
-    cx += 3
-    draw.text((cx, ty + 3), "→", font=f_md, fill=(148, 163, 184))
-    cx += arrow_w + 3
-    if p2:
-        draw.text((cx, ty + 3), p2, font=f_md, fill=(125, 211, 252))
-        cx += int(draw.textlength(p2, font=f_md)) + 2
-    if tile2:
-        _draw_mini_tile(draw, cx, ty, tile2, f_tile)
-
-    # Bottom line: T6 · -2.7 centered
-    bot_txt = f"T{m['turn']} · -{m['q_loss']:.1f}"
-    bbb = draw.textbbox((0, 0), bot_txt, font=f_sm)
-    draw.text((x + (w - (bbb[2] - bbb[0])) / 2, y + 34), bot_txt, font=f_sm, fill=q_col)
-
-
-def render_review_png(report: dict, out_path: Optional[Path] = None) -> bytes:
-    W = 1500
-    PAD = 28
-    LEFT_W = 324       # ~22% ultra-compact 2-line round overview
-    RIGHT_X = PAD + LEFT_W + 16
-    RIGHT_W = W - RIGHT_X - PAD  # ~76% spacious 2-line mistake lane (fits 8-10 cards per row!)
-
-    f_title = _load_font(26, bold=True)
-    f_big = _load_font(30, bold=True)
-    f_md = _load_font(16, bold=False)
-    f_mdb = _load_font(16, bold=True)
-    f_sm = _load_font(13, bold=False)
-    f_smb = _load_font(13, bold=True)
-    f_tile = _load_font(13, bold=True)
-
-    dummy_draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    row_layouts = []
-    for r in report["rounds"]:
-        lines: List[List[Tuple[dict, int]]] = []
-        cur_line: List[Tuple[dict, int]] = []
-        cur_w = 0
-        for m in r["bad_moves"]:
-            cw = _measure_2line_card(dummy_draw, m, f_mdb, f_smb)
-            if cur_line and cur_w + 8 + cw > RIGHT_W - 8:
-                lines.append(cur_line)
-                cur_line = [(m, cw)]
-                cur_w = cw
-            else:
-                cur_w = (cur_w + 8 + cw) if cur_line else cw
-                cur_line.append((m, cw))
-        if cur_line:
-            lines.append(cur_line)
-        n_lines = max(1, len(lines))
-        row_h = 68 if n_lines == 1 else (14 + n_lines * 62)
-        row_layouts.append((r, lines, row_h))
-
-    HEADER_H = 160
-    TBL_HEAD_H = 38
-    FOOTER_H = 36
-    H = PAD + HEADER_H + 14 + TBL_HEAD_H + sum(x[2] for x in row_layouts) + FOOTER_H + PAD
-
-    img = Image.new("RGB", (W, H), (10, 16, 31))
-    draw = ImageDraw.Draw(img)
-    draw.rectangle([0, 0, W, 5], fill=(56, 189, 248))
-
-    # --- TOP 3-COLUMN SUMMARY ---
-    y0 = PAD + 4
-    c1_w, c2_w = 560, 400
-    c3_w = W - PAD * 2 - c1_w - c2_w - 28
-    c1_x = PAD
-    c2_x = c1_x + c1_w + 14
-    c3_x = c2_x + c2_w + 14
-
-    for cx, cw in ((c1_x, c1_w), (c2_x, c2_w), (c3_x, c3_w)):
-        draw.rounded_rectangle([cx, y0, cx + cw, y0 + HEADER_H], radius=14, fill=(17, 25, 44), outline=(38, 52, 78), width=1)
-
-    def draw_ring(cx: int, cy: int, rad: int, score: int, label: str, ring_col: Tuple[int, int, int]):
-        draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=(11, 18, 34), outline=(35, 48, 72), width=6)
-        end_ang = -90 + int(360 * max(0, min(100, score)) / 100.0)
-        draw.arc([cx - rad, cy - rad, cx + rad, cy + rad], start=-90, end=end_ang, fill=ring_col, width=6)
-        stxt = str(score)
-        bb = draw.textbbox((0, 0), stxt, font=f_big)
-        draw.text((cx - (bb[2] - bb[0]) / 2, cy - 22), stxt, font=f_big, fill=ring_col)
-        lbb = draw.textbbox((0, 0), label, font=f_sm)
-        draw.text((cx - (lbb[2] - lbb[0]) / 2, cy + 12), label, font=f_sm, fill=(203, 213, 225))
-
-    play_col = (74, 222, 128) if report["overall_play"] >= 85 else ((56, 189, 248) if report["overall_play"] >= 70 else (248, 113, 113))
-    luck_col = (251, 191, 36) if report["overall_luck"] >= 75 else ((148, 163, 184) if report["overall_luck"] >= 60 else ((192, 132, 252) if report["overall_luck"] >= 45 else (248, 113, 113)))
-    draw_ring(c1_x + 68, y0 + HEADER_H // 2, 47, report["overall_play"], "操作分", play_col)
-    draw_ring(c1_x + 176, y0 + HEADER_H // 2, 47, report["overall_luck"], report["overall_luck_tag"], luck_col)
-
-    ix = c1_x + 242
-    draw.text((ix, y0 + 20), report["pov_name"][:12], font=f_title, fill=(248, 250, 252))
-    rk_col = (250, 204, 21) if report["pov_rank"] == 1 else ((248, 113, 113) if report["pov_rank"] == 4 else (148, 163, 184))
-    rk_bg = (66, 52, 14) if report["pov_rank"] == 1 else ((76, 20, 32) if report["pov_rank"] == 4 else (30, 41, 59))
-    rk_txt = f"{report['pov_rank']}位 · {report['pov_score']}点"
-    rbb = draw.textbbox((0, 0), rk_txt, font=f_mdb)
-    draw.rounded_rectangle([ix, y0 + 60, ix + (rbb[2] - rbb[0]) + 18, y0 + 88], radius=7, fill=rk_bg)
-    draw.text((ix + 9, y0 + 63), rk_txt, font=f_mdb, fill=rk_col)
-    if report.get("macro_tag") and report.get("macro_bonus"):
-        mb = report["macro_bonus"]
-        mb_txt = f"{report['macro_tag']} {mb:+d}"
-        m_col = (74, 222, 128) if mb > 0 else (253, 164, 175)
-        m_bg = (16, 62, 42) if mb > 0 else (76, 20, 32)
-        mx = ix + (rbb[2] - rbb[0]) + 26
-        mbb = draw.textbbox((0, 0), mb_txt, font=f_sm)
-        draw.rounded_rectangle([mx, y0 + 62, mx + (mbb[2] - mbb[0]) + 14, y0 + 86], radius=6, fill=m_bg)
-        draw.text((mx + 7, y0 + 65), mb_txt, font=f_sm, fill=m_col)
-
-    draw.text((ix, y0 + 99), f"一致 {report['match_rate']}%  ·  恶手 {report['bad_moves']}/{report['decisions']}", font=f_md, fill=(203, 213, 225))
-    draw.text((ix, y0 + 125), f"{report['source']} · {report['room']} ({len(report['rounds'])}局) · {report['wins']}和 {report['deal_ins']}铳", font=f_sm, fill=(148, 163, 184))
-
-    # Card 2: 4-Player Final Standings
-    draw.text((c2_x + 18, y0 + 13), "终局顺位", font=f_mdb, fill=(148, 163, 184))
-    for i, st in enumerate(report["standings"]):
-        ry = y0 + 42 + i * 28
-        name_col = (250, 204, 21) if st["rank"] == 1 else ((56, 189, 248) if st["is_pov"] else (226, 232, 240))
-        if st["is_pov"]:
-            draw.rounded_rectangle([c2_x + 12, ry - 2, c2_x + c2_w - 12, ry + 23], radius=6, fill=(26, 42, 68))
-        draw.text((c2_x + 20, ry), f"{st['rank']}位  {st['name'][:12]}", font=f_mdb if st["is_pov"] else f_md, fill=name_col)
-        sc_s = f"{st['score']}"
-        sbb = draw.textbbox((0, 0), sc_s, font=f_mdb)
-        draw.text((c2_x + c2_w - 20 - (sbb[2] - sbb[0]), ry), sc_s, font=f_mdb, fill=name_col)
-
-    # Card 3: Score Progression Sparkline
-    draw.text((c3_x + 18, y0 + 13), "点数走势", font=f_mdb, fill=(148, 163, 184))
-    curve = report["score_curve"]
-    gx0, gy0, gw, gh = c3_x + 20, y0 + 44, c3_w - 40, HEADER_H - 64
-    lo = min(0, min(curve) - 2000)
-    hi = max(35000, max(curve) + 2000)
-    y25 = gy0 + gh - int((25000 - lo) / max(1, hi - lo) * gh)
-    draw.line([(gx0, y25), (gx0 + gw, y25)], fill=(51, 65, 85), width=1)
-    pts = []
-    for i, v in enumerate(curve):
-        px = gx0 + int(i * gw / max(1, len(curve) - 1))
-        py = gy0 + gh - int((v - lo) / max(1, hi - lo) * gh)
-        pts.append((px, py))
-    if len(pts) >= 2:
-        draw.line(pts, fill=(56, 189, 248), width=3, joint="curve")
-    for i, (px, py) in enumerate(pts):
-        if i == 0:
-            col = (148, 163, 184)
-        else:
-            dv = curve[i] - curve[i - 1]
-            col = (74, 222, 128) if dv >= 4000 else ((248, 113, 113) if dv <= -4000 else (56, 189, 248))
-        draw.ellipse([px - 4, py - 4, px + 4, py + 4], fill=col)
-
-    # --- TABLE HEADER ---
-    ty = y0 + HEADER_H + 14
-    draw.rounded_rectangle([PAD, ty, W - PAD, ty + TBL_HEAD_H], radius=8, fill=(22, 33, 56))
-    draw.text((PAD + 16, ty + 9), "局数 / 变动", font=f_mdb, fill=(148, 163, 184))
-    draw.text((PAD + 158, ty + 9), "操作", font=f_mdb, fill=(148, 163, 184))
-    draw.text((PAD + 244, ty + 9), "运气", font=f_mdb, fill=(148, 163, 184))
-    draw.line([(RIGHT_X - 8, ty + 7), (RIGHT_X - 8, ty + TBL_HEAD_H - 7)], fill=(51, 65, 85), width=1)
-    draw.text((RIGHT_X + 6, ty + 9), "明显失误（上: 实打→推荐 · 下: 巡目·Q损失 · 无恶手留空）", font=f_mdb, fill=(148, 163, 184))
-
-    # --- PER-ROUND VERTICAL ROWS ---
-    ry = ty + TBL_HEAD_H
-    for idx_row, (r, lines, row_h) in enumerate(row_layouts):
-        row_bg = (14, 21, 38) if idx_row % 2 == 0 else (11, 17, 32)
-        draw.rectangle([PAD, ry, W - PAD, ry + row_h], fill=row_bg)
-        draw.line([(PAD, ry + row_h - 1), (W - PAD, ry + row_h - 1)], fill=(26, 37, 60), width=1)
-        draw.line([(RIGHT_X - 8, ry + 6), (RIGHT_X - 8, ry + row_h - 6)], fill=(30, 44, 70), width=1)
-
-        # Left Col 1: 2-line (Round label on top, score delta directly underneath)
-        top_y = ry + (row_h - 44) // 2
-        draw.text((PAD + 16, top_y), r["label"], font=f_mdb, fill=(226, 232, 240))
-        dt = r["delta"]
-        dt_s = f"{dt:+d}" if dt != 0 else "±0"
-        dt_col = (74, 222, 128) if dt > 0 else ((248, 113, 113) if dt < 0 else (100, 116, 139))
-        draw.text((PAD + 16, top_y + 23), dt_s, font=f_smb, fill=dt_col)
-
-        # Left Col 2: Play score pill
-        mid_y = ry + (row_h - 30) // 2
-        ps = r["play_score"]
-        p_bg = (16, 62, 42) if ps >= 85 else ((18, 48, 76) if ps >= 65 else (74, 20, 32))
-        p_fg = (74, 222, 128) if ps >= 85 else ((56, 189, 248) if ps >= 65 else (253, 164, 175))
-        draw.rounded_rectangle([PAD + 148, mid_y, PAD + 208, mid_y + 30], radius=7, fill=p_bg)
-        ps_s = str(ps)
-        pbb = draw.textbbox((0, 0), ps_s, font=f_mdb)
-        draw.text((PAD + 178 - (pbb[2] - pbb[0]) / 2, mid_y + 4), ps_s, font=f_mdb, fill=p_fg)
-
-        # Left Col 3: 2-line Luck score + tag
-        ls = r["luck_score"]
-        l_fg = (250, 204, 21) if ls >= 75 else ((203, 213, 225) if ls >= 60 else ((192, 132, 252) if ls >= 45 else (248, 113, 113)))
-        ls_s = str(ls)
-        lbb = draw.textbbox((0, 0), ls_s, font=f_mdb)
-        tbb = draw.textbbox((0, 0), r["luck_tag"], font=f_sm)
-        draw.text((PAD + 266 - (lbb[2] - lbb[0]) / 2, top_y), ls_s, font=f_mdb, fill=l_fg)
-        draw.text((PAD + 266 - (tbb[2] - tbb[0]) / 2, top_y + 23), r["luck_tag"], font=f_sm, fill=l_fg)
-
-        # Right side: 2-line compact mistake cards (blank when 0 mistakes!)
-        if lines:
-            cy = ry + (row_h - (len(lines) * 54 + (len(lines) - 1) * 8)) // 2
-            for ln in lines:
-                cx = RIGHT_X + 6
-                for m, cw in ln:
-                    _draw_2line_card(draw, cx, cy, m, cw, f_mdb, f_smb, f_tile)
-                    cx += cw + 8
-                cy += 62
-
-        ry += row_h
-
-    draw.text((PAD + 6, ry + 11), "魂天道场 konten-dojo · Mortal-S42 复盘战报（红卡=重度恶手 Q≥1.8 · 橙卡=一般恶手 Q≥0.6）", font=f_sm, fill=(100, 116, 139))
-
-    buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
-    png_bytes = buf.getvalue()
-    if out_path is not None:
-        out_path.write_bytes(png_bytes)
-    return png_bytes
-
-
-def review_paipu_to_png(raw_bytes: bytes, out_path: Optional[Path] = None, seat: Optional[int] = None, model: Optional[MortalModel] = None) -> Tuple[dict, bytes]:
-    game = load_paipu_bytes(raw_bytes)
-    report = evaluate_game(game, seat=seat, model=model)
-    png_bytes = render_review_png(report, out_path=out_path)
-    return report, png_bytes
-
-
 def evaluate_all_seats(raw_bytes: bytes, model: Optional[MortalModel] = None) -> dict:
     """Evaluate all 4 seats of a Majsoul/Tenhou paipu for the Tampermonkey companion overlay."""
     game = load_paipu_bytes(raw_bytes)
@@ -1283,11 +957,13 @@ def evaluate_all_seats(raw_bytes: bytes, model: Optional[MortalModel] = None) ->
             "bad_moves": rep["bad_moves"],
             "wins": rep["wins"],
             "deal_ins": rep["deal_ins"],
+            "rounds": rep["rounds"],
         })
     seats_out.sort(key=lambda x: x["rank"])
     return {
         "source": game["source"],
         "room": game["room"],
+        "pov_seat": game["pov_seat"],
         "num_rounds": len(game["rounds"]),
         "seats": seats_out,
     }
@@ -1295,9 +971,8 @@ def evaluate_all_seats(raw_bytes: bytes, model: Optional[MortalModel] = None) ->
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="雀魂 / 天凤牌谱 Mortal-S42 全自动复盘出图工具")
+    parser = argparse.ArgumentParser(description="雀魂 / 天凤牌谱 Mortal-S42 全自动复盘工具")
     parser.add_argument("input", type=Path, help="牌谱文件路径（支持雀魂 JSON / 天凤 JSON / 天凤 .mjlog/.xml）")
-    parser.add_argument("-o", "--output", type=Path, default=None, help="输出 PNG 路径（默认同目录 复盘_<文件名>.png）")
     parser.add_argument("--seat", type=int, default=None, help="可选覆盖座位号 0-3（默认自动识别本家）")
     args = parser.parse_args()
 
@@ -1305,22 +980,17 @@ def main() -> int:
         print(f"找不到牌谱文件: {args.input}", file=sys.stderr)
         return 1
 
-    if args.output is not None:
-        out_png = args.output
-    elif args.input.parent.name == "牌谱":
-        out_dir = args.input.parent / "复盘图"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_png = out_dir / f"复盘_{args.input.stem}.png"
-    else:
-        out_png = args.input.with_name(f"复盘_{args.input.stem}.png")
-    report, _ = review_paipu_to_png(args.input.read_bytes(), out_path=out_png, seat=args.seat)
+    game = load_paipu_bytes(args.input.read_bytes())
+    report = evaluate_game(game, seat=args.seat)
     mb_str = f" ({report['macro_tag']}{report['macro_bonus']:+d})" if report.get("macro_bonus") else ""
     print(
         f"复盘完成: {report['pov_name']} ({report['pov_rank']}位 {report['pov_score']}点) | "
         f"操作={report['overall_play']}分{mb_str} | 运气={report['overall_luck']}({report['overall_luck_tag']}) | "
         f"一致={report['match_rate']}% | 恶手={report['bad_moves']}/{report['decisions']}"
     )
-    print(f"已生成高清复盘图: {out_png}")
+    for r in report["rounds"]:
+        dt = f"{r['delta']:+d}" if r["delta"] != 0 else "±0"
+        print(f"  {r['label']:<8} {dt:>7} | 操作 {r['play_score']:>3} | 运气 {r['luck_score']:>2}({r['luck_tag']}) | 恶手 {len(r['bad_moves'])}")
     return 0
 
 

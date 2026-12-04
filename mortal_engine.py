@@ -23,7 +23,7 @@ CONV_CHANNELS = 192
 NUM_BLOCKS = 40
 DISP_TEMP = 0.85  # Softmax display temperature calibrated for Mortal-S42 Q-scale
 Q_BEST_MAX = 0.10  # Unified 妙手 threshold (q_loss <= 0.10)
-Q_BAD_MIN = 0.60   # Unified 恶手 threshold (q_loss >= 0.60)
+Q_BAD_MIN = 1.00   # Unified 恶手 threshold (q_loss >= 1.00)
 
 # 37 tile names matching libriichi action indices 0..36
 TILE_NAMES_37 = (

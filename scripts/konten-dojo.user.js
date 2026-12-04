@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.1.0
-// @description  纯被动捕获已结束雀魂牌谱，直连本地「魂天道场 (127.0.0.1:8765)」自动展示四家 Mortal-S42 操作分与过程运气分并下载高清复盘长图；支持导出雀魂完整牌谱 JSON。仅限历史牌谱复盘，绝不介入实时对局。
+// @version      2.2.0
+// @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
+// @description  纯被动捕获已结束雀魂牌谱，直连本地「魂天道场 (127.0.0.1:8765)」自动展示四家 Mortal-S42 操作分与过程运气分，并展开逐局详细恶手复盘；支持导出雀魂完整牌谱 JSON。仅限历史牌谱复盘，绝不介入实时对局。
 // @author       iqichen / konten-dojo
 // @match        https://game.maj-soul.com/*
 // @match        https://game.maj-soul.net/*
@@ -19,7 +20,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.1.0';
+  const VERSION = '2.2.0';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -36,7 +37,9 @@
     rawQueue: [],             // frames buffered before pbRoot is ready
     replays: new Map(),       // uuid -> decoded full paipu object
     aiScores: new Map(),      // uuid -> { loading, error, data }
-    expandedUuids: new Set(), // expanded replay card uuids (latest 2 auto-expanded)
+    activeReviewUuid: null,   // uuid currently open in left detail review drawer
+    expandedDetailRounds: new Set(), // expanded round indices in left detail review drawer
+    expandedUuids: new Set(), // expanded replay card uuids (latest 1 auto-expanded)
     dojoOffline: false,       // stop auto-retrying when local server is offline
     uiMounted: false,
     uiExpanded: false,
@@ -742,36 +745,41 @@
     }
   }
 
-  async function requestDojoReviewPng(rep, seat = null) {
-    if (uiRefs) uiRefs.showToast('正在生成高清复盘长图...');
-    try {
-      const fname = replayFileName(rep);
-      const out = await gmPostJson(`${DOJO_URL}/api/review_paipu`, {
-        content_b64: utf8ToBase64(JSON.stringify(rep)),
-        filename: fname,
-        seat,
-      });
-      state.dojoOffline = false;
-      const bin = atob(out.image_b64);
-      const arr = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      const blob = new Blob([arr], { type: 'image/png' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = out.download_name || `复盘_${fname.replace(/\.json$/, '.png')}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 15000);
-      if (uiRefs) uiRefs.showToast(`已保存：${a.download}`);
-    } catch (e) {
-      if (e && e.isOffline) {
-        state.dojoOffline = true;
-        scheduleUiUpdate();
-      }
-      if (uiRefs) uiRefs.showToast(e.message || String(e), true);
+  function toggleDetailReview(uuid) {
+    if (state.activeReviewUuid === uuid) {
+      state.activeReviewUuid = null;
+    } else {
+      state.activeReviewUuid = uuid;
+      state.expandedDetailRounds.clear();
     }
+    renderUi();
+  }
+
+  const TILE_LABELS_37 = [
+    '1万', '2万', '3万', '4万', '5万', '6万', '7万', '8万', '9万',
+    '1筒', '2筒', '3筒', '4筒', '5筒', '6筒', '7筒', '8筒', '9筒',
+    '1索', '2索', '3索', '4索', '5索', '6索', '7索', '8索', '9索',
+    '东', '南', '西', '北', '白', '发', '中',
+    '赤5万', '赤5筒', '赤5索',
+  ];
+
+  function renderActionPill(idx) {
+    if (idx >= 0 && idx <= 36) {
+      const txt = TILE_LABELS_37[idx] || '?';
+      let cls = 'tile-z';
+      if (idx >= 34) cls = 'tile-aka';
+      else if (idx <= 8) cls = 'tile-m';
+      else if (idx <= 17) cls = 'tile-p';
+      else if (idx <= 26) cls = 'tile-s';
+      return `<span class="act-pill ${cls}">${txt}</span>`;
+    }
+    if (idx === 37) return `<span class="act-pill act-riichi">立直</span>`;
+    if (idx >= 38 && idx <= 40) return `<span class="act-pill act-call">吃</span>`;
+    if (idx === 41) return `<span class="act-pill act-call">碰</span>`;
+    if (idx === 42) return `<span class="act-pill act-call">杠</span>`;
+    if (idx === 43) return `<span class="act-pill act-win">和</span>`;
+    if (idx === 44) return `<span class="act-pill act-pass">九种</span>`;
+    return `<span class="act-pill act-pass">过</span>`;
   }
 
   function escHtml(s) {
@@ -784,7 +792,7 @@
   }
 
   // =========================================================================
-  // 5. Floating Panel UI (In-place collapsible, resizable, 2-game height)
+  // 5. Floating Panel UI (In-place collapsible, resizable, docked review viewer)
   // =========================================================================
   let uiRefs = null;
   let uiUpdateTimer = null;
@@ -811,7 +819,10 @@
     shadow.innerHTML = `
       <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
-        .shell {
+        .dock {
+          display: flex; align-items: flex-start; gap: 10px;
+        }
+        .shell, .drawer {
           display: flex; flex-direction: column;
           background: linear-gradient(160deg, rgba(10, 28, 22, 0.96), rgba(8, 17, 24, 0.97));
           color: #eef5f2;
@@ -825,9 +836,148 @@
           resize: none; border-radius: 999px;
         }
         .shell.expanded {
-          width: 432px; height: 356px;
-          min-width: 390px; min-height: 240px; max-width: 90vw; max-height: 90vh;
+          width: 436px; height: 418px;
+          min-width: 396px; min-height: 260px; max-width: 90vw; max-height: 90vh;
           resize: both;
+        }
+
+        .drawer {
+          display: none;
+          width: 448px; height: auto;
+          min-width: 350px; min-height: 140px;
+          max-width: calc(100vw - 470px); max-height: 76vh;
+          resize: horizontal;
+        }
+        .drawer.open { display: flex; }
+        .drawer-hdr {
+          display: flex; align-items: center; gap: 8px;
+          padding: 8px 12px;
+          background: rgba(6, 18, 14, 0.78);
+          border-bottom: 1px solid rgba(255,255,255,0.1);
+          user-select: none; flex-shrink: 0;
+        }
+        .drawer-title {
+          font-weight: 800; font-size: 13px; color: #fde68a;
+          white-space: nowrap;
+        }
+        .drawer-sub {
+          font-size: 12px; color: #8fb8aa; font-weight: 600; white-space: nowrap;
+          overflow: hidden; text-overflow: ellipsis;
+        }
+        .drawer-body {
+          flex: 0 1 auto; overflow-y: auto; overflow-x: hidden;
+          padding: 8px 10px 10px; background: rgba(5, 14, 11, 0.42);
+        }
+        .drawer-state {
+          color: #9ec4b6; font-size: 13px; text-align: center;
+          padding: 36px 16px; line-height: 1.7;
+        }
+
+        /* Accordion round list */
+        .rd-head {
+          display: grid; grid-template-columns: 1.3fr 0.95fr 0.72fr 1.05fr 0.65fr;
+          align-items: center; gap: 4px;
+          padding: 0 8px 6px; margin-bottom: 3px;
+          font-size: 11.5px; font-weight: 600; color: #8fb8aa;
+          border-bottom: 1px solid rgba(255,255,255,0.12);
+        }
+        .rd-head .c { text-align: center; }
+        .rd-head .r { text-align: right; }
+
+        .rd-item {
+          border-bottom: 1px solid rgba(255,255,255,0.05);
+        }
+        .rd-item:last-child { border-bottom: none; }
+        .rd-row {
+          display: grid; grid-template-columns: 1.3fr 0.95fr 0.72fr 1.05fr 0.65fr;
+          align-items: center; gap: 4px;
+          padding: 6px 8px; border-radius: 6px;
+          border-left: 3px solid transparent;
+          font-variant-numeric: tabular-nums;
+          transition: background 0.12s;
+        }
+        .rd-row.focus {
+          border-left-color: #f87171;
+          background: rgba(248, 113, 113, 0.06);
+        }
+        .rd-row.clickable { cursor: pointer; }
+        .rd-row.clickable:hover { background: rgba(56, 189, 248, 0.1); }
+        .rd-row.open { background: rgba(245, 197, 66, 0.09); }
+        .rd-lbl {
+          font-size: 12.5px; font-weight: 700; color: #f1f5f9;
+          display: flex; align-items: center; gap: 5px; white-space: nowrap;
+        }
+        .rd-caret {
+          display: inline-block; width: 10px; font-size: 10px; color: #8fb8aa; text-align: center;
+        }
+        .rd-delta { text-align: right; font-size: 12px; font-weight: 600; padding-right: 4px; color: #94a3b8; }
+        .rd-delta.pos { color: #4ade80; font-weight: 700; }
+        .rd-delta.neg { color: #f87171; font-weight: 700; }
+        .rd-delta.zero { color: #64748b; }
+        .rd-play { text-align: center; font-size: 14px; font-weight: 800; color: #e2e8f0; }
+        .rd-play.hi { color: #4ade80; }
+        .rd-play.lo { color: #fda4af; }
+        .rd-luck { text-align: center; font-size: 11.5px; font-weight: 600; color: #94a3b8; white-space: nowrap; }
+        .rd-luck.hi { color: #fde047; }
+        .rd-luck.lo { color: #f87171; }
+        .rd-luck small { font-size: 10.5px; margin-left: 2px; opacity: 0.85; }
+        .rd-bad-col { text-align: right; font-size: 12px; font-weight: 700; color: #cbd5e1; padding-right: 2px; }
+        .rd-bad-col.focus { color: #fda4af; }
+        .rd-bad-col.none { color: #475569; font-weight: 500; }
+
+        .rd-bads {
+          margin: 2px 6px 7px 14px; padding: 6px 8px;
+          background: rgba(8, 22, 18, 0.72);
+          border-left: 2px solid rgba(245, 197, 66, 0.38);
+          border-radius: 0 7px 7px 0;
+          display: flex; flex-direction: column; gap: 4px;
+        }
+        .bm-row {
+          display: flex; align-items: center; gap: 7px;
+          font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums;
+          padding: 3px 5px; border-radius: 5px;
+          background: rgba(255,255,255,0.025);
+        }
+        .bm-turn { color: #8fb8aa; font-weight: 700; width: 38px; flex-shrink: 0; }
+        .bm-act { display: inline-flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
+        .bm-arrow { color: #64748b; font-weight: 700; }
+        .bm-q { font-size: 11.5px; font-weight: 700; color: #fda4af; margin-left: auto; white-space: nowrap; }
+
+        .act-pill {
+          display: inline-block; padding: 1px 6px; border-radius: 4px;
+          font-size: 11.5px; font-weight: 800; line-height: 1.3; white-space: nowrap;
+          background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(148,163,184,0.32);
+        }
+        .act-pill.tile-m { color: #fda4af; border-color: rgba(251, 113, 133, 0.45); background: rgba(76, 5, 25, 0.55); }
+        .act-pill.tile-p { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); background: rgba(8, 47, 73, 0.55); }
+        .act-pill.tile-s { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45); background: rgba(6, 78, 59, 0.55); }
+        .act-pill.tile-z { color: #fde68a; border-color: rgba(250, 204, 21, 0.45); background: rgba(66, 32, 6, 0.55); }
+        .act-pill.tile-aka { color: #fff; border-color: #f87171; background: rgba(185, 28, 28, 0.8); }
+        .act-pill.act-riichi { color: #fef08a; border-color: rgba(250, 204, 21, 0.55); background: rgba(113, 63, 18, 0.65); }
+        .act-pill.act-call { color: #93c5fd; border-color: rgba(96, 165, 250, 0.45); background: rgba(30, 58, 138, 0.55); }
+        .act-pill.act-win { color: #bbf7d0; border-color: rgba(74, 222, 128, 0.55); background: rgba(20, 83, 45, 0.65); }
+        .act-pill.act-pass { color: #cbd5e1; }
+
+        /* Unified dark slim scrollbar */
+        .body, .drawer-body {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+        }
+        .body::-webkit-scrollbar, .drawer-body::-webkit-scrollbar {
+          width: 6px; height: 6px;
+        }
+        .body::-webkit-scrollbar-track, .drawer-body::-webkit-scrollbar-track {
+          background: transparent;
+        }
+        .body::-webkit-scrollbar-thumb, .drawer-body::-webkit-scrollbar-thumb {
+          background: rgba(148, 163, 184, 0.26);
+          border-radius: 999px;
+        }
+        .body::-webkit-scrollbar-thumb:hover, .drawer-body::-webkit-scrollbar-thumb:hover {
+          background: rgba(245, 197, 66, 0.48);
+        }
+        .body::-webkit-scrollbar-corner, .drawer-body::-webkit-scrollbar-corner {
+          background: transparent;
         }
 
         .hdr {
@@ -839,7 +989,8 @@
         .shell.expanded .hdr { border-bottom: 1px solid rgba(255,255,255,0.1); }
         .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; }
         .dot.ok { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.7); }
-        .hdr-title { font-weight: 800; font-size: 13.5px; color: #fde68a; letter-spacing: 0.4px; white-space: nowrap; }
+        .hdr-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13.5px; color: #fde68a; letter-spacing: 0.4px; white-space: nowrap; }
+        .brand-emblem { width: 17px; height: 20px; flex-shrink: 0; filter: drop-shadow(0 1px 4px rgba(245, 197, 66, 0.35)); }
         .hdr-cnt { font-size: 11.5px; color: #8fb8aa; font-weight: 600; white-space: nowrap; }
         .hdr-spacer { flex: 1; min-width: 8px; }
         .hdr-btn {
@@ -958,30 +1109,68 @@
         .btn.dojo:hover { background: #197851; border-color: #6ee7b7; }
         .btn.gold { background: rgba(146, 64, 14, 0.65); border-color: rgba(245, 197, 66, 0.62); color: #fef3c7; }
         .btn.gold:hover { background: rgba(180, 83, 9, 0.88); border-color: #fde047; }
+        .btn.gold.active { background: rgba(202, 138, 4, 0.42); border-color: #fde047; color: #fef9c3; box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.25); }
         .btn:disabled { opacity: 0.45; cursor: not-allowed; }
       </style>
 
-      <div class="shell collapsed" id="qh-shell">
-        <div class="hdr" id="qh-drag" title="可拖拽移动 · 快捷键 Alt+M 展开/收起">
-          <span class="dot" id="qh-dot"></span>
-          <span class="hdr-title">🀄 魂天道场</span>
-          <span class="hdr-cnt" id="qh-cnt"></span>
-          <span class="hdr-spacer"></span>
-          <button class="hdr-btn clear" id="qh-clear" title="清空已捕获牌谱">清空</button>
-          <button class="hdr-btn toggle" id="qh-toggle" title="展开/收起 (Alt+M)">展开 ▾</button>
+      <div class="dock">
+        <div class="drawer" id="qh-drawer">
+          <div class="drawer-hdr">
+            <span class="drawer-title">📊 详细复盘</span>
+            <span class="drawer-sub" id="qh-drawer-sub"></span>
+            <span class="hdr-spacer"></span>
+            <button class="hdr-btn" id="qh-drawer-expand-all" title="展开/收起全部有恶手的局">全展开</button>
+            <button class="hdr-btn" id="qh-drawer-close" title="关闭详细复盘">✕</button>
+          </div>
+          <div class="drawer-body" id="qh-drawer-body"></div>
         </div>
-        <div class="offline-bar" id="qh-offline-bar">
-          <span>⚠ 请先打开本地「魂天道场」(start_mortal.bat)</span>
-          <button class="refresh-btn" id="qh-refresh-btn">🔄 刷新</button>
+
+        <div class="shell collapsed" id="qh-shell">
+          <div class="hdr" id="qh-drag" title="可拖拽移动 · 快捷键 Alt+M 展开/收起">
+            <span class="dot" id="qh-dot"></span>
+            <span class="hdr-title">
+              <svg class="brand-emblem" viewBox="0 0 26 30" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <defs>
+                  <linearGradient id="kdTileBg" x1="13" y1="1" x2="13" y2="27" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#1c5240"/>
+                    <stop offset="100%" stop-color="#0b241c"/>
+                  </linearGradient>
+                  <linearGradient id="kdGold" x1="13" y1="3" x2="13" y2="25" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#fff3be"/>
+                    <stop offset="55%" stop-color="#f5c542"/>
+                    <stop offset="100%" stop-color="#c98b18"/>
+                  </linearGradient>
+                </defs>
+                <rect x="1.5" y="3.5" width="23" height="25.5" rx="5" fill="#9e6d12"/>
+                <rect x="1.5" y="1" width="23" height="25.5" rx="5" fill="url(#kdTileBg)" stroke="url(#kdGold)" stroke-width="1.3"/>
+                <rect x="4" y="3.5" width="18" height="20.5" rx="3" stroke="#f5c542" stroke-opacity="0.28" stroke-width="0.8"/>
+                <path d="M7.5 8.2H18.5M8.7 13.8H17.3M6.8 19.6H19.2M13 8.2V19.6" stroke="url(#kdGold)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>魂天道场</span>
+            </span>
+            <span class="hdr-cnt" id="qh-cnt"></span>
+            <span class="hdr-spacer"></span>
+            <button class="hdr-btn clear" id="qh-clear" title="清空已捕获牌谱">清空</button>
+            <button class="hdr-btn toggle" id="qh-toggle" title="展开/收起 (Alt+M)">展开 ▾</button>
+          </div>
+          <div class="offline-bar" id="qh-offline-bar">
+            <span>⚠ 请先打开本地「魂天道场」(start_mortal.bat)</span>
+            <button class="refresh-btn" id="qh-refresh-btn">🔄 刷新</button>
+          </div>
+          <div class="toast" id="qh-toast"></div>
+          <div class="body" id="qh-replay-list"></div>
         </div>
-        <div class="toast" id="qh-toast"></div>
-        <div class="body" id="qh-replay-list"></div>
       </div>
     `;
 
     const $ = (id) => shadow.getElementById(id);
     uiRefs = {
       host,
+      drawer: $('qh-drawer'),
+      drawerSub: $('qh-drawer-sub'),
+      drawerExpandAll: $('qh-drawer-expand-all'),
+      drawerClose: $('qh-drawer-close'),
+      drawerBody: $('qh-drawer-body'),
       shell: $('qh-shell'),
       dot: $('qh-dot'),
       cnt: $('qh-cnt'),
@@ -1013,9 +1202,26 @@
 
     uiRefs.toggle.addEventListener('click', toggleExpand);
     uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
+    uiRefs.drawerClose.addEventListener('click', () => {
+      state.activeReviewUuid = null;
+      renderUi();
+    });
+    uiRefs.drawerExpandAll.addEventListener('click', () => {
+      const uuid = state.activeReviewUuid;
+      const scoreRec = uuid ? state.aiScores.get(uuid) : null;
+      const seatData = getPovSeatData(scoreRec && scoreRec.data);
+      const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
+      const badRoundIdxs = rounds.filter((r) => r.bad_moves && r.bad_moves.length > 0).map((r) => r.idx);
+      const allOpen = badRoundIdxs.length > 0 && badRoundIdxs.every((i) => state.expandedDetailRounds.has(i));
+      state.expandedDetailRounds.clear();
+      if (!allOpen) badRoundIdxs.forEach((i) => state.expandedDetailRounds.add(i));
+      renderReviewDrawer();
+    });
     uiRefs.clear.addEventListener('click', () => {
       state.replays.clear();
       state.aiScores.clear();
+      state.activeReviewUuid = null;
+      state.expandedDetailRounds.clear();
       state.expandedUuids.clear();
       renderUi();
       showToast('已清空缓存');
@@ -1132,6 +1338,119 @@
     return `${errHtml}<table class="ai-tbl"><tbody>${rows}</tbody></table>`;
   }
 
+  function getPovSeatData(data) {
+    if (!data || !Array.isArray(data.seats) || data.seats.length === 0) return null;
+    if (typeof data.pov_seat === 'number') {
+      const found = data.seats.find((s) => s.seat === data.pov_seat);
+      if (found) return found;
+    }
+    return data.seats[0];
+  }
+
+  function renderReviewDrawer() {
+    if (!uiRefs) return;
+    const uuid = state.uiExpanded ? state.activeReviewUuid : null;
+    if (!uuid) {
+      uiRefs.drawer.className = 'drawer';
+      return;
+    }
+    const scoreRec = state.aiScores.get(uuid);
+    uiRefs.drawer.className = 'drawer open';
+
+    if (!scoreRec || scoreRec.loading) {
+      uiRefs.drawerSub.textContent = '';
+      uiRefs.drawerExpandAll.style.display = 'none';
+      uiRefs.drawerBody.innerHTML = `<div class="drawer-state">⏳ 正在等待 Mortal-S42 评分完成...</div>`;
+      return;
+    }
+    const seatData = getPovSeatData(scoreRec.data);
+    const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : null;
+    if (!seatData || !rounds) {
+      uiRefs.drawerSub.textContent = '';
+      uiRefs.drawerExpandAll.style.display = 'none';
+      uiRefs.drawerBody.innerHTML = `<div class="drawer-state">⚠ 暂无逐局复盘数据，请重启本地魂天道场后重试</div>`;
+      return;
+    }
+
+    uiRefs.drawerSub.textContent = `· ${seatData.name}`;
+    const badRoundIdxs = rounds.filter((r) => r.bad_moves && r.bad_moves.length > 0).map((r) => r.idx);
+    const allOpen = badRoundIdxs.length > 0 && badRoundIdxs.every((i) => state.expandedDetailRounds.has(i));
+    uiRefs.drawerExpandAll.style.display = badRoundIdxs.length > 0 ? 'inline-flex' : 'none';
+    uiRefs.drawerExpandAll.textContent = allOpen ? '全收起' : '全展开';
+
+    // Highlight Top 3 worst rounds (lowest play score, tie-break by total q_loss)
+    const focusIdxs = new Set(
+      rounds
+        .filter((r) => Array.isArray(r.bad_moves) && r.bad_moves.length > 0)
+        .map((r) => ({
+          idx: r.idx,
+          play: Number(r.play_score) || 0,
+          qSum: r.bad_moves.reduce((acc, b) => acc + (Number(b.q_loss) || 0), 0),
+        }))
+        .sort((a, b) => (a.play - b.play) || (b.qSum - a.qSum))
+        .slice(0, 3)
+        .map((x) => x.idx)
+    );
+
+    const itemsHtml = rounds.map((r) => {
+      const bads = Array.isArray(r.bad_moves) ? r.bad_moves : [];
+      const hasBads = bads.length > 0;
+      const isOpen = hasBads && state.expandedDetailRounds.has(r.idx);
+      const isFocus = focusIdxs.has(r.idx);
+
+      const dt = Number(r.delta) || 0;
+      const dtCls = dt >= 3000 ? 'pos' : (dt <= -3000 ? 'neg' : (dt === 0 ? 'zero' : ''));
+      const dtStr = dt > 0 ? `+${fmtPts(dt)}` : (dt < 0 ? fmtPts(dt) : '±0');
+      const pCls = r.play_score >= 80 ? 'hi' : (r.play_score < 60 ? 'lo' : '');
+      const lCls = r.luck_score >= 90 ? 'hi' : (r.luck_score < 30 ? 'lo' : '');
+
+      let badsHtml = '';
+      if (isOpen) {
+        const bmRows = bads.map((b) => `<div class="bm-row">
+            <span class="bm-turn">${b.turn}巡</span>
+            <span class="bm-act">
+              <span>实打</span>${renderActionPill(b.actual_idx)}
+              <span class="bm-arrow">→</span>
+              <span>AI</span>${renderActionPill(b.best_idx)}
+            </span>
+            <span class="bm-q">-${Number(b.q_loss).toFixed(2)}</span>
+          </div>`).join('');
+        badsHtml = `<div class="rd-bads">${bmRows}</div>`;
+      }
+
+      return `<div class="rd-item">
+        <div class="rd-row ${isFocus ? 'focus' : ''} ${hasBads ? 'clickable' : ''} ${isOpen ? 'open' : ''}" data-rd="${r.idx}" data-has-bads="${hasBads ? '1' : '0'}">
+          <div class="rd-lbl"><span class="rd-caret">${hasBads ? (isOpen ? '▾' : '▸') : '·'}</span><span>${escHtml(r.label)}</span></div>
+          <div class="rd-delta ${dtCls}">${dtStr}</div>
+          <div class="rd-play ${pCls}">${r.play_score}</div>
+          <div class="rd-luck ${lCls}">${r.luck_score}<small>${escHtml(r.luck_tag)}</small></div>
+          <div class="rd-bad-col ${!hasBads ? 'none' : (isFocus ? 'focus' : '')}">${hasBads ? `${bads.length}手` : '—'}</div>
+        </div>
+        ${badsHtml}
+      </div>`;
+    }).join('');
+
+    uiRefs.drawerBody.innerHTML = `
+      <div class="rd-head">
+        <span>局数</span>
+        <span class="r">得失点</span>
+        <span class="c">操作分</span>
+        <span class="c">运气分</span>
+        <span class="r">恶手</span>
+      </div>
+      ${itemsHtml}
+    `;
+
+    uiRefs.drawerBody.querySelectorAll('.rd-row.clickable').forEach((row) => {
+      row.addEventListener('click', () => {
+        const idx = Number(row.getAttribute('data-rd'));
+        if (state.expandedDetailRounds.has(idx)) state.expandedDetailRounds.delete(idx);
+        else state.expandedDetailRounds.add(idx);
+        renderReviewDrawer();
+      });
+    });
+  }
+
   function renderUi() {
     if (!uiRefs) return;
     const protoOk = Boolean(state.pbRoot);
@@ -1140,6 +1459,7 @@
     uiRefs.shell.className = state.uiExpanded ? 'shell expanded' : 'shell collapsed';
     uiRefs.toggle.textContent = state.uiExpanded ? '收起 ▴' : '展开 ▾';
     uiRefs.offlineBar.className = state.dojoOffline ? 'offline-bar show' : 'offline-bar';
+    renderReviewDrawer();
 
     const container = uiRefs.replayList;
     container.innerHTML = '';
@@ -1154,6 +1474,7 @@
       const isOpen = state.expandedUuids.has(rep.uuid);
       const scoreRec = state.aiScores.get(rep.uuid);
       const isLoading = Boolean(scoreRec && scoreRec.loading);
+      const isReviewOpen = state.activeReviewUuid === rep.uuid;
 
       const card = document.createElement('div');
       card.className = 'card';
@@ -1166,7 +1487,7 @@
           <div class="card-body">
             ${renderScoreTable(rep, scoreRec)}
             <div class="card-actions">
-              <button class="btn gold" data-act="png" ${isLoading ? 'disabled' : ''}>🖼️ 复盘长图</button>
+              <button class="btn gold ${isReviewOpen ? 'active' : ''}" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '📊 收起复盘' : '📊 详细复盘'}</button>
               <button class="btn" data-act="json">📥 导出牌谱</button>
             </div>
           </div>
@@ -1180,8 +1501,8 @@
       });
 
       if (isOpen) {
-        card.querySelector('[data-act="png"]').addEventListener('click', () => {
-          requestDojoReviewPng(rep, null);
+        card.querySelector('[data-act="detail"]').addEventListener('click', () => {
+          toggleDetailReview(rep.uuid);
         });
         card.querySelector('[data-act="json"]').addEventListener('click', () => {
           const fname = replayFileName(rep);
