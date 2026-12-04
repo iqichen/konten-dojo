@@ -36,7 +36,7 @@ sys.path.insert(0, str(MORTAL_DIR))
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from board_utils import dora_from_marker
+from board_utils import compute_kyoku_luck, dora_from_marker, luck_tag_for
 from mortal_engine import (
     ACTION_SPACE,
     MortalModel,
@@ -710,18 +710,6 @@ def compute_play_score(q_loss_sum: float, decisions: int) -> int:
     return int(round(max(0.0, min(100.0, 108.0 - (q_loss_sum / decisions) * 120.0))))
 
 
-def luck_tag_for(sc: int) -> str:
-    if sc >= 78:
-        return "欧皇"
-    if sc >= 62:
-        return "顺风"
-    if sc >= 42:
-        return "正常"
-    if sc >= 28:
-        return "偏背"
-    return "天谴"
-
-
 def _eval_decision(model: MortalModel, state: V4PlayerState, seat: int, actual_idx: int, turn: int, kind: str) -> Optional[dict]:
     res = model.evaluate_state(state, seat, "konten")
     mask = res["mask"]
@@ -882,53 +870,17 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
         play_sc = compute_play_score(q_sum, n_dec)
         bads = sorted([d for d in decs if d["is_bad"]], key=lambda x: -x["q_loss"])
 
-        # Exact server.py Luck Score formula
-        luck = 50.0
-        if init_shanten <= 1:
-            luck += 18
-        elif init_shanten == 2:
-            luck += 11
-        elif init_shanten == 3:
-            luck += 3
-        elif init_shanten == 4:
-            luck -= 5
-        else:
-            luck -= 12
-
-        dora_tiles = {dora_from_marker(m) for m in rd["dora_markers"]}
-        ura_tiles = [dora_from_marker(m) for m in rd["ura_markers"]]
-        all_t = pov_hand + pov_melds_tiles
-        dora_cnt = sum(1 for t in all_t if t.endswith("r"))
-        for dt in dora_tiles:
-            dora_cnt += sum(1 for t in all_t if mjai_to_deaka(t) == dt)
-        luck += (dora_cnt - 1) * 5.0
-
+        # Unified 5-dimension Process Luck Score v2 (shared with server.py)
         hora_info = rd["hora_info"]
-        tsumo_winners = {h["actor"] for h in hora_info if h["actor"] == h["target"]}
-        ron_losers = {h["target"] for h in hora_info if h["actor"] != h["target"]}
         winners_set = {h["actor"] for h in hora_info}
-
-        if pov in winners_set and ura_tiles:
-            ura_hits = sum(sum(1 for t in all_t if mjai_to_deaka(t) == ut) for ut in ura_tiles)
-            luck += ura_hits * 9.0
-
+        ron_losers = {h["target"] for h in hora_info if h["actor"] != h["target"]}
         delta = rd["deltas"][pov]
-        if pov in tsumo_winners:
-            luck += 14 + min(12, delta / 1000.0)
+        if pov in winners_set:
             tot_wins += 1
-        elif pov in winners_set:
-            luck += 8 + min(10, delta / 1200.0)
-            tot_wins += 1
-        elif tsumo_winners and delta < 0:
-            luck -= min(18, 6 + abs(delta) / 500.0)
         elif pov in ron_losers:
             tot_deal_ins += 1
-            if play_sc >= 82:
-                luck -= min(18, 8 + abs(delta) / 1000.0)
-            else:
-                luck -= 5
-
-        luck_sc = int(round(max(10.0, min(99.0, luck))))
+        lk = compute_kyoku_luck(evs, pov, hora_info, rd["deltas"], rd["ura_markers"])
+        luck_sc = lk["score"]
         tot_decs += n_dec
         tot_best += sum(1 for d in decs if d["is_best"])
         tot_bad += len(bads)
@@ -1171,7 +1123,7 @@ def render_review_png(report: dict, out_path: Optional[Path] = None) -> bytes:
         draw.text((cx - (lbb[2] - lbb[0]) / 2, cy + 12), label, font=f_sm, fill=(203, 213, 225))
 
     play_col = (74, 222, 128) if report["overall_play"] >= 85 else ((56, 189, 248) if report["overall_play"] >= 70 else (248, 113, 113))
-    luck_col = (251, 191, 36) if report["overall_luck"] >= 60 else ((148, 163, 184) if report["overall_luck"] >= 42 else (192, 132, 252))
+    luck_col = (251, 191, 36) if report["overall_luck"] >= 75 else ((148, 163, 184) if report["overall_luck"] >= 60 else ((192, 132, 252) if report["overall_luck"] >= 45 else (248, 113, 113)))
     draw_ring(c1_x + 68, y0 + HEADER_H // 2, 47, report["overall_play"], "操作分", play_col)
     draw_ring(c1_x + 176, y0 + HEADER_H // 2, 47, report["overall_luck"], report["overall_luck_tag"], luck_col)
 
@@ -1259,7 +1211,7 @@ def render_review_png(report: dict, out_path: Optional[Path] = None) -> bytes:
 
         # Left Col 3: 2-line Luck score + tag
         ls = r["luck_score"]
-        l_fg = (250, 204, 21) if ls >= 62 else ((203, 213, 225) if ls >= 42 else (192, 132, 252))
+        l_fg = (250, 204, 21) if ls >= 75 else ((203, 213, 225) if ls >= 60 else ((192, 132, 252) if ls >= 45 else (248, 113, 113)))
         ls_s = str(ls)
         lbb = draw.textbbox((0, 0), ls_s, font=f_mdb)
         tbb = draw.textbbox((0, 0), r["luck_tag"], font=f_sm)

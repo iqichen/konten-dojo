@@ -2092,7 +2092,7 @@ function render() {
         playCell = `<b style="color:${pColor};">${ps}</b>` + (mr !== null && mr !== undefined ? ` <small style="color:#94a3b8;">(${mr}%)</small>` : "");
         const ls = rt.luck_scores[s];
         const lt = rt.luck_tags[s] || "";
-        const lColor = ls >= 72 ? "#c084fc" : (ls >= 55 ? "#38bdf8" : (ls >= 38 ? "#cbd5e1" : "#f87171"));
+        const lColor = ls >= 90 ? "#fde047" : (ls >= 75 ? "#f5c542" : (ls >= 60 ? "#cbd5e1" : (ls >= 45 ? "#c084fc" : "#f87171")));
         luckCell = `<b style="color:${lColor};">${ls}</b> <small style="color:#94a3b8;">${lt}</small>`;
       }
       body += `<tr style="${hl}"><td>${gState.names[s]}</td><td class="${dCls}">${d > 0 ? "+" + d : d}</td><td><b>${r.scores[s]}</b></td><td>${playCell}</td><td>${luckCell}</td></tr>`;

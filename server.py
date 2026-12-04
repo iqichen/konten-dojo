@@ -19,6 +19,7 @@ import riichienv
 from board_utils import (
     WIND_CN,
     compute_hand_shanten_waits,
+    compute_kyoku_luck,
     dora_from_marker,
     extract_hidden_hands,
     find_legal_idx,
@@ -214,85 +215,16 @@ class GameSession:
                 play_scores.append(compute_q_rating(ev["q_loss_sum"][s], d))
                 match_rates.append(round(100.0 * mr, 0))
 
-        # Compute exact initial shanten for all 4 seats from start_kyoku
+        # Compute 5-dimension Process Luck Score v2 (10..99) + initial shanten per player
         init_shantens = [3, 3, 3, 3]
-        start_ev = next((x for x in kyoku_slice if x.get("type") == "start_kyoku"), None)
-        if start_ev is not None:
-            for s in range(4):
-                try:
-                    ps = V4PlayerState(s, quick_eval=True)
-                    ps.update(json.dumps(start_ev, separators=(",", ":")))
-                    init_shantens[s] = int(ps.shanten)
-                except Exception:
-                    init_shantens[s] = 3
-
-        # Compute luck score (10..99) per player
-        dora_set = snap["dora_tiles"]
-        ura_tiles = [dora_from_marker(m) for m in ura_markers]
-        tsumo_winners = {he["actor"] for he in hora_evs if he["actor"] == he["target"]}
-        ron_losers = {he["target"] for he in hora_evs if he["actor"] != he["target"]}
-        winners_set = {he["actor"] for he in hora_evs}
-
         luck_scores = []
         luck_tags = []
         for s in range(4):
-            luck = 50.0
-            # 1) Starting hand quality (avg shanten ~3.4)
-            sh = init_shantens[s]
-            if sh <= 1:
-                luck += 18
-            elif sh == 2:
-                luck += 11
-            elif sh == 3:
-                luck += 3
-            elif sh == 4:
-                luck -= 5
-            else:
-                luck -= 12
-
-            # 2) Dora + Red 5 tiles held in final hand + melds
-            all_tiles = list(snap["hands"][s])
-            for m in snap["melds"][s]:
-                all_tiles.extend(m.get("tiles", []))
-            dora_cnt = sum(1 for t in all_tiles if t.endswith("r"))
-            for dt in dora_set:
-                dora_cnt += sum(1 for t in all_tiles if mjai_to_deaka(t) == dt)
-            luck += (dora_cnt - 1) * 5.0
-
-            # 3) Ura dora bonus for riichi winners
-            if s in winners_set and ura_tiles:
-                ura_hits = sum(sum(1 for t in all_tiles if mjai_to_deaka(t) == ut) for ut in ura_tiles)
-                luck += ura_hits * 9.0
-
-            # 4) Outcome luck (tsumo, AOE victim, good-play bad-beat)
-            delta = total_deltas[s]
-            if s in tsumo_winners:
-                luck += 14 + min(12, delta / 1000.0)
-            elif s in winners_set:
-                luck += 8 + min(10, delta / 1200.0)
-            elif tsumo_winners and delta < 0:
-                # Victim of opponent's tsumo AOE without dealing in
-                luck -= min(18, 6 + abs(delta) / 500.0)
-            elif s in ron_losers:
-                if play_scores[s] >= 82:
-                    # Played great yet still got hit -> bad beat
-                    luck -= min(18, 8 + abs(delta) / 1000.0)
-                else:
-                    luck -= 5
-
-            sc_int = int(round(max(10.0, min(99.0, luck))))
+            lk = compute_kyoku_luck(kyoku_slice, s, hora_evs, total_deltas, ura_markers)
+            init_shantens[s] = lk["init_shanten"]
+            sc_int = lk["score"]
             luck_scores.append(sc_int)
-            if sc_int >= 78:
-                luck_tags.append("欧皇")
-            elif sc_int >= 62:
-                luck_tags.append("顺风")
-            elif sc_int >= 42:
-                luck_tags.append("正常")
-            elif sc_int >= 28:
-                luck_tags.append("偏背")
-            else:
-                luck_tags.append("天谴")
-
+            luck_tags.append(lk["tag"])
             self._match_eval[s]["play"].append(play_scores[s])
             self._match_eval[s]["luck"].append(sc_int)
 
