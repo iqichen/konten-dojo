@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         雀魂战绩与牌谱导出 · 魂天道场 AI 伴侣 (Konten-Dojo Companion)
+// @name         魂天道场 · 雀魂牌谱 AI 伴侣 (Konten-Dojo Companion)
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.0.0
-// @description  纯被动捕获已结束牌谱与战绩，直连本地「魂天道场 (127.0.0.1:8765)」一键计算四家 Mortal-S42 操作分与过程运气分并生成高清复盘长图；支持导出雀魂/天凤 JSON、复盘 MD 与战绩 CSV。仅限历史牌谱复盘，绝不介入实时对局。
+// @version      2.1.0
+// @description  纯被动捕获已结束雀魂牌谱，直连本地「魂天道场 (127.0.0.1:8765)」自动展示四家 Mortal-S42 操作分与过程运气分并下载高清复盘长图；支持导出雀魂完整牌谱 JSON。仅限历史牌谱复盘，绝不介入实时对局。
 // @author       iqichen / konten-dojo
 // @match        https://game.maj-soul.com/*
 // @match        https://game.maj-soul.net/*
@@ -19,11 +19,9 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.0.0';
+  const VERSION = '2.1.0';
   const DOJO_URL = 'http://127.0.0.1:8765';
-  const AUTO_SCORE_KEY = 'konten_dojo_auto_score_v2';
   const MAX_RAW_QUEUE = 120;
-  const MAX_DIAG_LOGS = 80;
 
   // =========================================================================
   // Global State
@@ -34,30 +32,18 @@
     protoLoading: false,
     versionHint: '',
     liqiUrlHint: '',
-    pendingReqs: new Map(), // reqId -> { methodName, ts }
-    rawQueue: [],           // frames buffered before pbRoot is ready
-    summaries: new Map(),   // uuid -> normalized summary + raw RecordGame
-    replays: new Map(),     // uuid -> decoded full paipu object
-    aiScores: new Map(),    // uuid -> { loading, error, data }
-    autoScore: (() => { try { return localStorage.getItem(AUTO_SCORE_KEY) !== '0'; } catch { return true; } })(),
-    diagLogs: [],           // non-sensitive diagnostic trail
-    seenMethods: new Set(), // observed RPC method names
+    pendingReqs: new Map(),   // reqId -> { methodName, ts }
+    rawQueue: [],             // frames buffered before pbRoot is ready
+    replays: new Map(),       // uuid -> decoded full paipu object
+    aiScores: new Map(),      // uuid -> { loading, error, data }
+    expandedUuids: new Set(), // expanded replay card uuids (latest 2 auto-expanded)
+    dojoOffline: false,       // stop auto-retrying when local server is offline
     uiMounted: false,
     uiExpanded: false,
   };
 
   function diag(level, msg, extra) {
-    const entry = {
-      t: new Date().toISOString(),
-      level,
-      msg,
-      ...(extra !== undefined ? { extra } : {}),
-    };
-    state.diagLogs.push(entry);
-    if (state.diagLogs.length > MAX_DIAG_LOGS) {
-      state.diagLogs.shift();
-    }
-    const prefix = '[雀魂导出]';
+    const prefix = '[魂天道场]';
     if (level === 'error') console.error(prefix, msg, extra || '');
     else if (level === 'warn') console.warn(prefix, msg, extra || '');
     else console.log(prefix, msg, extra || '');
@@ -396,7 +382,6 @@
         const wrapper = decodeWrapper(bytes.subarray(3));
         if (wrapper && wrapper.name) {
           state.pendingReqs.set(reqId, { methodName: wrapper.name, ts: Date.now() });
-          state.seenMethods.add(wrapper.name);
           // Cleanup stale pending reqs (> 60s)
           if (state.pendingReqs.size > 100) {
             const now = Date.now();
@@ -413,10 +398,7 @@
 
         const methodName = pending.methodName;
         const shortName = methodName.split('.').pop() || '';
-        const isRecordList = /GameRecordList|GameRecords/i.test(shortName);
-        const isSingleRecord = /^fetchGameRecord$/i.test(shortName);
-
-        if (!isRecordList && !isSingleRecord) return;
+        if (!/^fetchGameRecord$/i.test(shortName)) return;
 
         const wrapper = decodeWrapper(bytes.subarray(3));
         const resType = resolveRpcResponseType(methodName);
@@ -425,18 +407,7 @@
           return;
         }
         const decodedMsg = resType.decode(wrapper.data);
-
-        if (isRecordList) {
-          const obj = resType.toObject(decodedMsg, {
-            longs: Number,
-            enums: Number,
-            bytes: String,
-            defaults: false,
-          });
-          handleRecordListResponse(shortName, obj);
-        } else if (isSingleRecord) {
-          handleSingleRecordResponse(resType, decodedMsg);
-        }
+        handleSingleRecordResponse(resType, decodedMsg);
       }
     } catch (e) {
       diag('warn', '解码 WebSocket 帧时出错', String(e));
@@ -528,19 +499,6 @@
     };
   }
 
-  function handleRecordListResponse(methodName, resObj) {
-    const list = pick(resObj, 'recordList', 'record_list') || [];
-    if (!Array.isArray(list) || list.length === 0) return;
-    let added = 0;
-    for (const item of list) {
-      if (!item || !item.uuid) continue;
-      const norm = normalizeHead(item);
-      if (!state.summaries.has(item.uuid)) added++;
-      state.summaries.set(item.uuid, norm);
-    }
-    diag('info', `从 ${methodName} 捕获 ${list.length} 条战绩（新增 ${added} 条，共 ${state.summaries.size} 条）`);
-  }
-
   async function handleSingleRecordResponse(resType, decodedMsg) {
     try {
       // Keep bytes intact for `data`
@@ -559,7 +517,6 @@
 
       const head = normalizeHead(headClean);
       const uuid = (head && head.uuid) || `unknown_${Date.now()}`;
-      if (head) state.summaries.set(uuid, head);
 
       let detailBytes = toUint8Array(rawObj.data);
       const dataUrl = pick(rawObj, 'dataUrl', 'data_url');
@@ -590,8 +547,11 @@
       };
 
       state.replays.set(uuid, replay);
+      // Auto-expand latest 2 replays by default
+      const recent2 = Array.from(state.replays.keys()).slice(-2);
+      state.expandedUuids = new Set(recent2);
       diag('info', `成功解码牌谱 ${uuid}：共 ${rounds.length} 局 / ${actions.length} 条事件`);
-      if (state.autoScore) {
+      if (!state.dojoOffline) {
         requestDojoAllSeats(replay, true);
       }
     } catch (e) {
@@ -690,577 +650,8 @@
   }
 
   // =========================================================================
-  // 4. Exporters: Markdown / CSV / Tenhou (tenhou.net/6)
+  // 4. Local Konten-Dojo AI Connector (http://127.0.0.1:8765)
   // =========================================================================
-  function seatName(head, seat) {
-    if (head && head.players) {
-      const p = head.players.find((x) => x.seat === seat);
-      if (p) return `${p.nickname}(席${seat})`;
-    }
-    return `席${seat}`;
-  }
-
-  function exportReplayToMarkdown(replay) {
-    const h = replay.head || {};
-    const lines = [];
-    lines.push(`# 雀魂牌谱复盘记录`);
-    lines.push('');
-    lines.push(`- **UUID**: \`${replay.uuid}\``);
-    lines.push(`- **场次**: ${h.roomName || '未知'}`);
-    lines.push(`- **时间**: ${h.startTimeText || ''} ~ ${h.endTimeText || ''}`);
-    lines.push('');
-
-    if (h.finalResults && h.finalResults.length) {
-      lines.push(`## 终局顺位`);
-      lines.push(`| 顺位 | 座位 | 昵称 | 终局点数 | 马点/精算 |`);
-      lines.push(`| --- | --- | --- | ---: | ---: |`);
-      for (const r of h.finalResults) {
-        lines.push(`| ${r.rank}位 | 席${r.seat} | ${r.nickname} | ${r.partPoint1} | ${r.totalPoint} |`);
-      }
-      lines.push('');
-    }
-
-    for (const rd of replay.rounds) {
-      lines.push(`## 第 ${rd.index} 局：${rd.label}（供托 ${rd.liqibang || 0}）`);
-      lines.push(`- **起始点数**: ${(rd.scoresStart || []).map((s, i) => `${seatName(h, i)}=${s}`).join(' / ')}`);
-      lines.push(`- **初始宝牌指示牌**: ${(rd.dorasStart || []).join(', ') || '无'}`);
-      if (rd.initialHands && rd.initialHands.length) {
-        lines.push(`- **配牌**:`);
-        rd.initialHands.forEach((tiles, i) => {
-          lines.push(`  - ${seatName(h, i)}: \`${tiles.join(' ')}\``);
-        });
-      }
-      lines.push('');
-      lines.push(`### 巡目流水`);
-
-      let turnLines = [];
-      for (const ev of rd.events) {
-        const d = ev.data || {};
-        if (ev.type === 'RecordDealTile') {
-          const extraDora = d.doras && d.doras.length ? ` [新宝牌:${d.doras.join(',')}]` : '';
-          turnLines.push(`席${d.seat} 摸 \`${d.tile}\`${extraDora}`);
-        } else if (ev.type === 'RecordDiscardTile') {
-          const flags = [];
-          if (pick(d, 'isWliqi', 'is_wliqi')) flags.push('W立直');
-          else if (pick(d, 'isLiqi', 'is_liqi')) flags.push('立直');
-          if (d.moqie) flags.push('摸切');
-          else flags.push('手切');
-          turnLines.push(`席${d.seat} 打 \`${d.tile}\`(${flags.join('/')})`);
-        } else if (ev.type === 'RecordChiPengGang') {
-          const op = d.type === 0 ? '吃' : d.type === 1 ? '碰' : '大明杠';
-          turnLines.push(`**席${d.seat} ${op}** \`${(d.tiles || []).join(' ')}\``);
-        } else if (ev.type === 'RecordAnGangAddGang') {
-          const op = d.type === 2 ? '加杠' : '暗杠';
-          turnLines.push(`**席${d.seat} ${op}** \`${d.tiles || ''}\``);
-        } else if (ev.type === 'RecordBaBei') {
-          turnLines.push(`**席${d.seat} 拔北**${d.moqie ? '(摸切)' : ''}`);
-        } else if (ev.type === 'RecordHule') {
-          const hules = d.hules || [];
-          for (const hu of hules) {
-            const fans = (hu.fans || []).map((f) => `${f.name || `役#${f.id}`}(${f.val}番)`).join(' + ');
-            const way = hu.zimo ? '自摸' : '荣和';
-            const liDoras = pick(hu, 'liDoras', 'li_doras');
-            turnLines.push(
-              `**和了**：${seatName(h, hu.seat)} ${way} \`${pick(hu, 'huTile', 'hu_tile') || ''}\` | ` +
-                `${hu.count || 0}番${hu.fu || 0}符 | ${fans || '无役名'}` +
-                `${liDoras && liDoras.length ? ` | 里宝指示:${liDoras.join(',')}` : ''}`
-            );
-          }
-          if (d.deltaScores || d.delta_scores) {
-            const ds = pick(d, 'deltaScores', 'delta_scores');
-            turnLines.push(`点数变动: [${ds.join(', ')}]`);
-          }
-        } else if (ev.type === 'RecordNoTile') {
-          const liujumanguan = d.liujumanguan ? '（流局满贯）' : '';
-          const scores = (d.scores || []).map((s) => (s.deltaScores || s.delta_scores || []).join(',')).join(' ; ');
-          turnLines.push(`**荒牌流局${liujumanguan}** 点数变动: ${scores || '无'}`);
-        } else if (ev.type === 'RecordLiuJu') {
-          const reasonMap = { 1: '九种九牌', 2: '四风连打', 3: '四杠散了', 4: '四家立直', 5: '三家和了' };
-          turnLines.push(`**中途流局**：${reasonMap[d.type] || `类型${d.type}`}`);
-        }
-      }
-
-      for (const tl of turnLines) {
-        lines.push(`- ${tl}`);
-      }
-      lines.push('');
-    }
-
-    return lines.join('\n');
-  }
-
-  function exportSummariesToCsv() {
-    const rows = [
-      ['UUID', '开始时间', '结束时间', '场次', '人数', '1位', '1位点数', '2位', '2位点数', '3位', '3位点数', '4位', '4位点数'],
-    ];
-    const items = Array.from(state.summaries.values()).sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-
-    for (const s of items) {
-      const fr = s.finalResults || [];
-      const row = [
-        s.uuid,
-        s.startTimeText,
-        s.endTimeText,
-        s.roomName,
-        s.playerCount,
-      ];
-      for (let i = 0; i < 4; i++) {
-        const p = fr[i];
-        row.push(p ? p.nickname : '');
-        row.push(p ? p.partPoint1 : '');
-      }
-      rows.push(row);
-    }
-    // UTF-8 BOM for Excel
-    return '\uFEFF' + rows.map((r) => r.map(esc).join(',')).join('\n');
-  }
-
-  // Best-effort 4-player Tenhou (tenhou.net/6) converter
-  function tileToTenhou(t) {
-    if (!t || typeof t !== 'string' || t.length < 2) return 0;
-    const num = parseInt(t[0], 10);
-    const suit = t[1];
-    if (num === 0) {
-      if (suit === 'm') return 51;
-      if (suit === 'p') return 52;
-      if (suit === 's') return 53;
-    }
-    if (suit === 'm') return 10 + num;
-    if (suit === 'p') return 20 + num;
-    if (suit === 's') return 30 + num;
-    if (suit === 'z') return 40 + num;
-    return 0;
-  }
-
-  function convertReplayToTenhou(replay) {
-    const h = replay.head || {};
-    if ((h.playerCount || 4) !== 4) {
-      throw new Error('天凤 tenhou.net/6 标准格式仅支持四麻，三麻请导出完整 JSON 或 Markdown');
-    }
-    const names = [0, 1, 2, 3].map((s) => {
-      const p = (h.players || []).find((x) => x.seat === s);
-      return p ? p.nickname : `Player${s}`;
-    });
-
-    const logs = [];
-    for (const rd of replay.rounds) {
-      if (rd.index === 0) continue;
-      const kyoku = (rd.chang || 0) * 4 + (rd.ju || 0);
-      const header = [kyoku, rd.ben || 0, rd.liqibang || 0];
-      const scores = (rd.scoresStart || [25000, 25000, 25000, 25000]).slice(0, 4);
-      const doras = (rd.dorasStart || []).map(tileToTenhou);
-      let uradoras = [];
-      const haipai = [0, 1, 2, 3].map((i) => ((rd.initialHands && rd.initialHands[i]) || []).map(tileToTenhou));
-      const draws = [[], [], [], []];
-      const discards = [[], [], [], []];
-      let lastDiscardSeat = -1;
-      let resultArr = ['流局'];
-
-      for (const ev of rd.events) {
-        const d = ev.data || {};
-        if (ev.type === 'RecordDealTile') {
-          draws[d.seat].push(tileToTenhou(d.tile));
-          if (d.doras && d.doras.length > doras.length) {
-            for (let i = doras.length; i < d.doras.length; i++) {
-              doras.push(tileToTenhou(d.doras[i]));
-            }
-          }
-        } else if (ev.type === 'RecordDiscardTile') {
-          const tid = d.moqie ? 60 : tileToTenhou(d.tile);
-          const isRiichi = pick(d, 'isLiqi', 'is_liqi') || pick(d, 'isWliqi', 'is_wliqi');
-          discards[d.seat].push(isRiichi ? `r${tid}` : tid);
-          lastDiscardSeat = d.seat;
-          if (d.doras && d.doras.length > doras.length) {
-            for (let i = doras.length; i < d.doras.length; i++) {
-              doras.push(tileToTenhou(d.doras[i]));
-            }
-          }
-        } else if (ev.type === 'RecordChiPengGang') {
-          const tiles = (d.tiles || []).map(tileToTenhou);
-          const froms = d.froms || [];
-          const calledIdx = froms.findIndex((f) => f !== d.seat);
-          const fromSeat = calledIdx >= 0 ? froms[calledIdx] : lastDiscardSeat;
-          const rel = (fromSeat - d.seat + 4) % 4; // 1=下家, 2=对家, 3=上家
-          const calledTile = tiles[calledIdx >= 0 ? calledIdx : tiles.length - 1];
-          const others = tiles.filter((_, i) => i !== (calledIdx >= 0 ? calledIdx : tiles.length - 1));
-          let meldStr = '';
-          if (d.type === 0) {
-            meldStr = `c${calledTile}${others.join('')}`;
-          } else if (d.type === 1) {
-            if (rel === 3) meldStr = `p${calledTile}${others.join('')}`;
-            else if (rel === 2) meldStr = `${others[0]}p${calledTile}${others[1] || ''}`;
-            else meldStr = `${others.join('')}p${calledTile}`;
-          } else {
-            if (rel === 3) meldStr = `m${calledTile}${others.join('')}`;
-            else if (rel === 2) meldStr = `${others[0]}m${calledTile}${others.slice(1).join('')}`;
-            else meldStr = `${others.join('')}m${calledTile}`;
-            discards[d.seat].push(0);
-          }
-          draws[d.seat].push(meldStr);
-        } else if (ev.type === 'RecordAnGangAddGang') {
-          const tid = tileToTenhou(d.tiles);
-          const base = tid >= 51 ? (tid - 50) * 10 + 5 : tid;
-          if (d.type === 2) {
-            discards[d.seat].push(`k${tid}${base}${base}${base}`);
-          } else {
-            discards[d.seat].push(`${base}${base}${base}a${tid}`);
-          }
-        } else if (ev.type === 'RecordHule') {
-          const hules = d.hules || [];
-          const deltas = pick(d, 'deltaScores', 'delta_scores') || [0, 0, 0, 0];
-          resultArr = ['和了'];
-          for (const hu of hules) {
-            const li = pick(hu, 'liDoras', 'li_doras');
-            if (li && li.length && uradoras.length === 0) {
-              uradoras = li.map(tileToTenhou);
-            }
-            const winner = hu.seat || 0;
-            const loser = hu.zimo ? winner : lastDiscardSeat >= 0 ? lastDiscardSeat : winner;
-            const fans = (hu.fans || []).map((f) => `${f.name || `役${f.id}`}(${f.val}飜)`);
-            const pts = hu.zimo
-              ? hu.qinjia
-                ? `${pick(hu, 'pointZimoXian', 'point_zimo_xian') || 0}点∀`
-                : `${pick(hu, 'pointZimoXian', 'point_zimo_xian') || 0}-${pick(hu, 'pointZimoQin', 'point_zimo_qin') || 0}点`
-              : `${pick(hu, 'pointRong', 'point_rong') || 0}点`;
-            resultArr.push(deltas);
-            resultArr.push([winner, loser, winner, `${hu.fu || 0}符${hu.count || 0}飜${pts}`, ...fans]);
-          }
-        } else if (ev.type === 'RecordNoTile') {
-          const scoreEntry = (d.scores || [])[0] || {};
-          const deltas = pick(scoreEntry, 'deltaScores', 'delta_scores') || [0, 0, 0, 0];
-          resultArr = [d.liujumanguan ? '流し満貫' : '流局', deltas];
-        } else if (ev.type === 'RecordLiuJu') {
-          const map = { 1: '九種九牌', 2: '四風連打', 3: '四槓散了', 4: '四家立直', 5: '三家和了' };
-          resultArr = [map[d.type] || '途中流局'];
-        }
-      }
-
-      logs.push([
-        header,
-        scores,
-        doras,
-        uradoras,
-        haipai[0], draws[0], discards[0],
-        haipai[1], draws[1], discards[1],
-        haipai[2], draws[2], discards[2],
-        haipai[3], draws[3], discards[3],
-        resultArr,
-      ]);
-    }
-
-    return {
-      title: [h.roomName || '雀魂', h.startTimeText || ''],
-      name: names,
-      rule: { disp: h.roomName || '雀魂四麻', aka: 1 },
-      log: logs,
-    };
-  }
-
-  // =========================================================================
-  // 5. Floating Panel UI (Shadow DOM isolated, draggable, unobtrusive)
-  // =========================================================================
-  let uiRefs = null;
-  let uiUpdateTimer = null;
-
-  function scheduleUiUpdate() {
-    if (!state.uiMounted) return;
-    if (uiUpdateTimer) return;
-    uiUpdateTimer = setTimeout(() => {
-      uiUpdateTimer = null;
-      renderUi();
-    }, 120);
-  }
-
-  function mountUi() {
-    if (state.uiMounted || !document.body) return;
-    state.uiMounted = true;
-
-    const host = document.createElement('div');
-    host.id = 'qh-exporter-host';
-    host.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483647;font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;';
-    document.body.appendChild(host);
-
-    const shadow = host.attachShadow({ mode: 'open' });
-    shadow.innerHTML = `
-      <style>
-        * { box-sizing: border-box; }
-        .pill {
-          display: inline-flex; align-items: center; gap: 6px;
-          padding: 7px 12px; border-radius: 999px;
-          background: rgba(18, 22, 33, 0.88); color: #f3f6ff;
-          border: 1px solid rgba(148, 163, 184, 0.35);
-          box-shadow: 0 6px 20px rgba(0,0,0,0.35);
-          cursor: pointer; font-size: 12px; font-weight: 600;
-          user-select: none; backdrop-filter: blur(8px);
-          transition: transform 0.12s ease, border-color 0.15s ease;
-        }
-        .pill:hover { border-color: #60a5fa; transform: translateY(-1px); }
-        .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; }
-        .dot.ok { background: #22c55e; }
-        .panel {
-          width: 430px; max-height: 84vh; overflow: hidden;
-          display: none; flex-direction: column;
-          background: rgba(15, 20, 30, 0.95); color: #e2e8f0;
-          border: 1px solid rgba(148, 163, 184, 0.3);
-          border-radius: 12px; box-shadow: 0 12px 36px rgba(0,0,0,0.55);
-          backdrop-filter: blur(10px); font-size: 12px;
-        }
-        .panel.open { display: flex; }
-        .hdr {
-          display: flex; align-items: center; justify-content: space-between;
-          padding: 10px 12px; border-bottom: 1px solid rgba(148,163,184,0.18);
-          cursor: move; user-select: none;
-        }
-        .hdr-title { font-weight: 700; font-size: 13px; color: #f8fafc; }
-        .hdr-close {
-          background: transparent; border: none; color: #94a3b8;
-          cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 6px;
-        }
-        .hdr-close:hover { color: #fff; }
-        .status-bar {
-          display: flex; gap: 8px; flex-wrap: wrap;
-          padding: 8px 12px; background: rgba(30, 41, 59, 0.55);
-          border-bottom: 1px solid rgba(148,163,184,0.14);
-        }
-        .badge {
-          padding: 2px 8px; border-radius: 999px; font-size: 11px;
-          background: rgba(51, 65, 85, 0.9); color: #cbd5e1;
-        }
-        .badge.ok { background: rgba(22, 101, 52, 0.7); color: #bbf7d0; }
-        .badge.warn { background: rgba(146, 64, 14, 0.7); color: #fde68a; }
-        .body { padding: 10px 12px; overflow-y: auto; flex: 1; }
-        .tip {
-          font-size: 11px; color: #94a3b8; line-height: 1.5;
-          padding: 7px 9px; border-radius: 8px;
-          background: rgba(30, 41, 59, 0.5); margin-bottom: 10px;
-        }
-        .sec-title {
-          font-size: 11px; font-weight: 700; color: #93c5fd;
-          text-transform: uppercase; letter-spacing: 0.4px;
-          margin: 8px 0 6px;
-        }
-        .card {
-          background: rgba(30, 41, 59, 0.65);
-          border: 1px solid rgba(148,163,184,0.18);
-          border-radius: 8px; padding: 8px 9px; margin-bottom: 8px;
-        }
-        .card-top { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
-        .card-room { font-weight: 600; color: #f1f5f9; }
-        .card-time { color: #94a3b8; font-size: 11px; }
-        .card-players { color: #cbd5e1; font-size: 11px; line-height: 1.45; margin-bottom: 6px; }
-        .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
-        .btn {
-          border: 1px solid rgba(148,163,184,0.28);
-          background: rgba(51, 65, 85, 0.8); color: #f8fafc;
-          border-radius: 6px; padding: 4px 9px; font-size: 11px;
-          cursor: pointer; transition: background 0.12s ease, border-color 0.12s ease;
-        }
-        .btn:hover { background: rgba(71, 85, 105, 0.95); border-color: #60a5fa; }
-        .btn.primary { background: #2563eb; border-color: #3b82f6; }
-        .btn.primary:hover { background: #1d4ed8; }
-        .btn.dojo { background: #0f5132; border-color: #34d399; color: #ecfdf5; font-weight: 600; }
-        .btn.dojo:hover { background: #157347; border-color: #6ee7b7; }
-        .btn.gold { background: rgba(146, 64, 14, 0.72); border-color: #f59e0b; color: #fef3c7; }
-        .btn.gold:hover { background: rgba(180, 83, 9, 0.88); }
-        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-        .auto-chk {
-          margin-left: auto; display: inline-flex; align-items: center; gap: 4px;
-          font-size: 11px; color: #cbd5e1; cursor: pointer; user-select: none;
-        }
-        .ai-box {
-          margin: 6px 0 7px; padding: 6px 7px; border-radius: 7px;
-          background: rgba(6, 22, 17, 0.85); border: 1px solid rgba(52, 211, 153, 0.25);
-        }
-        .ai-msg { font-size: 11px; color: #94a3b8; }
-        .ai-msg.err { color: #fca5a5; }
-        .ai-tbl { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
-        .ai-tbl th { color: #8fb8aa; font-weight: 600; text-align: left; padding: 2px 4px 4px; border-bottom: 1px solid rgba(148,163,184,0.16); }
-        .ai-tbl td { padding: 3px 4px; border-bottom: 1px solid rgba(148,163,184,0.08); white-space: nowrap; }
-        .ai-tbl tr:last-child td { border-bottom: none; }
-        .ai-tbl tr.seat-row { cursor: pointer; transition: background 0.1s; }
-        .ai-tbl tr.seat-row:hover { background: rgba(56, 189, 248, 0.12); }
-        .ai-mb { font-size: 9.5px; padding: 0 4px; border-radius: 4px; margin-left: 3px; font-weight: 700; }
-        .ai-mb.pos { background: rgba(22, 101, 52, 0.65); color: #86efac; }
-        .ai-mb.neg { background: rgba(153, 27, 27, 0.65); color: #fecaca; }
-        .ai-hint { font-size: 10px; color: #64748b; margin-top: 4px; text-align: right; }
-        .empty { color: #64748b; font-size: 11px; text-align: center; padding: 12px 0; }
-        .ftr {
-          display: flex; gap: 6px; flex-wrap: wrap; justify-content: space-between;
-          padding: 8px 12px; border-top: 1px solid rgba(148,163,184,0.16);
-          background: rgba(15, 23, 42, 0.7);
-        }
-        .toast {
-          font-size: 11px; color: #86efac; padding: 4px 12px 0; min-height: 16px;
-        }
-      </style>
-
-      <div class="pill" id="qh-pill" title="点击展开雀魂牌谱导出面板">
-        <span class="dot" id="qh-dot"></span>
-        <span id="qh-pill-text">雀魂导出</span>
-      </div>
-
-      <div class="panel" id="qh-panel">
-        <div class="hdr" id="qh-drag">
-          <span class="hdr-title">🀄 魂天道场 · 雀魂牌谱 AI 伴侣 v${VERSION}</span>
-          <button class="hdr-close" id="qh-close" title="收起">×</button>
-        </div>
-        <div class="status-bar">
-          <span class="badge warn" id="qh-proto-badge">协议: 等待加载</span>
-          <span class="badge" id="qh-sum-badge">战绩: 0</span>
-          <span class="badge" id="qh-rep-badge">牌谱: 0</span>
-          <label class="auto-chk" title="捕获到已结束牌谱后自动调用本地魂天道场算分">
-            <input type="checkbox" id="qh-auto-score" />自动算分
-          </label>
-        </div>
-        <div class="toast" id="qh-toast"></div>
-        <div class="body">
-          <div class="tip">
-            <strong>仅限已结束牌谱复盘：</strong>打开牌谱回放即可捕获完整数据，直连本地 <code>127.0.0.1:8765</code> 一键算出四家 Mortal-S42 操作分与过程运气分。
-          </div>
-
-          <div class="sec-title">已捕获的完整牌谱（可逐巡复盘）</div>
-          <div id="qh-replay-list"></div>
-
-          <div class="sec-title">已捕获的战绩列表（宏观统计）</div>
-          <div class="btn-row">
-            <button class="btn primary" id="qh-export-csv">导出战绩 CSV</button>
-            <button class="btn" id="qh-export-sum-json">导出战绩 JSON</button>
-          </div>
-        </div>
-        <div class="ftr">
-          <div class="btn-row">
-            <button class="btn" id="qh-reload-proto">重载协议</button>
-            <button class="btn" id="qh-export-diag">导出诊断日志</button>
-          </div>
-          <button class="btn" id="qh-clear">清空</button>
-        </div>
-      </div>
-    `;
-
-    const $ = (id) => shadow.getElementById(id);
-    uiRefs = {
-      host,
-      pill: $('qh-pill'),
-      dot: $('qh-dot'),
-      pillText: $('qh-pill-text'),
-      panel: $('qh-panel'),
-      drag: $('qh-drag'),
-      close: $('qh-close'),
-      protoBadge: $('qh-proto-badge'),
-      sumBadge: $('qh-sum-badge'),
-      repBadge: $('qh-rep-badge'),
-      autoScoreChk: $('qh-auto-score'),
-      toast: $('qh-toast'),
-      replayList: $('qh-replay-list'),
-      exportCsv: $('qh-export-csv'),
-      exportSumJson: $('qh-export-sum-json'),
-      reloadProto: $('qh-reload-proto'),
-      exportDiag: $('qh-export-diag'),
-      clear: $('qh-clear'),
-    };
-
-    const showToast = (msg, isErr = false) => {
-      uiRefs.toast.style.color = isErr ? '#fca5a5' : '#86efac';
-      uiRefs.toast.textContent = msg;
-      setTimeout(() => {
-        if (uiRefs && uiRefs.toast.textContent === msg) uiRefs.toast.textContent = '';
-      }, 3500);
-    };
-
-    // Toggle panel
-    uiRefs.pill.addEventListener('click', () => {
-      state.uiExpanded = true;
-      renderUi();
-    });
-    uiRefs.close.addEventListener('click', () => {
-      state.uiExpanded = false;
-      renderUi();
-    });
-
-    // Drag support for panel header
-    let dragging = false;
-    let startX = 0, startY = 0, origLeft = 0, origTop = 0;
-    uiRefs.drag.addEventListener('mousedown', (e) => {
-      if (e.target === uiRefs.close) return;
-      dragging = true;
-      const rect = host.getBoundingClientRect();
-      startX = e.clientX;
-      startY = e.clientY;
-      origLeft = rect.left;
-      origTop = rect.top;
-      host.style.right = 'auto';
-      host.style.left = `${origLeft}px`;
-      host.style.top = `${origTop}px`;
-    });
-    window.addEventListener('mousemove', (e) => {
-      if (!dragging) return;
-      const nx = Math.max(0, Math.min(window.innerWidth - 60, origLeft + (e.clientX - startX)));
-      const ny = Math.max(0, Math.min(window.innerHeight - 40, origTop + (e.clientY - startY)));
-      host.style.left = `${nx}px`;
-      host.style.top = `${ny}px`;
-    });
-    window.addEventListener('mouseup', () => {
-      dragging = false;
-    });
-
-    // Actions
-    uiRefs.exportCsv.addEventListener('click', () => {
-      if (state.summaries.size === 0) return showToast('请先在游戏内打开「牌谱」列表', true);
-      downloadBlob(`majsoul_records_${formatFileDate()}.csv`, exportSummariesToCsv(), 'text/csv;charset=utf-8');
-      showToast(`已导出 ${state.summaries.size} 条战绩 CSV`);
-    });
-
-    uiRefs.exportSumJson.addEventListener('click', () => {
-      if (state.summaries.size === 0) return showToast('请先在游戏内打开「牌谱」列表', true);
-      const list = Array.from(state.summaries.values()).sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
-      downloadBlob(`majsoul_records_${formatFileDate()}.json`, JSON.stringify(list, null, 2));
-      showToast(`已导出 ${list.length} 条战绩 JSON`);
-    });
-
-    uiRefs.reloadProto.addEventListener('click', async () => {
-      showToast('正在重新加载协议...');
-      const ok = await discoverAndLoadProto(true);
-      showToast(ok ? '协议加载成功！' : '加载失败，请导出诊断日志查看', !ok);
-    });
-
-    uiRefs.exportDiag.addEventListener('click', () => {
-      const payload = {
-        exporterVersion: VERSION,
-        origin: PAGE_WIN.location.origin,
-        protoLoaded: Boolean(state.pbRoot),
-        protoSource: state.protoSource,
-        versionHint: state.versionHint,
-        liqiUrlHint: state.liqiUrlHint,
-        rawQueueLen: state.rawQueue.length,
-        summaryCount: state.summaries.size,
-        replayCount: state.replays.size,
-        seenMethods: Array.from(state.seenMethods),
-        logs: state.diagLogs,
-      };
-      downloadBlob(`majsoul_diag_${formatFileDate()}.json`, JSON.stringify(payload, null, 2));
-      showToast('已导出诊断日志（不含任何账号密码）');
-    });
-
-    uiRefs.autoScoreChk.checked = state.autoScore;
-    uiRefs.autoScoreChk.addEventListener('change', () => {
-      state.autoScore = uiRefs.autoScoreChk.checked;
-      try { localStorage.setItem(AUTO_SCORE_KEY, state.autoScore ? '1' : '0'); } catch {}
-      showToast(state.autoScore ? '已开启捕获牌谱自动 AI 算分' : '已关闭自动算分（可手动点击按钮）');
-    });
-
-    uiRefs.clear.addEventListener('click', () => {
-      state.summaries.clear();
-      state.replays.clear();
-      state.aiScores.clear();
-      renderUi();
-      showToast('已清空本地缓存');
-    });
-
-    uiRefs.showToast = showToast;
-    renderUi();
-  }
-
   function utf8ToBase64(str) {
     const bytes = new TextEncoder().encode(str);
     let bin = '';
@@ -1274,7 +665,9 @@
   function gmPostJson(url, payload, timeoutMs = 60000) {
     return new Promise((resolve, reject) => {
       if (typeof GM_xmlhttpRequest !== 'function') {
-        return reject(new Error('当前环境不支持 GM_xmlhttpRequest'));
+        const err = new Error('当前环境不支持 GM_xmlhttpRequest');
+        err.isOffline = true;
+        return reject(err);
       }
       GM_xmlhttpRequest({
         method: 'POST',
@@ -1286,7 +679,7 @@
           if (res.status >= 200 && res.status < 300) {
             try {
               resolve(JSON.parse(res.responseText));
-            } catch (e) {
+            } catch {
               reject(new Error('解析本地服务响应失败'));
             }
           } else {
@@ -1295,10 +688,19 @@
             reject(new Error(detail));
           }
         },
-        onerror: () => reject(new Error('无法连接本地魂天道场 (请先启动 start_mortal.bat)')),
+        onerror: () => {
+          const err = new Error('未检测到本地魂天道场，请先打开 start_mortal.bat');
+          err.isOffline = true;
+          reject(err);
+        },
         ontimeout: () => reject(new Error('本地算分超时，请稍后重试')),
       });
     });
+  }
+
+  function replayFileName(rep) {
+    const h = rep.head || {};
+    return `雀魂_${formatFileDate(h.startTime)}_${rep.uuid.slice(0, 12)}.json`;
   }
 
   async function requestDojoAllSeats(rep, silent = false) {
@@ -1308,31 +710,49 @@
     state.aiScores.set(uuid, { loading: true, error: null, data: prev ? prev.data : null });
     scheduleUiUpdate();
     try {
-      const h = rep.head || {};
-      const fname = `雀魂_${formatFileDate(h.startTime)}_${uuid.slice(0, 12)}.json`;
       const data = await gmPostJson(`${DOJO_URL}/api/review_all_seats`, {
         content_b64: utf8ToBase64(JSON.stringify(rep)),
-        filename: fname,
+        filename: replayFileName(rep),
       });
+      state.dojoOffline = false;
       state.aiScores.set(uuid, { loading: false, error: null, data });
-      if (!silent && uiRefs) uiRefs.showToast('四家 Mortal-S42 评分完成！');
+      if (!silent && uiRefs) uiRefs.showToast('四家 Mortal-S42 评分完成');
     } catch (e) {
+      if (e && e.isOffline) state.dojoOffline = true;
       state.aiScores.set(uuid, { loading: false, error: e.message || String(e), data: null });
       if (!silent && uiRefs) uiRefs.showToast(e.message || String(e), true);
     }
     scheduleUiUpdate();
   }
 
+  async function retryOfflineReplays() {
+    state.dojoOffline = false;
+    scheduleUiUpdate();
+    const replays = Array.from(state.replays.values()).reverse();
+    const targets = replays.filter((rep) => {
+      const rec = state.aiScores.get(rep.uuid);
+      return !rec || (!rec.loading && !rec.data);
+    });
+    if (targets.length === 0) {
+      if (uiRefs) uiRefs.showToast('当前已全部评分');
+      return;
+    }
+    for (const rep of targets) {
+      await requestDojoAllSeats(rep, false);
+      if (state.dojoOffline) break;
+    }
+  }
+
   async function requestDojoReviewPng(rep, seat = null) {
     if (uiRefs) uiRefs.showToast('正在生成高清复盘长图...');
     try {
-      const h = rep.head || {};
-      const fname = `雀魂_${formatFileDate(h.startTime)}_${rep.uuid.slice(0, 12)}.json`;
+      const fname = replayFileName(rep);
       const out = await gmPostJson(`${DOJO_URL}/api/review_paipu`, {
         content_b64: utf8ToBase64(JSON.stringify(rep)),
         filename: fname,
         seat,
       });
+      state.dojoOffline = false;
       const bin = atob(out.image_b64);
       const arr = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
@@ -1345,143 +765,444 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 15000);
-      if (uiRefs) uiRefs.showToast(`已保存高清复盘图：${a.download}`);
+      if (uiRefs) uiRefs.showToast(`已保存：${a.download}`);
     } catch (e) {
+      if (e && e.isOffline) {
+        state.dojoOffline = true;
+        scheduleUiUpdate();
+      }
       if (uiRefs) uiRefs.showToast(e.message || String(e), true);
     }
   }
 
-  function renderAiScoreHtml(scoreRec) {
-    if (!scoreRec) return '';
-    if (scoreRec.loading) {
-      return `<div class="ai-box"><div class="ai-msg">⏳ 正在调用本地魂天道场 Mortal-S42 计算四家操作分与运气分...</div></div>`;
+  function escHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function fmtPts(n) {
+    const v = Number(n);
+    return Number.isFinite(v) ? v.toLocaleString('en-US') : '--';
+  }
+
+  // =========================================================================
+  // 5. Floating Panel UI (In-place collapsible, resizable, 2-game height)
+  // =========================================================================
+  let uiRefs = null;
+  let uiUpdateTimer = null;
+
+  function scheduleUiUpdate() {
+    if (!state.uiMounted) return;
+    if (uiUpdateTimer) return;
+    uiUpdateTimer = setTimeout(() => {
+      uiUpdateTimer = null;
+      renderUi();
+    }, 100);
+  }
+
+  function mountUi() {
+    if (state.uiMounted || !document.body) return;
+    state.uiMounted = true;
+
+    const host = document.createElement('div');
+    host.id = 'qh-exporter-host';
+    host.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483647;font-family:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;';
+    document.body.appendChild(host);
+
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        .shell {
+          display: flex; flex-direction: column;
+          background: linear-gradient(160deg, rgba(10, 28, 22, 0.96), rgba(8, 17, 24, 0.97));
+          color: #eef5f2;
+          border: 1px solid rgba(245, 197, 66, 0.38);
+          border-radius: 12px; box-shadow: 0 12px 36px rgba(0,0,0,0.58);
+          backdrop-filter: blur(12px); font-size: 13px;
+          overflow: hidden;
+        }
+        .shell.collapsed {
+          width: auto; height: auto !important; min-width: 0; min-height: 0;
+          resize: none; border-radius: 999px;
+        }
+        .shell.expanded {
+          width: 504px; height: min(760px, 86vh);
+          min-width: 440px; min-height: 280px; max-width: 92vw; max-height: 92vh;
+          resize: both;
+        }
+
+        .hdr {
+          display: flex; align-items: center; gap: 8px;
+          padding: 8px 12px;
+          background: rgba(6, 18, 14, 0.78);
+          cursor: move; user-select: none; flex-shrink: 0;
+        }
+        .shell.expanded .hdr { border-bottom: 1px solid rgba(255,255,255,0.1); }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; }
+        .dot.ok { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.7); }
+        .hdr-title { font-weight: 800; font-size: 13.5px; color: #fde68a; letter-spacing: 0.4px; white-space: nowrap; }
+        .hdr-cnt { font-size: 11.5px; color: #8fb8aa; font-weight: 600; white-space: nowrap; }
+        .hdr-spacer { flex: 1; min-width: 8px; }
+        .hdr-btn {
+          border: 1px solid rgba(148,163,184,0.28); background: rgba(30, 52, 44, 0.75);
+          color: #cbd5e1; border-radius: 6px; padding: 3px 9px; font-size: 11.5px; font-weight: 600;
+          cursor: pointer; transition: all 0.12s; white-space: nowrap;
+        }
+        .hdr-btn:hover { color: #fff; border-color: #60a5fa; background: rgba(42, 74, 62, 0.95); }
+        .hdr-btn.clear { display: none; }
+        .shell.expanded .hdr-btn.clear { display: inline-flex; }
+        .hdr-btn.toggle {
+          border-color: rgba(245, 197, 66, 0.42); color: #fde68a;
+          background: rgba(245, 197, 66, 0.12); padding: 3px 10px;
+        }
+        .hdr-btn.toggle:hover { background: rgba(245, 197, 66, 0.24); border-color: #fde047; }
+
+        .offline-bar {
+          display: none; align-items: center; justify-content: space-between; gap: 10px;
+          padding: 8px 12px; background: rgba(127, 29, 29, 0.45);
+          border-bottom: 1px solid rgba(248, 113, 113, 0.45); font-size: 12px; color: #fecaca;
+          flex-shrink: 0;
+        }
+        .shell.expanded .offline-bar.show { display: flex; }
+        .refresh-btn {
+          border: 1px solid rgba(252, 165, 165, 0.65); background: rgba(185, 28, 28, 0.75);
+          color: #fff; border-radius: 6px; padding: 3px 10px; font-size: 11.5px; font-weight: 700;
+          cursor: pointer; white-space: nowrap; flex-shrink: 0;
+        }
+        .refresh-btn:hover { background: #dc2626; }
+
+        .toast {
+          font-size: 12px; font-weight: 600; color: #86efac;
+          padding: 0 12px; max-height: 0; overflow: hidden; transition: all 0.15s; flex-shrink: 0;
+        }
+        .shell.expanded .toast.show { padding: 6px 12px 2px; max-height: 36px; }
+
+        .body {
+          display: none; padding: 10px 12px 14px; overflow-y: auto; flex: 1;
+          flex-direction: column; gap: 10px;
+        }
+        .shell.expanded .body { display: flex; }
+
+        .empty {
+          color: #8fb8aa; font-size: 13px; text-align: center; padding: 32px 12px; line-height: 1.7;
+        }
+        .empty small { display: block; color: #64748b; font-size: 11.5px; margin-top: 4px; }
+
+        .card {
+          background: rgba(15, 34, 28, 0.74);
+          border: 1px solid rgba(148,163,184,0.2);
+          border-radius: 10px; overflow: hidden; flex-shrink: 0;
+        }
+        .card-head {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          padding: 8px 12px; background: rgba(6, 20, 16, 0.58);
+          border-bottom: 1px solid rgba(255,255,255,0.08);
+          cursor: pointer; user-select: none;
+        }
+        .card-head:hover { background: rgba(16, 46, 36, 0.65); }
+        .card-room { font-weight: 700; font-size: 13px; color: #f8fafc; }
+        .card-time { font-size: 11.5px; color: #8fb8aa; font-variant-numeric: tabular-nums; }
+        .card-body { padding: 9px 12px; }
+
+        .ai-msg { font-size: 12.5px; color: #9ec4b6; padding: 6px 2px; }
+        .ai-msg.err { color: #fca5a5; }
+
+        .ai-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        .ai-tbl th {
+          font-size: 11.5px; font-weight: 600; color: #8fb8aa; text-align: left;
+          padding: 0 6px 6px; border-bottom: 1px solid rgba(255,255,255,0.12);
+        }
+        .ai-tbl th.num, .ai-tbl td.num { text-align: center; }
+        .ai-tbl td {
+          padding: 6px 6px; border-bottom: 1px solid rgba(255,255,255,0.07);
+          vertical-align: middle;
+        }
+        .ai-tbl tr:last-child td { border-bottom: none; }
+        .ai-tbl tr.r1 td:first-child { border-left: 3px solid #facc15; padding-left: 7px; }
+        .ai-tbl tr.r4 td:first-child { border-left: 3px solid #f87171; padding-left: 7px; }
+        .ai-tbl tr:hover { background: rgba(56, 189, 248, 0.08); }
+
+        .p-name { font-size: 13px; font-weight: 700; color: #f8fafc; display: flex; align-items: center; gap: 5px; }
+        .rk-pill {
+          display: inline-flex; align-items: center; justify-content: center;
+          width: 19px; height: 19px; border-radius: 5px; font-size: 11px; font-weight: 800;
+          background: rgba(148,163,184,0.2); color: #cbd5e1; flex-shrink: 0;
+        }
+        .rk-pill.r1 { background: rgba(250, 204, 21, 0.22); color: #fde047; }
+        .rk-pill.r4 { background: rgba(248, 113, 113, 0.22); color: #fca5a5; }
+        .p-pts { font-size: 11.5px; color: #94a3b8; margin-top: 2px; padding-left: 24px; }
+
+        .big-num { font-size: 15px; font-weight: 800; line-height: 1.15; }
+        .sub-meta { font-size: 11px; color: #94a3b8; margin-top: 2px; white-space: nowrap; }
+        .mb-tag {
+          display: inline-block; font-size: 10.5px; font-weight: 700;
+          padding: 1px 5px; border-radius: 4px; margin-top: 2px; white-space: nowrap;
+        }
+        .mb-tag.pos { background: rgba(22, 101, 52, 0.65); color: #86efac; }
+        .mb-tag.neg { background: rgba(153, 27, 27, 0.65); color: #fecaca; }
+
+        .wl-win { color: #4ade80; font-weight: 700; font-size: 12.5px; }
+        .wl-lose { color: #fca5a5; font-weight: 700; font-size: 12.5px; }
+
+        .png-btn {
+          background: rgba(146, 64, 14, 0.55); border: 1px solid rgba(245, 197, 66, 0.55);
+          color: #fde68a; border-radius: 6px; padding: 4px 7px; font-size: 12px;
+          cursor: pointer; transition: all 0.12s; white-space: nowrap;
+        }
+        .png-btn:hover { background: rgba(180, 83, 9, 0.85); border-color: #fde047; transform: translateY(-1px); }
+
+        .card-actions {
+          display: flex; gap: 8px; margin-top: 8px; padding-top: 8px;
+          border-top: 1px solid rgba(255,255,255,0.08);
+        }
+        .btn {
+          flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+          border: 1px solid rgba(148,163,184,0.3); background: rgba(30, 52, 44, 0.85);
+          color: #eef5f2; border-radius: 7px; padding: 6px 12px; font-size: 12.5px; font-weight: 700;
+          cursor: pointer; transition: all 0.12s; white-space: nowrap;
+        }
+        .btn:hover { background: rgba(42, 74, 62, 0.95); border-color: #60a5fa; }
+        .btn.dojo { background: #135c3e; border-color: #34d399; color: #ecfdf5; }
+        .btn.dojo:hover { background: #197851; border-color: #6ee7b7; }
+        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+      </style>
+
+      <div class="shell collapsed" id="qh-shell">
+        <div class="hdr" id="qh-drag" title="可拖拽移动 · 快捷键 Alt+M 展开/收起">
+          <span class="dot" id="qh-dot"></span>
+          <span class="hdr-title">🀄 魂天道场</span>
+          <span class="hdr-cnt" id="qh-cnt"></span>
+          <span class="hdr-spacer"></span>
+          <button class="hdr-btn clear" id="qh-clear" title="清空已捕获牌谱">清空</button>
+          <button class="hdr-btn toggle" id="qh-toggle" title="展开/收起 (Alt+M)">展开 ▾</button>
+        </div>
+        <div class="offline-bar" id="qh-offline-bar">
+          <span>⚠ 请先打开本地「魂天道场」(start_mortal.bat)</span>
+          <button class="refresh-btn" id="qh-refresh-btn">🔄 刷新</button>
+        </div>
+        <div class="toast" id="qh-toast"></div>
+        <div class="body" id="qh-replay-list"></div>
+      </div>
+    `;
+
+    const $ = (id) => shadow.getElementById(id);
+    uiRefs = {
+      host,
+      shell: $('qh-shell'),
+      dot: $('qh-dot'),
+      cnt: $('qh-cnt'),
+      drag: $('qh-drag'),
+      clear: $('qh-clear'),
+      toggle: $('qh-toggle'),
+      offlineBar: $('qh-offline-bar'),
+      refreshBtn: $('qh-refresh-btn'),
+      toast: $('qh-toast'),
+      replayList: $('qh-replay-list'),
+    };
+
+    const showToast = (msg, isErr = false) => {
+      uiRefs.toast.style.color = isErr ? '#fca5a5' : '#86efac';
+      uiRefs.toast.textContent = msg;
+      uiRefs.toast.classList.add('show');
+      setTimeout(() => {
+        if (uiRefs && uiRefs.toast.textContent === msg) {
+          uiRefs.toast.classList.remove('show');
+          uiRefs.toast.textContent = '';
+        }
+      }, 3200);
+    };
+
+    const toggleExpand = () => {
+      state.uiExpanded = !state.uiExpanded;
+      renderUi();
+    };
+
+    uiRefs.toggle.addEventListener('click', toggleExpand);
+    uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
+    uiRefs.clear.addEventListener('click', () => {
+      state.replays.clear();
+      state.aiScores.clear();
+      state.expandedUuids.clear();
+      renderUi();
+      showToast('已清空缓存');
+    });
+
+    // Alt+M shortcut to toggle panel cleanly
+    window.addEventListener('keydown', (e) => {
+      if (e.altKey && (e.key === 'm' || e.key === 'M')) {
+        e.preventDefault();
+        toggleExpand();
+      }
+    });
+
+    // Drag header to reposition (keeps top-right anchor intact unless dragged)
+    let dragging = false, moved = false, startX = 0, startY = 0, origRight = 14, origTop = 14;
+    uiRefs.drag.addEventListener('mousedown', (e) => {
+      if (e.target.closest('button')) return;
+      dragging = true;
+      moved = false;
+      const rect = host.getBoundingClientRect();
+      startX = e.clientX; startY = e.clientY;
+      origRight = window.innerWidth - rect.right;
+      origTop = rect.top;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+      if (!moved) return;
+      const nr = Math.max(4, Math.min(window.innerWidth - 120, origRight - dx));
+      const nt = Math.max(4, Math.min(window.innerHeight - 40, origTop + dy));
+      host.style.left = 'auto';
+      host.style.right = `${nr}px`;
+      host.style.top = `${nt}px`;
+    });
+    window.addEventListener('mouseup', () => { dragging = false; });
+
+    // Clicking anywhere on collapsed pill header opens it immediately
+    uiRefs.drag.addEventListener('click', (e) => {
+      if (moved || e.target.closest('button')) return;
+      if (!state.uiExpanded) toggleExpand();
+    });
+
+    uiRefs.showToast = showToast;
+    renderUi();
+  }
+
+  function renderScoreTable(rep, scoreRec) {
+    if (scoreRec && scoreRec.loading) {
+      return `<div class="ai-msg">⏳ 正在调用本地魂天道场 Mortal-S42 计算四家操作分与运气分...</div>`;
     }
-    if (scoreRec.error) {
-      return `<div class="ai-box"><div class="ai-msg err">⚠ ${scoreRec.error}</div></div>`;
+    if (scoreRec && scoreRec.data && Array.isArray(scoreRec.data.seats)) {
+      const rows = scoreRec.data.seats.map((s) => {
+        const pCol = s.overall_play >= 85 ? '#4ade80' : (s.overall_play >= 70 ? '#38bdf8' : '#fda4af');
+        const lCol = s.overall_luck >= 90 ? '#fde047' : (s.overall_luck >= 75 ? '#f5c542' : (s.overall_luck >= 60 ? '#cbd5e1' : (s.overall_luck >= 45 ? '#c084fc' : '#f87171')));
+        const rCls = s.rank === 1 ? 'r1' : (s.rank === 4 ? 'r4' : '');
+        const mbHtml = s.macro_bonus
+          ? `<div class="mb-tag ${s.macro_bonus > 0 ? 'pos' : 'neg'}">${escHtml(s.macro_tag)}${s.macro_bonus > 0 ? '+' : ''}${s.macro_bonus}</div>`
+          : '';
+        return `<tr class="${rCls}">
+          <td>
+            <div class="p-name"><span class="rk-pill ${rCls}">${s.rank}</span><span>${escHtml(String(s.name || `席${s.seat}`).slice(0, 10))}</span></div>
+            <div class="p-pts">${fmtPts(s.score)} 点</div>
+          </td>
+          <td class="num">
+            <div class="big-num" style="color:${pCol};">${s.overall_play}</div>
+            ${mbHtml}
+          </td>
+          <td class="num">
+            <div class="big-num" style="color:${lCol};">${s.overall_luck}</div>
+            <div class="sub-meta" style="color:${lCol};">${escHtml(s.overall_luck_tag)}</div>
+          </td>
+          <td class="num">
+            <div><span class="wl-win">${s.wins}和</span> <span class="wl-lose">${s.deal_ins}铳</span></div>
+          </td>
+          <td class="num">
+            <div style="font-size:12.5px;font-weight:700;color:#e2e8f0;">${s.match_rate}%</div>
+            <div class="sub-meta">${s.bad_moves}恶手</div>
+          </td>
+          <td class="num">
+            <button class="png-btn" data-png-seat="${s.seat}" title="下载 ${escHtml(s.name)} 的高清复盘长图">🖼️ 长图</button>
+          </td>
+        </tr>`;
+      }).join('');
+      return `<table class="ai-tbl">
+        <thead>
+          <tr>
+            <th>玩家 / 点数</th>
+            <th class="num">操作分</th>
+            <th class="num">运气分</th>
+            <th class="num">和 / 铳</th>
+            <th class="num">一致 · 恶手</th>
+            <th class="num">复盘</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>`;
     }
-    if (!scoreRec.data || !scoreRec.data.seats) return '';
-    const rows = scoreRec.data.seats.map((s) => {
-      const pCol = s.overall_play >= 85 ? '#4ade80' : (s.overall_play >= 70 ? '#38bdf8' : '#fda4af');
-      const lCol = s.overall_luck >= 90 ? '#fde047' : (s.overall_luck >= 75 ? '#f5c542' : (s.overall_luck >= 60 ? '#cbd5e1' : (s.overall_luck >= 45 ? '#c084fc' : '#f87171')));
-      const mbHtml = s.macro_bonus
-        ? `<span class="ai-mb ${s.macro_bonus > 0 ? 'pos' : 'neg'}" title="${s.macro_tag}">${s.macro_tag}${s.macro_bonus > 0 ? '+' : ''}${s.macro_bonus}</span>`
-        : '';
-      const shortName = String(s.name || `席${s.seat}`).slice(0, 8);
-      return `<tr class="seat-row" data-seat="${s.seat}" title="点击下载 ${s.name} 的高清复盘长图">
-        <td><b>${s.rank}位</b></td>
-        <td>${shortName}</td>
-        <td><b style="color:${pCol};">${s.overall_play}</b>${mbHtml}</td>
-        <td><b style="color:${lCol};">${s.overall_luck}</b> <span style="color:${lCol};font-size:10px;">${s.overall_luck_tag}</span></td>
-        <td style="color:#94a3b8;">${s.match_rate}% · ${s.bad_moves}恶</td>
+
+    // Fallback before scoring or when offline: compact 4-player final standings
+    const h = rep.head || {};
+    const list = (h.finalResults && h.finalResults.length)
+      ? h.finalResults.map((p) => ({ rank: p.rank, name: p.nickname, score: p.partPoint1 }))
+      : (h.players || []).map((p, i) => ({ rank: i + 1, name: p.nickname, score: null }));
+    const errHtml = (scoreRec && scoreRec.error && !state.dojoOffline)
+      ? `<div class="ai-msg err">⚠ ${escHtml(scoreRec.error)}</div>`
+      : '';
+    if (!list.length) return errHtml || `<div class="ai-msg">已捕获牌谱，等待评分</div>`;
+    const rows = list.map((p) => {
+      const rCls = p.rank === 1 ? 'r1' : (p.rank === 4 ? 'r4' : '');
+      return `<tr class="${rCls}">
+        <td><div class="p-name"><span class="rk-pill ${rCls}">${p.rank}</span><span>${escHtml(p.name)}</span></div></td>
+        <td class="num" style="color:#cbd5e1;font-weight:700;">${p.score !== null ? fmtPts(p.score) + ' 点' : '--'}</td>
+        <td class="num" style="color:#64748b;">待评分</td>
       </tr>`;
     }).join('');
-    return `<div class="ai-box">
-      <table class="ai-tbl">
-        <thead><tr><th>顺位</th><th>玩家</th><th>操作分</th><th>运气分</th><th>一致·恶手</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-      <div class="ai-hint">点击任意玩家行可直接下载该视角高清复盘长图</div>
-    </div>`;
+    return `${errHtml}<table class="ai-tbl"><tbody>${rows}</tbody></table>`;
   }
 
   function renderUi() {
     if (!uiRefs) return;
     const protoOk = Boolean(state.pbRoot);
     uiRefs.dot.className = protoOk ? 'dot ok' : 'dot';
-    uiRefs.pillText.textContent =
-      state.replays.size > 0
-        ? `雀魂导出 (${state.replays.size}谱)`
-        : state.summaries.size > 0
-          ? `雀魂导出 (${state.summaries.size}战绩)`
-          : '雀魂导出';
+    uiRefs.cnt.textContent = state.replays.size > 0 ? `(${state.replays.size}谱)` : '';
+    uiRefs.shell.className = state.uiExpanded ? 'shell expanded' : 'shell collapsed';
+    uiRefs.toggle.textContent = state.uiExpanded ? '收起 ▴' : '展开 ▾';
+    uiRefs.offlineBar.className = state.dojoOffline ? 'offline-bar show' : 'offline-bar';
 
-    uiRefs.pill.style.display = state.uiExpanded ? 'none' : 'inline-flex';
-    uiRefs.panel.className = state.uiExpanded ? 'panel open' : 'panel';
-
-    uiRefs.protoBadge.className = protoOk ? 'badge ok' : 'badge warn';
-    uiRefs.protoBadge.textContent = protoOk
-      ? '协议: 已就绪'
-      : state.protoLoading
-        ? '协议: 加载中...'
-        : '协议: 等待中';
-    uiRefs.sumBadge.textContent = `战绩: ${state.summaries.size}`;
-    uiRefs.repBadge.textContent = `牌谱: ${state.replays.size}`;
-
-    uiRefs.exportCsv.disabled = state.summaries.size === 0;
-    uiRefs.exportSumJson.disabled = state.summaries.size === 0;
-
-    // Render replay cards
     const container = uiRefs.replayList;
     container.innerHTML = '';
     const replays = Array.from(state.replays.values()).reverse();
     if (replays.length === 0) {
-      const div = document.createElement('div');
-      div.className = 'empty';
-      div.textContent = '暂无已捕获牌谱 —— 在游戏内点开任意牌谱播放即可捕获';
-      container.appendChild(div);
+      container.innerHTML = `<div class="empty">暂无已捕获牌谱<small>在雀魂内打开任意已结束牌谱回放即可自动算分</small></div>`;
       return;
     }
 
     for (const rep of replays) {
       const h = rep.head || {};
-      const card = document.createElement('div');
-      card.className = 'card';
-
-      const playersText = (h.finalResults && h.finalResults.length
-        ? h.finalResults.map((p) => `${p.rank}位:${p.nickname}(${p.partPoint1})`)
-        : (h.players || []).map((p) => `席${p.seat}:${p.nickname}`)
-      ).join(' · ');
-
+      const isOpen = state.expandedUuids.has(rep.uuid);
       const scoreRec = state.aiScores.get(rep.uuid);
       const isLoading = Boolean(scoreRec && scoreRec.loading);
 
+      const card = document.createElement('div');
+      card.className = 'card';
       card.innerHTML = `
-        <div class="card-top">
-          <span class="card-room">${h.roomName || '牌谱'} (${rep.roundCount}局)</span>
-          <span class="card-time">${h.startTimeText || ''}</span>
+        <div class="card-head">
+          <span class="card-room">${isOpen ? '▾' : '▸'} ${escHtml(h.roomName || '雀魂牌谱')} · ${rep.roundCount}局</span>
+          <span class="card-time">${escHtml(h.startTimeText || '')}</span>
         </div>
-        <div class="card-players"></div>
-        ${renderAiScoreHtml(scoreRec)}
-        <div class="btn-row">
-          <button class="btn dojo" data-act="ai" ${isLoading ? 'disabled' : ''}>${scoreRec && scoreRec.data ? '🔄 重算四家评分' : '📊 四家AI评分'}</button>
-          <button class="btn gold" data-act="png">🖼️ 复盘长图</button>
-          <button class="btn primary" data-act="json">完整 JSON</button>
-          <button class="btn" data-act="md">复盘 MD</button>
-          <button class="btn" data-act="tenhou">天凤格式</button>
-        </div>
+        ${isOpen ? `
+          <div class="card-body">
+            ${renderScoreTable(rep, scoreRec)}
+            <div class="card-actions">
+              <button class="btn dojo" data-act="ai" ${isLoading ? 'disabled' : ''}>${scoreRec && scoreRec.data ? '🔄 重新评分' : '📊 四家 AI 评分'}</button>
+              <button class="btn" data-act="json">📥 导出雀魂牌谱</button>
+            </div>
+          </div>
+        ` : ''}
       `;
-      card.querySelector('.card-players').textContent = playersText || rep.uuid;
 
-      const fnameBase = `雀魂_${formatFileDate(h.startTime)}_${rep.uuid.slice(0, 12)}`;
-      card.querySelector('[data-act="ai"]').addEventListener('click', () => {
-        requestDojoAllSeats(rep, false);
+      card.querySelector('.card-head').addEventListener('click', () => {
+        if (isOpen) state.expandedUuids.delete(rep.uuid);
+        else state.expandedUuids.add(rep.uuid);
+        renderUi();
       });
-      card.querySelector('[data-act="png"]').addEventListener('click', () => {
-        requestDojoReviewPng(rep, null);
-      });
-      card.querySelectorAll('tr.seat-row').forEach((tr) => {
-        tr.addEventListener('click', () => {
-          requestDojoReviewPng(rep, Number(tr.dataset.seat));
+
+      if (isOpen) {
+        card.querySelector('[data-act="ai"]').addEventListener('click', () => {
+          state.dojoOffline = false;
+          requestDojoAllSeats(rep, false);
         });
-      });
-      card.querySelector('[data-act="json"]').addEventListener('click', () => {
-        downloadBlob(`${fnameBase}.json`, JSON.stringify(rep, null, 2));
-        uiRefs.showToast(`已导出 ${fnameBase}.json`);
-      });
-      card.querySelector('[data-act="md"]').addEventListener('click', () => {
-        downloadBlob(`${fnameBase}.md`, exportReplayToMarkdown(rep), 'text/markdown;charset=utf-8');
-        uiRefs.showToast(`已导出 ${fnameBase}.md`);
-      });
-      card.querySelector('[data-act="tenhou"]').addEventListener('click', () => {
-        try {
-          const th = convertReplayToTenhou(rep);
-          const thName = `天凤_${formatFileDate(h.startTime)}_${rep.uuid.slice(0, 12)}.json`;
-          downloadBlob(thName, JSON.stringify(th));
-          uiRefs.showToast(`已导出 ${thName}`);
-        } catch (e) {
-          uiRefs.showToast(e.message || String(e), true);
-        }
-      });
+        card.querySelector('[data-act="json"]').addEventListener('click', () => {
+          const fname = replayFileName(rep);
+          downloadBlob(fname, JSON.stringify(rep, null, 2));
+          uiRefs.showToast(`已导出 ${fname}`);
+        });
+        card.querySelectorAll('[data-png-seat]').forEach((btn) => {
+          btn.addEventListener('click', () => requestDojoReviewPng(rep, Number(btn.dataset.pngSeat)));
+        });
+      }
 
       container.appendChild(card);
     }
@@ -1496,7 +1217,6 @@
     mountUi();
   }
 
-  // Fallback: if passive interception didn't see liqi.json within 6s (e.g. cached), actively fetch it
   setTimeout(() => {
     if (!state.pbRoot) {
       discoverAndLoadProto(false);
