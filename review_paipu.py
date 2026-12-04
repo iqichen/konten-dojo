@@ -229,6 +229,11 @@ def _convert_majsoul(data: dict) -> dict:
                 if tile in hands[s]:
                     hands[s].remove(tile)
                 mjai_evs.append({"type": "dahai", "actor": s, "pai": tile, "tsumogiri": bool(d.get("moqie"))})
+                nd = [ms_to_mjai(x) for x in (d.get("doras") or [])]
+                if len(nd) > len(emitted_doras):
+                    for dm in nd[len(emitted_doras):]:
+                        mjai_evs.append({"type": "dora", "dora_marker": dm})
+                    emitted_doras = nd
                 last_discard_seat = s
 
             elif et == "RecordChiPengGang":
