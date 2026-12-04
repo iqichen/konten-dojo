@@ -1105,8 +1105,6 @@
           cursor: pointer; transition: all 0.12s; white-space: nowrap;
         }
         .btn:hover { background: rgba(42, 74, 62, 0.95); border-color: #60a5fa; }
-        .btn.dojo { background: #135c3e; border-color: #34d399; color: #ecfdf5; }
-        .btn.dojo:hover { background: #197851; border-color: #6ee7b7; }
         .btn.gold { background: rgba(146, 64, 14, 0.65); border-color: rgba(245, 197, 66, 0.62); color: #fef3c7; }
         .btn.gold:hover { background: rgba(180, 83, 9, 0.88); border-color: #fde047; }
         .btn.gold.active { background: rgba(202, 138, 4, 0.42); border-color: #fde047; color: #fef9c3; box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.25); }

@@ -1,5 +1,4 @@
 import base64
-import json
 import logging
 import os
 import random
@@ -17,7 +16,6 @@ from pydantic import BaseModel
 import riichienv
 
 from board_utils import (
-    WIND_CN,
     aggregate_game_luck,
     compute_hand_shanten_waits,
     compute_kyoku_luck,
@@ -799,7 +797,6 @@ class ImportGameReq(BaseModel):
 class ReviewPaipuReq(BaseModel):
     filename: str = "paipu.json"
     content_b64: str
-    seat: Optional[int] = None
 
 
 @app.get("/")
