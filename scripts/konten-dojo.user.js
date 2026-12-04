@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.2.0
+// @version      1.2
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
 // @description  纯被动捕获已结束雀魂牌谱，直连本地「魂天道场 (127.0.0.1:8765)」自动展示四家 Mortal-S42 操作分与过程运气分，并展开逐局详细恶手复盘；支持导出雀魂完整牌谱 JSON。仅限历史牌谱复盘，绝不介入实时对局。
 // @author       iqichen / konten-dojo
@@ -20,7 +20,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.2.0';
+  const VERSION = '1.2';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -1075,6 +1075,7 @@
         .dot.ok { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.7); }
         .hdr-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13.5px; color: #fde68a; letter-spacing: 0.4px; white-space: nowrap; }
         .brand-emblem { width: 17px; height: 20px; flex-shrink: 0; filter: drop-shadow(0 1px 4px rgba(245, 197, 66, 0.35)); }
+        .hdr-ver { font-size: 10.5px; color: #8fb8aa; opacity: 0.78; font-weight: 600; white-space: nowrap; }
         .hdr-cnt { font-size: 11.5px; color: #8fb8aa; font-weight: 600; white-space: nowrap; }
         .hdr-spacer { flex: 1; min-width: 8px; }
         .hdr-btn {
@@ -1244,6 +1245,7 @@
               </svg>
               <span>魂天道场</span>
             </span>
+            <span class="hdr-ver">v${VERSION}</span>
             <span class="hdr-cnt" id="qh-cnt"></span>
             <span class="hdr-spacer"></span>
             <button class="hdr-btn clear" id="qh-clear" title="清空已捕获牌谱">清空</button>
