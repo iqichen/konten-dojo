@@ -300,7 +300,7 @@ class PuzzleBank:
         if r < 0.40:
             round_wind = 0
             oya = random.choices([0, 1, 2, 3], weights=[35, 25, 20, 20])[0]
-            if oya == 0 and random.random() < 0.55:
+            if oya == 0 and (honba == 0 or random.random() < 0.55):
                 return {"round_wind": 0, "oya": 0, "scores": [25000, 25000, 25000, 25000], "honba": 0, "kyotaku": 0}
             std_pts = 5000 if oya <= 1 else 7200
             scores = _rebalance([random.gauss(25000, std_pts) for _ in range(4)], 12000, 44000)
@@ -328,11 +328,25 @@ class PuzzleBank:
             "kyotaku": kyotaku,
         }
 
+    SCENARIO_TURN_POOL = {
+        "all": [3, 4, 5, 6, 7, 8, 9, 10, 11],
+        "efficiency": [3, 4, 5, 6, 7, 8, 9],
+        "defense": [6, 7, 8, 9, 10, 11, 12],
+        "riichi": [5, 6, 7, 8, 9, 10, 11],
+        "call": [3, 4, 5, 6, 7, 8, 9],
+        "all_last": [4, 5, 6, 7, 8, 9, 10, 11],
+    }
+
+    @classmethod
+    def _sample_target_turn(cls, stage: str) -> int:
+        return random.choice(cls.SCENARIO_TURN_POOL.get(stage, [5, 6, 7, 8, 9]))
+
     def _rollout_batch_rounds(
         self,
         target_stage: Optional[str] = None,
         target_n: int = 4,
         n_rounds: Optional[int] = None,
+        min_turn: int = 3,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> List[tuple]:
         """Play n_rounds (24 on GPU, 8 on CPU) in parallel with batched Mortal-S42 inference
@@ -414,7 +428,7 @@ class PuzzleBank:
                     all_cands = res["candidates"]
                     if len(all_cands) >= 2 and any(self._matches_window(all_cands, k, "call") for k in (2, 4)):
                         turn = max(1, int(r["states"][p].at_turn))
-                        if turn > 15:
+                        if turn < 2 or turn > 15:
                             continue
                         env = r["env"]
                         log = env.mjai_log
@@ -449,6 +463,7 @@ class PuzzleBank:
                         collected.append((tags, snap))
                         if (
                             target_stage in tags
+                            and turn >= min_turn
                             and self._matches_window(all_cands, target_n, target_stage)
                         ):
                             found_target = True
@@ -473,16 +488,21 @@ class PuzzleBank:
         self,
         stage: str,
         num_choices: int,
+        target_turn: Optional[int] = None,
+        max_turn_diff: Optional[int] = None,
     ) -> Optional[dict]:
         cands = []
         for i, item in enumerate(self.pool[stage]):
             if not self._matches_window(item["valid_cands"], num_choices, stage):
                 continue
-            cands.append((random.random(), i))
+            dist = abs(item["turn"] - target_turn) if target_turn is not None else 0
+            if max_turn_diff is not None and dist > max_turn_diff:
+                continue
+            cands.append((dist, random.random(), i))
         if not cands:
             return None
         cands.sort()
-        return self.pool[stage].pop(cands[0][1])
+        return self.pool[stage].pop(cands[0][2])
 
     def _finalize_puzzle_obj(
         self,
@@ -592,18 +612,21 @@ class PuzzleBank:
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Optional[Tuple[dict, dict]]:
         picked = None
+        target_turn = self._sample_target_turn(stage)
         max_batches = 6 if stage in ("call", "riichi", "defense") else 4
-        for _ in range(max_batches):
+        for attempt in range(max_batches):
             if cancel_check is not None and cancel_check():
                 return None
             with self.lock:
-                picked = self._pop_matching(stage, num_choices)
+                max_diff = 2 if attempt == 0 else (3 if attempt == 1 else None)
+                picked = self._pop_matching(stage, num_choices, target_turn=target_turn, max_turn_diff=max_diff)
             if picked is not None:
                 break
             collected = self._rollout_batch_rounds(
                 target_stage=stage,
                 target_n=num_choices,
                 n_rounds=self._batch_rounds,
+                min_turn=target_turn if attempt < 2 else 2,
                 cancel_check=cancel_check,
             )
             if collected:
