@@ -1210,15 +1210,21 @@
 
   <!-- Puzzle Mode Controls -->
   <div id="puzzleControls" style="display:none;">
-    <div class="seg-group" id="stageGroup">
-      <button class="seg-btn" data-stage="early" onclick="setPuzzleStage('early')">初盘 (1~5巡)</button>
-      <button class="seg-btn active amber" data-stage="mid" onclick="setPuzzleStage('mid')">中盘 (6~10巡)</button>
-      <button class="seg-btn" data-stage="late" onclick="setPuzzleStage('late')">残局 (11巡+/押引)</button>
+    <div class="ctrl-group">
+      <label>场景</label>
+      <select id="pzScenarioSel" onchange="setPuzzleStage(this.value)">
+        <option value="all" selected>🎲 综合随机</option>
+        <option value="efficiency">🎯 牌效何切</option>
+        <option value="defense">🛡️ 立直攻防</option>
+        <option value="riichi">⚡ 立直抉择</option>
+        <option value="call">🀄 鸣牌判断</option>
+        <option value="all_last">🔥 南四决胜</option>
+      </select>
     </div>
     <div class="seg-group" id="choiceGroup">
       <button class="seg-btn" data-n="2" onclick="setPuzzleChoices(2)">2 选 1</button>
       <button class="seg-btn active" data-n="4" onclick="setPuzzleChoices(4)">4 选 1</button>
-      <button class="seg-btn" data-n="6" onclick="setPuzzleChoices(6)">6 选 2</button>
+      <button class="seg-btn" data-n="0" onclick="setPuzzleChoices(0)" title="无选项剧透，直接点击手牌或动作作答">自由切</button>
     </div>
     <button class="import-btn" id="prevPzBtn" onclick="prevPuzzle()" disabled title="回到上一题">⬅️ 上一题</button>
     <button class="primary" id="genPuzzleBtn" onclick="loadPuzzle()">🎲 下一题</button>
@@ -2266,10 +2272,10 @@ async function askHint() {
 
 /* ==================== 一念之间 (Puzzle Mode) ==================== */
 let activeTab = "play";
-let pzStage = "mid";
+let pzStage = "all";
 let pzNumChoices = 4;
 let pzData = null;
-let pzBestPick = null;
+let pzBestPick = null;      // letter ("A"~"D") in choice mode, or action_idx (number) in free mode
 let pzWorstPick = null;
 let pzRevealed = false;
 let pzLoading = false;
@@ -2279,12 +2285,15 @@ let pzHistIdx = -1;
 const PZ_STATS_KEY = "konten_dojo_pz_stats_v1";
 const RANK_MIN_PUZZLES = 10;
 const RANK_WINDOW_SIZE = 50;
+const PZ_SCENARIO_KEYS = ["efficiency", "defense", "riichi", "call", "all_last"];
 
 function createEmptyPzStats() {
+  const byStage = {};
+  for (const k of PZ_SCENARIO_KEYS) byStage[k] = { t: 0, c: 0 };
   return {
     total: 0, correct: 0,
-    byStage: { early: { t: 0, c: 0 }, mid: { t: 0, c: 0 }, late: { t: 0, c: 0 } },
-    history: [], // { stage, modeN, aiOk, aiHalf, aiWorstPick }
+    byStage,
+    history: [], // { stage, modeN, qLoss }
   };
 }
 
@@ -2312,7 +2321,7 @@ function loadPuzzleStats() {
     base.total = Number(d.total) || 0;
     base.correct = Number(d.correct) || 0;
     if (d.byStage && typeof d.byStage === "object") {
-      for (const k of ["early", "mid", "late"]) {
+      for (const k of PZ_SCENARIO_KEYS) {
         if (d.byStage[k]) {
           base.byStage[k] = {
             t: Number(d.byStage[k].t) || 0,
@@ -2351,7 +2360,7 @@ loadPuzzleStats();
  *     <60 雀杰以下 | 60 雀杰 | 68 雀豪 | 74 雀圣 | 80 魂天 | >=95 魂天·极
  */
 function getRankEligibleHistory() {
-  return pzStats.history.filter(r => r.modeN >= 4 && typeof r.qLoss === "number");
+  return pzStats.history.filter(r => (r.modeN === 0 || r.modeN >= 4) && typeof r.qLoss === "number");
 }
 
 function computePredictedRank() {
@@ -2366,8 +2375,12 @@ function computePredictedRank() {
   return { ...scoreToRankMeta(displayScore), winSize: win.length, totalEligible: eligible.length };
 }
 
+function isFreePuzzle() {
+  return !!(pzData && pzData.mode === "free");
+}
+
 function isBestWorstPuzzle() {
-  return !!(pzData && (pzData.mode === "best_worst" || (pzData.options && pzData.options.length === 6)));
+  return false;
 }
 
 function resetPuzzlePicks() {
@@ -2393,9 +2406,8 @@ function switchTab(tab) {
 
 function setPuzzleStage(st) {
   pzStage = st;
-  document.querySelectorAll("#stageGroup .seg-btn").forEach(b => {
-    b.className = "seg-btn" + (b.dataset.stage === st ? " active amber" : "");
-  });
+  const sel = document.getElementById("pzScenarioSel");
+  if (sel && sel.value !== st) sel.value = st;
   loadPuzzle(true);
 }
 
@@ -2553,10 +2565,10 @@ function renderPuzzleStats() {
   const badCnt = hist.reduce((s, r) => s + (verdictFromQLoss(r.qLoss) === "bad" ? 1 : 0), 0);
   const rankCnt = getRankEligibleHistory().length;
   const rank = computePredictedRank();
-  const isWarmup = pzNumChoices <= 2;
+  const isWarmup = pzNumChoices === 2;
 
   const stageLine = (k, shortName) => {
-    const o = pzStats.byStage[k];
+    const o = pzStats.byStage[k] || { t: 0, c: 0 };
     const p = o.t ? Math.round(100 * o.c / o.t) + "%" : "—";
     return `<div class="stage-line"><span>${shortName}</span><span><b>${p}</b><small>${o.c}/${o.t}</small></span></div>`;
   };
@@ -2568,79 +2580,108 @@ function renderPuzzleStats() {
     unit: "题",
     score: rank ? rank.score : null,
     metaLeftUnlocked: isWarmup ? "2选1不计入段位" : (rank && rank.winSize >= RANK_WINDOW_SIZE ? `近 ${rank.winSize} 题` : `近 ${rank ? rank.winSize : 0} 题`),
-    metaLeftLocked: isWarmup ? "2选1不计入段位" : "4选1 / 6选2 计入",
+    metaLeftLocked: isWarmup ? "2选1不计入段位" : "4选1 / 自由切 计入",
     showReset: true,
     hitCount: pzStats.correct,
     hitTotal: pzStats.total,
     badCount: badCnt,
     badTotal: hist.length,
-    rightRowsHtml: stageLine("early", "初盘") + stageLine("mid", "中盘") + stageLine("late", "残局"),
+    rightRowsHtml:
+      stageLine("efficiency", "牌效")
+      + stageLine("defense", "攻防")
+      + stageLine("riichi", "立直")
+      + stageLine("call", "鸣牌")
+      + stageLine("all_last", "南四"),
     recent10: hist.slice(-10).map(r => verdictFromQLoss(r.qLoss)),
     formLbl: "近10题",
   });
+}
+
+function getPickedOptionObj() {
+  if (!pzData || pzBestPick === null) return null;
+  if (isFreePuzzle()) {
+    const pool = pzData.all_legal || pzData.ranked || [];
+    return pool.find(o => o.action_idx === pzBestPick) || null;
+  }
+  return (pzData.options || []).find(o => o.letter === pzBestPick) || null;
 }
 
 function renderPuzzle() {
   if (!pzData) return;
   const b = pzData.board;
   const dt = b.dora_tiles;
-  const bwMode = isBestWorstPuzzle();
+  const freeMode = isFreePuzzle();
 
-  const pzCanWin = (pzData.options || []).some(o => o.mjai_type === "hora");
+  const allPool = freeMode ? (pzData.all_legal || pzData.options || []) : (pzData.options || []);
+  const pzCanWin = allPool.some(o => o.mjai_type === "hora");
   renderSharedTable("pz", b, pzData.shanten, pzData.waits, pzData.at_furiten, pzCanWin);
 
-  // Step indicator pill for 6 选 2 mode
   const pill = document.getElementById("pzStepPill");
   if (pill) {
-    if (bwMode && !pzRevealed) {
-      if (pzBestPick === null) {
-        pill.className = "pz-step-pill show";
-        pill.innerHTML = `⭐ 第 1/2 步：请点选【最优切】`;
-      } else {
-        pill.className = "pz-step-pill show step2";
-        pill.innerHTML = `💀 第 2/2 步：已选最优 <b>[${pzBestPick}]</b>（再点可取消）→ 请点选【最差切】`;
-      }
-    } else {
-      pill.className = "pz-step-pill";
-      pill.innerHTML = "";
-    }
+    pill.className = "pz-step-pill";
+    pill.innerHTML = "";
   }
 
-  // Map discard option pai -> option object (first matching tile in hand gets the letter tag)
+  const pickedObj = pzRevealed ? getPickedOptionObj() : null;
+
+  // Map discard option pai -> option object
   const discardOptByPai = {};
-  for (const opt of pzData.options) {
-    if (opt.mjai_type === "dahai" && opt.pai) {
+  const sourceOpts = freeMode ? (pzData.all_legal || []) : (pzData.options || []);
+  for (const opt of sourceOpts) {
+    if (opt.mjai_type === "dahai" && opt.pai && !discardOptByPai[opt.pai]) {
       discardOptByPai[opt.pai] = opt;
+    }
+  }
+  const topByPai = {};
+  for (const opt of (pzData.options || [])) {
+    if (opt.mjai_type === "dahai" && opt.pai && !topByPai[opt.pai]) {
+      topByPai[opt.pai] = opt;
     }
   }
   const taggedPais = new Set();
 
-  // Render hand with A~F badges on candidate tiles
+  // Render hand tiles
   const hand = b.human_hand || [];
   document.getElementById("pzHumanHand").innerHTML = hand.map((pai, i) => {
     const isLast = b.has_drawn_gap && i === hand.length - 1;
-    const opt = (!taggedPais.has(pai) && discardOptByPai[pai]) ? discardOptByPai[pai] : null;
-    if (opt) taggedPais.add(pai);
     let extra = isLast ? "drawn-gap " : "";
     let tagHtml = "";
     let clickJs = "";
-    if (opt) {
-      let tagCls = "tile-opt-tag";
-      let tagLabel = opt.letter;
-      if (pzRevealed) {
-        if (opt.is_best) { extra += "hint-pick "; tagCls += " best"; tagLabel = `★ ${opt.letter}`; }
-        else if (bwMode && opt.is_worst) { tagCls += " worst-ans"; tagLabel = `💀 ${opt.letter}`; }
-        else if (opt.letter === pzBestPick || opt.letter === pzWorstPick) { tagCls += " wrong"; }
-      } else {
-        extra += "playable ";
-        clickJs = `answerPuzzle('${opt.letter}')`;
-        if (bwMode && opt.letter === pzBestPick) {
+
+    if (freeMode) {
+      const legalOpt = discardOptByPai[pai] || null;
+      if (!pzRevealed) {
+        if (legalOpt) {
+          extra += "playable ";
+          clickJs = `answerFreeAction(${legalOpt.action_idx})`;
+        }
+      } else if (!taggedPais.has(pai)) {
+        const topOpt = topByPai[pai] || null;
+        const isUserPick = pickedObj && pickedObj.mjai_type === "dahai" && pickedObj.pai === pai;
+        if (topOpt && topOpt.is_best) {
+          taggedPais.add(pai);
           extra += "hint-pick ";
-          tagCls += " best";
-          tagLabel = `★ ${opt.letter}`;
+          tagHtml = `<span class="tile-opt-tag best">★ AI</span>`;
+        } else if (isUserPick) {
+          taggedPais.add(pai);
+          tagHtml = `<span class="tile-opt-tag wrong">我</span>`;
         }
       }
-      tagHtml = `<span class="${tagCls}">${tagLabel}</span>`;
+    } else {
+      const opt = (!taggedPais.has(pai) && discardOptByPai[pai]) ? discardOptByPai[pai] : null;
+      if (opt) {
+        taggedPais.add(pai);
+        let tagCls = "tile-opt-tag";
+        let tagLabel = opt.letter;
+        if (pzRevealed) {
+          if (opt.is_best) { extra += "hint-pick "; tagCls += " best"; tagLabel = `★ ${opt.letter}`; }
+          else if (opt.letter === pzBestPick) { tagCls += " wrong"; }
+        } else {
+          extra += "playable ";
+          clickJs = `answerPuzzle('${opt.letter}')`;
+        }
+        tagHtml = `<span class="${tagCls}">${tagLabel}</span>`;
+      }
     }
     return `<div class="hand-slot">${tagHtml}${tileHtmlForBoard(pai, dt, "lg", extra, clickJs)}</div>`;
   }).join("");
@@ -2653,44 +2694,40 @@ function renderPuzzle() {
       parts.push(`<span class="pz-riichi-banner"><span class="act-seal riichi">立</span>已宣言立直 — 请选择立直宣言切牌</span>`);
     }
     if (!pzRevealed) {
-      for (const opt of pzData.options) {
+      const actSource = freeMode ? (pzData.all_legal || []) : (pzData.options || []);
+      for (const opt of actSource) {
         if (opt.mjai_type === "dahai") continue;
         const sm = actionSealMeta(opt.mjai_type);
-        const pickedMark = (bwMode && opt.letter === pzBestPick) ? "★ " : "";
-        parts.push(`<button class="act-btn ${sm.cls}" onclick="answerPuzzle('${opt.letter}')"><span class="act-seal ${sm.cls}">${sm.ch}</span><span>${pickedMark}${opt.label}</span><span class="pz-btn-let">${opt.letter}</span></button>`);
+        if (freeMode) {
+          parts.push(`<button class="act-btn ${sm.cls}" onclick="answerFreeAction(${opt.action_idx})"><span class="act-seal ${sm.cls}">${sm.ch}</span><span>${opt.label}</span></button>`);
+        } else {
+          parts.push(`<button class="act-btn ${sm.cls}" onclick="answerPuzzle('${opt.letter}')"><span class="act-seal ${sm.cls}">${sm.ch}</span><span>${opt.label}</span><span class="pz-btn-let">${opt.letter}</span></button>`);
+        }
       }
     }
     pzActBar.className = "pz-action-bar" + (parts.length ? " show" : "");
     pzActBar.innerHTML = parts.join("");
   }
 
-  // Render Option Cards inside right sidebar (hidden once revealed so analysis cards get 100% height!)
+  // Render Option Cards inside right sidebar (hidden in free mode & once revealed)
   const optsEl = document.getElementById("pzOptions");
   const cardTitleEl = document.getElementById("pzCardTitle");
   if (cardTitleEl) {
+    const scLabel = pzData.stage_cn ? ` · ${pzData.stage_cn}` : "";
     cardTitleEl.textContent = pzRevealed
-      ? "🎯 Mortal-S42 答案解析"
-      : (bwMode ? "🎯 请选出最优与最差" : "🎯 请选择最优打法");
+      ? `🎯 Mortal-S42 答案解析${scLabel}`
+      : (freeMode ? `🀄 自由切实战${scLabel}` : `🎯 请选择最优打法${scLabel}`);
   }
-  optsEl.className = "pz-options"
-    + (pzData.options.length >= 6 ? " compact-6" : "")
-    + (pzRevealed ? " hidden-opts" : "");
-  optsEl.innerHTML = pzRevealed ? "" : pzData.options.map((opt, idx) => {
+  optsEl.className = "pz-options" + ((pzRevealed || freeMode) ? " hidden-opts" : "");
+  optsEl.innerHTML = (pzRevealed || freeMode) ? "" : pzData.options.map((opt, idx) => {
     const isDiscard = opt.mjai_type === "dahai";
     const sm = isDiscard ? null : actionSealMeta(opt.mjai_type);
-    let cls = "pz-card" + (sm ? ` act-${sm.cls}` : "");
-    let roleTag = "";
-    if (bwMode && opt.letter === pzBestPick) {
-      cls += " pick-best";
-      roleTag = "⭐ 已选最优";
-    }
+    const cls = "pz-card" + (sm ? ` act-${sm.cls}` : "");
     const visual = isDiscard
       ? (opt.pai ? tileHtmlForBoard(opt.pai, dt, "sm") : "")
       : `<span class="act-seal lg ${sm.cls}">${sm.ch}</span>`;
     const shortTitle = isDiscard ? opt.label.replace(/\s*\([^)]*\)$/, "") : opt.label;
-    const subLine = roleTag
-      ? `<div class="pz-card-sub picked">${roleTag}</div>`
-      : `<div class="pz-card-sub">快捷键 ${idx + 1} / ${opt.letter}</div>`;
+    const subLine = `<div class="pz-card-sub">快捷键 ${idx + 1} / ${opt.letter}</div>`;
     return `<div class="${cls}" onclick="answerPuzzle('${opt.letter}')">
       <span class="pz-letter">${opt.letter}</span>
       ${visual}
@@ -2705,28 +2742,29 @@ function renderPuzzle() {
   const ansEl = document.getElementById("pzAnswerPanel");
   const hintLbl = document.getElementById("pzIntentHint");
   const verdictEl = document.getElementById("pzVerdictPill");
-  const expectedRollouts = pzData.n_rollouts || (pzData.options.length >= 6 ? 30 : (pzData.options.length <= 2 ? 50 : 40));
+  const expectedRollouts = pzData.n_rollouts || (pzData.num_choices === 2 ? 50 : 40);
   if (!pzRevealed) {
     if (hintLbl) hintLbl.textContent = "";
     if (verdictEl) { verdictEl.className = "verdict-pill"; verdictEl.textContent = ""; }
-    const letterRange = pzData.options.map(o => o.letter).join("/");
-    const maxNum = pzData.options.length;
-    ansEl.innerHTML = bwMode
-      ? `<div style="color:#89aba0;line-height:1.6;">
-          <b style="color:#fde68a;">6 选 2 模式</b>：请依次点选 <b style="color:#4ade80;">⭐ 最优切</b> 与 <b style="color:#fda4af;">💀 最差切</b>。<br>
-          <small style="color:#6d9487;">快捷键：1~${maxNum} 或 A~F 依次选择，Backspace 撤销第1步，空格/回车下一题</small>
-        </div>`
-      : `<div style="color:#89aba0;line-height:1.55;">
-          请从选项卡片（或直接点手牌上方带 <b style="color:#f5c542;">${letterRange}</b> 标牌的牌）选出最优解。<br>
-          <small style="color:#6d9487;">快捷键：1~${maxNum} 或 A~${pzData.options[maxNum - 1]?.letter || "D"} 选择，空格/回车进入下一题</small>
-        </div>`;
+    if (freeMode) {
+      ansEl.innerHTML = `<div style="color:#9cc2b4;line-height:1.65;padding:6px 2px;">
+        <b style="color:#fde68a;">自由切模式（无选项剧透）</b><br>
+        请像真实对局一样，直接点击手牌切牌或点击手牌上方的动作印章（立直 / 吃 / 碰 / 杠 / 跳过）作答。<br>
+        <small style="color:#6d9487;">作答后将展示 Mortal-S42 前 4 推荐与 ${expectedRollouts} 盘残局推演；空格/回车下一题</small>
+      </div>`;
+    } else {
+      const letterRange = pzData.options.map(o => o.letter).join("/");
+      const maxNum = pzData.options.length;
+      ansEl.innerHTML = `<div style="color:#89aba0;line-height:1.55;">
+        请从选项卡片（或直接点手牌上方带 <b style="color:#f5c542;">${letterRange}</b> 标牌的牌）选出最优解。<br>
+        <small style="color:#6d9487;">快捷键：1~${maxNum} 或 A~${pzData.options[maxNum - 1]?.letter || "D"} 选择，空格/回车进入下一题</small>
+      </div>`;
+    }
   } else {
-    const pickedBest = pzData.options.find(o => o.letter === pzBestPick);
-    const pickedWorst = bwMode ? pzData.options.find(o => o.letter === pzWorstPick) : null;
     const analysisMap = pzData.analysis || null;
 
-    if (verdictEl && pickedBest && (!bwMode || pickedWorst)) {
-      const v = verdictFromQLoss(computePuzzleQLoss(pickedBest, pickedWorst));
+    if (verdictEl && pickedObj) {
+      const v = verdictFromQLoss(computePuzzleQLoss(pickedObj, null));
       verdictEl.className = "verdict-pill " + (v === "ok" ? "ok" : (v === "mid" ? "partial" : "no"));
       verdictEl.textContent = v === "ok" ? "妙手" : (v === "mid" ? "本手" : "恶手");
     }
@@ -2738,7 +2776,7 @@ function renderPuzzle() {
     if (pzData._imported && pzData.imported_prev_choice) {
       const pc = pzData.imported_prev_choice;
       const prevTxt = pc.best
-        ? `最优 ${pc.best.letter}(${pc.best.label}) · 最差 ${pc.worst ? pc.worst.letter + "(" + pc.worst.label + ")" : "—"}`
+        ? `最优 ${pc.best.letter}(${pc.best.label})`
         : `${pc.letter} · ${pc.label}`;
       html += `<div style="font-size:11px;color:#c4b5fd;margin:0 0 8px;">📂 复刻题（存档记录曾选：${prevTxt}）</div>`;
     }
@@ -2748,26 +2786,25 @@ function renderPuzzle() {
     const ai1Ev = (ai1An && ai1An.robust_ev !== undefined && ai1An.robust_ev !== null)
       ? ai1An.robust_ev
       : null;
-    html += pzData.ranked.map((item, i) => {
-      const letterObj = pzData.options.find(o => o.action_idx === item.action_idx);
+
+    const displayList = [...(pzData.ranked || [])];
+    if (freeMode && pickedObj && !displayList.some(x => x.action_idx === pickedObj.action_idx)) {
+      displayList.push({ ...pickedObj, _outsideTop: true });
+    }
+
+    html += displayList.map((item, i) => {
+      const letterObj = freeMode ? null : pzData.options.find(o => o.action_idx === item.action_idx);
       const letter = letterObj ? letterObj.letter : null;
       const lTag = letter ? `[${letter}] ` : "";
       const qHover = i === 0 ? `Q=${item.q} · AI最佳` : `Q=${item.q} · Q差 ${item.q_diff}`;
-      let aiTag = "";
-      if (i === 0) {
-        aiTag = `<span class="ai-best-badge" title="满血 Mortal Q值最高">AI最佳</span>`;
-      } else if (bwMode && i === pzData.ranked.length - 1) {
-        aiTag = `<span class="ai-worst-badge" title="满血 Mortal Q值最低">AI最差</span>`;
-      }
+      const aiTag = i === 0 ? `<span class="ai-best-badge" title="满血 Mortal Q值最高">AI最佳</span>` : "";
 
       let itemCls = "hint-item";
       let pickTag = "";
-      if (letter && letter === pzBestPick) {
+      const isPicked = pickedObj && item.action_idx === pickedObj.action_idx;
+      if (isPicked) {
         itemCls += item.is_best ? " picked-ok" : " picked-wrong";
-        if (bwMode && !item.is_best) pickTag = `<span class="pick-badge no">选优✗</span>`;
-      } else if (bwMode && letter && letter === pzWorstPick) {
-        itemCls += item.is_worst ? " picked-ok" : " picked-wrong";
-        if (!item.is_worst) pickTag = `<span class="pick-badge no">选劣✗</span>`;
+        if (freeMode) pickTag = `<span class="pick-badge ${item.is_best ? "ok" : "no"}">你的选择</span>`;
       }
 
       const an = analysisMap ? analysisMap[String(item.action_idx)] : null;
@@ -2827,7 +2864,7 @@ function renderPuzzle() {
         intentHtml = `<div class="intent-box"><div class="yaku-row">${ukeTag}</div></div>`;
       }
 
-      const barColor = (i === 0 || (bwMode && item.is_best)) ? "background:#4ade80;" : (bwMode && item.is_worst ? "background:#fb7185;" : "");
+      const barColor = i === 0 ? "background:#4ade80;" : "";
       return `<div class="${itemCls}">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
@@ -3278,36 +3315,28 @@ function recordPuzzleAnswer(qLoss) {
   }
   pzStats.history.push({
     stage: pzData.stage,
-    modeN: pzData.options.length,
+    modeN: isFreePuzzle() ? 0 : pzData.options.length,
     qLoss: clamped,
   });
   savePuzzleStats();
   renderPuzzleStats();
 }
 
+function answerFreeAction(actionIdx) {
+  if (!pzData || pzRevealed || !isFreePuzzle()) return;
+  const pool = pzData.all_legal || pzData.ranked || [];
+  const opt = pool.find(o => o.action_idx === actionIdx);
+  if (!opt) return;
+  pzBestPick = actionIdx;
+  pzRevealed = true;
+  recordPuzzleAnswer(computePuzzleQLoss(opt, null));
+  renderPuzzle();
+}
+
 function answerPuzzle(letter) {
-  if (!pzData || pzRevealed) return;
+  if (!pzData || pzRevealed || isFreePuzzle()) return;
   const opt = pzData.options.find(o => o.letter === letter);
   if (!opt) return;
-
-  if (isBestWorstPuzzle()) {
-    if (pzBestPick === null) {
-      pzBestPick = letter;
-      renderPuzzle();
-      return;
-    }
-    if (pzBestPick === letter) {
-      pzBestPick = null;
-      renderPuzzle();
-      return;
-    }
-    pzWorstPick = letter;
-    pzRevealed = true;
-    const bestOpt = pzData.options.find(o => o.letter === pzBestPick);
-    recordPuzzleAnswer(computePuzzleQLoss(bestOpt, opt));
-    renderPuzzle();
-    return;
-  }
 
   pzBestPick = letter;
   pzRevealed = true;
@@ -3329,13 +3358,8 @@ document.addEventListener("keydown", (e) => {
   if (activeTab !== "puzzle" || !pzData) return;
   const k = e.key.toUpperCase();
   if (!pzRevealed) {
-    if ((e.key === "Backspace" || e.key === "Escape") && isBestWorstPuzzle() && pzBestPick !== null) {
-      e.preventDefault();
-      pzBestPick = null;
-      renderPuzzle();
-      return;
-    }
-    const map = { "1": "A", "2": "B", "3": "C", "4": "D", "5": "E", "6": "F", "A": "A", "B": "B", "C": "C", "D": "D", "E": "E", "F": "F" };
+    if (isFreePuzzle()) return;
+    const map = { "1": "A", "2": "B", "3": "C", "4": "D", "A": "A", "B": "B", "C": "C", "D": "D" };
     if (map[k]) {
       e.preventDefault();
       answerPuzzle(map[k]);

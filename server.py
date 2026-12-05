@@ -779,7 +779,7 @@ class DiffReq(BaseModel):
 
 
 class PuzzleReq(BaseModel):
-    stage: str = "mid"
+    stage: str = "all"
     num_choices: int = 4
 
 

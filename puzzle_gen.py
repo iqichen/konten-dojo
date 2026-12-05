@@ -35,7 +35,17 @@ class PuzzleBank:
 
     POOL_CAP = 40
     ANALYSIS_CACHE_LIMIT = 20
-    ROLLOUTS_BY_CHOICES = {2: 50, 4: 40, 6: 30}
+    ROLLOUTS_BY_CHOICES = {0: 40, 2: 50, 4: 40}
+    SCENARIO_KEYS = ("all", "efficiency", "defense", "riichi", "call", "all_last")
+    SCENARIO_CN = {
+        "all": "综合随机",
+        "efficiency": "牌效何切",
+        "defense": "立直攻防",
+        "riichi": "立直抉择",
+        "call": "鸣牌判断",
+        "all_last": "南四决胜",
+    }
+    LEGACY_STAGE_MAP = {"early": "efficiency", "mid": "all", "late": "defense"}
 
     @classmethod
     def _rollouts_for_choices(cls, n: int) -> int:
@@ -44,17 +54,17 @@ class PuzzleBank:
     def __init__(self):
         self.lock = threading.Lock()
         self.model = MortalModel.get()
-        self.pool: Dict[str, List[dict]] = {"early": [], "mid": [], "late": []}
+        self.pool: Dict[str, List[dict]] = {k: [] for k in self.SCENARIO_KEYS}
 
         # Background worker state: analyzes current puzzle first (with instant cancellation on next-puzzle),
-        # then pre-warms a small queue of ready puzzles for the active (stage, num_choices)
+        # then pre-warms a small queue of ready puzzles for the active (scenario, num_choices)
         self._prefetch_depth = self.model.hw_profile["prefetch_depth"]
         self._batch_rounds = self.model.hw_profile["batch_rounds"]
         self._worker_cv = threading.Condition()
         self._worker_started = False
         self._active_gen = 0
         self._pending_jobs: List[dict] = []
-        self._prefetch_target: Optional[Tuple[str, int]] = ("mid", 4)
+        self._prefetch_target: Optional[Tuple[str, int]] = ("all", 4)
         self._next_ready: Dict[Tuple[str, int], List[dict]] = {}
         self._analyses: Dict[str, Dict[str, Any]] = {}
         self._analysis_order: List[str] = []
@@ -164,32 +174,55 @@ class PuzzleBank:
                                 oldest_k = next(k for k in self._next_ready if k != prefetch_key)
                                 self._next_ready.pop(oldest_k, None)
                             cnt = len(q)
-                            mode_str = "6选2" if n_ch == 6 else f"{n_ch}选1"
+                            mode_str = "自由切" if n_ch == 0 else f"{n_ch}选1"
                             print(
-                                f"[Mortal 预热] 下一题 ({st}/{mode_str}) 已就绪 [{cnt}/{self._prefetch_depth}] ({time.time() - t0:.2f}s)",
+                                f"[Mortal 预热] 下一题 ({self.SCENARIO_CN.get(st, st)}/{mode_str}) 已就绪 [{cnt}/{self._prefetch_depth}] ({time.time() - t0:.2f}s)",
                                 flush=True,
                             )
                 except Exception as exc:
                     print(f"[Mortal 预热] 失败: {exc}", flush=True)
                     time.sleep(0.5)
 
-    TARGET_TURN_POOL = {
-        "early": [2, 3, 3, 4, 4, 5],
-        "mid": [6, 7, 7, 8, 8, 9, 10],
-        "late": [10, 11, 11, 12, 12, 13, 13, 14],
-    }
-
     @classmethod
-    def _sample_target_turn(cls, stage: str) -> int:
-        return random.choice(cls.TARGET_TURN_POOL.get(stage, [7, 8, 9]))
+    def _normalize_stage(cls, stage: str) -> str:
+        s = cls.LEGACY_STAGE_MAP.get(stage, stage)
+        return s if s in cls.SCENARIO_KEYS else "all"
 
     @staticmethod
-    def _classify_stage(turn: int, any_opp_riichi: bool) -> str:
-        if turn <= 5:
-            return "early"
-        if turn <= 10 and not (turn >= 9 and any_opp_riichi):
-            return "mid"
-        return "late"
+    def _classify_scenarios(env, p: int, all_cands: List[dict], board: dict) -> Tuple[str, List[str]]:
+        """Classify a position into practical Riichi Mahjong training scenarios."""
+        mtypes = {c["mjai"].get("type") for c in all_cands}
+        is_call = bool(mtypes & {"chi", "pon", "daiminkan"}) and ("none" in mtypes)
+        is_riichi = "reach" in mtypes
+        any_opp_r = any(bool(env.riichi_declared[s]) for s in range(4) if s != p)
+        any_opp_2m = any(len(board["melds"][i]) >= 2 for i in range(1, 4))
+        is_defense = (any_opp_r or any_opp_2m) and not is_call
+        is_all_last = int(env.round_wind) == 1 and int(env.kyoku_idx) == 3
+        is_eff = not is_call and not is_riichi and not is_defense
+
+        tags: List[str] = ["all"]
+        if is_call:
+            tags.append("call")
+        if is_riichi:
+            tags.append("riichi")
+        if is_defense:
+            tags.append("defense")
+        if is_all_last:
+            tags.append("all_last")
+        if is_eff:
+            tags.append("efficiency")
+
+        if is_call:
+            primary = "call"
+        elif is_riichi:
+            primary = "riichi"
+        elif is_defense:
+            primary = "defense"
+        elif is_all_last:
+            primary = "all_last"
+        else:
+            primary = "efficiency"
+        return primary, tags
 
     @staticmethod
     def _calc_rel_probs(cands: List[dict]) -> List[float]:
@@ -202,23 +235,23 @@ class PuzzleBank:
     @staticmethod
     def _normalize_num_choices(n: int) -> int:
         n_int = int(n)
-        return 6 if n_int >= 6 else (4 if n_int >= 4 else 2)
+        if n_int == 0 or n_int >= 6:
+            return 0  # 自由切 (free discard/action)
+        return 4 if n_int >= 4 else 2
 
     @staticmethod
-    def _matches_q_window(qs, ps, num_choices: int) -> bool:
-        """Single source of truth for Q-loss geometry puzzle selection across 2/4/6-choice modes."""
-        if len(qs) < num_choices:
+    def _matches_q_window(qs, ps, num_choices: int, allow_small: bool = False) -> bool:
+        """Single source of truth for Q-loss geometry puzzle selection across 2/4/free modes."""
+        if len(qs) < 2:
             return False
         q0, q1 = float(qs[0]), float(qs[1])
         dq01 = q0 - q1
-        if num_choices == 2:
-            return (float(ps[0]) + float(ps[1])) >= 75.0 and 0.20 <= dq01 <= 0.90
-        if num_choices == 4:
-            dq03 = q0 - float(qs[3])
-            return float(sum(ps[:4])) >= 75.0 and 0.15 <= dq01 <= 0.85 and 0.65 <= dq03 <= 2.80
-        if num_choices == 6:
-            return float(ps[1]) >= 10.0 and (q1 - float(qs[4])) >= 0.70 and (q0 - float(qs[5])) <= 4.50
-        return 0.15 <= dq01 <= 0.85
+        if num_choices == 2 or (allow_small and len(qs) < 4):
+            return (float(ps[0]) + float(ps[1])) >= 72.0 and 0.18 <= dq01 <= 0.95
+        if len(qs) < 4:
+            return False
+        dq03 = q0 - float(qs[3])
+        return float(sum(ps[:4])) >= 72.0 and 0.15 <= dq01 <= 0.90 and 0.60 <= dq03 <= 3.00
 
     @classmethod
     def _matches_any_window_np(cls, q_row: np.ndarray, prob_row: np.ndarray, mask_row: np.ndarray) -> bool:
@@ -227,24 +260,24 @@ class PuzzleBank:
         if len(valid) < 2:
             return False
         qs = q_row[valid]
-        order = np.argsort(-qs)[:6]
+        order = np.argsort(-qs)[:4]
         top_qs = qs[order]
         top_ps = prob_row[valid[order]] * 100.0
-        return any(cls._matches_q_window(top_qs, top_ps, k) for k in (2, 4, 6))
+        return any(cls._matches_q_window(top_qs, top_ps, k, allow_small=True) for k in (2, 4))
 
     @classmethod
-    def _matches_window(cls, all_cands: List[dict], num_choices: int) -> bool:
-        if len(all_cands) < num_choices:
+    def _matches_window(cls, all_cands: List[dict], num_choices: int, scenario: str = "all") -> bool:
+        allow_small = scenario in ("call", "riichi")
+        eff_k = 4 if num_choices == 0 else num_choices
+        if len(all_cands) < 2:
             return False
-        sub = all_cands[:num_choices]
-        return cls._matches_q_window([c["q"] for c in sub], [c["prob"] for c in sub], num_choices)
+        sub = all_cands[: min(len(all_cands), eff_k)]
+        return cls._matches_q_window([c["q"] for c in sub], [c["prob"] for c in sub], eff_k, allow_small=allow_small)
 
     @staticmethod
-    def _sample_kyoku_init() -> dict:
-        """Sample realistic Hanchan round conditions (Scheme A):
-        40% East 1-4 (flat/small spread) | 45% South 1-3 (mid/large spread) | 15% South 4 All-Last.
-        """
-        r = random.random()
+    def _sample_kyoku_init(target_scenario: Optional[str] = None) -> dict:
+        """Sample realistic Hanchan round conditions; force South 4 when practicing 南四决胜."""
+        r = 0.95 if target_scenario == "all_last" else random.random()
         honba = random.choices([0, 1, 2], weights=[68, 24, 8])[0]
         kyotaku = random.choices([0, 1, 2], weights=[76, 18, 6])[0]
         total = 100000 - kyotaku * 1000
@@ -298,9 +331,8 @@ class PuzzleBank:
     def _rollout_batch_rounds(
         self,
         target_stage: Optional[str] = None,
-        target_n: int = 2,
+        target_n: int = 4,
         n_rounds: Optional[int] = None,
-        min_turn: int = 1,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> List[tuple]:
         """Play n_rounds (24 on GPU, 8 on CPU) in parallel with batched Mortal-S42 inference
@@ -312,7 +344,7 @@ class PuzzleBank:
         rounds = []
         for _ in range(n_rounds):
             seed = random.randint(1, 2147483647)
-            init_st = self._sample_kyoku_init()
+            init_st = self._sample_kyoku_init(target_stage)
             env = riichienv.RiichiEnv(game_mode=game_mode, seed=seed)
             obs_map = env.reset(**init_st)
             rounds.append({
@@ -329,7 +361,7 @@ class PuzzleBank:
             })
 
         collected: List[tuple] = []
-        max_steps = 110 if target_stage != "early" else 42
+        max_steps = 115
         found_target = False
 
         for _ in range(max_steps):
@@ -380,47 +412,44 @@ class PuzzleBank:
                         legal, res["chosen_idx"], res["kan_tile_idx"], obs=obs, state=r["states"][p], actor=p
                     )
                     all_cands = res["candidates"]
-                    if len(all_cands) >= 2 and any(self._matches_window(all_cands, k) for k in (2, 4, 6)):
+                    if len(all_cands) >= 2 and any(self._matches_window(all_cands, k, "call") for k in (2, 4)):
                         turn = max(1, int(r["states"][p].at_turn))
                         if turn > 15:
                             continue
                         env = r["env"]
-                        any_opp_r = any(bool(env.riichi_declared[s]) for s in range(4) if s != p)
-                        st_key = self._classify_stage(turn, any_opp_r)
-                        # Skip expensive snapshot cloning for non-target stages whose pool is already full
-                        if st_key != target_stage and len(self.pool[st_key]) >= self.POOL_CAP:
-                            continue
                         log = env.mjai_log
                         kyoku_slice = list(log[find_last_kyoku_start(log):])
                         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
+                        primary_st, tags = self._classify_scenarios(env, p, all_cands, board)
+                        need_any = (target_stage in tags) or any(len(self.pool[t]) < self.POOL_CAP for t in tags)
+                        if not need_any:
+                            continue
                         sh, waits = compute_hand_shanten_waits(list(env.hands[p]), r["states"][p])
-                        collected.append((
-                            st_key,
-                            {
-                                "stage": st_key,
-                                "turn": turn,
-                                "shanten": sh,
-                                "waits": waits,
-                                "at_furiten": bool(r["states"][p].at_furiten),
-                                "board": board,
-                                "valid_cands": all_cands[:6],
-                                "env_snap": r["env"].clone(),
-                                "kyoku_events": kyoku_slice,
+                        snap = {
+                            "stage": primary_st,
+                            "tags": tags,
+                            "turn": turn,
+                            "shanten": sh,
+                            "waits": waits,
+                            "at_furiten": bool(r["states"][p].at_furiten),
+                            "board": board,
+                            "valid_cands": list(all_cands),
+                            "env_snap": r["env"].clone(),
+                            "kyoku_events": kyoku_slice,
+                            "pov_seat": p,
+                            "replay": {
+                                "seed": r["seed"],
+                                "game_mode": game_mode,
+                                "difficulties": ["saint", "saint", "saint"],
                                 "pov_seat": p,
-                                "replay": {
-                                    "seed": r["seed"],
-                                    "game_mode": game_mode,
-                                    "difficulties": ["saint", "saint", "saint"],
-                                    "pov_seat": p,
-                                    "init_state": r["init_state"],
-                                    "steps": list(r["replay_steps"]),
-                                },
+                                "init_state": r["init_state"],
+                                "steps": list(r["replay_steps"]),
                             },
-                        ))
+                        }
+                        collected.append((tags, snap))
                         if (
-                            target_stage == st_key
-                            and turn >= min_turn
-                            and self._matches_window(all_cands, target_n)
+                            target_stage in tags
+                            and self._matches_window(all_cands, target_n, target_stage)
                         ):
                             found_target = True
 
@@ -444,21 +473,16 @@ class PuzzleBank:
         self,
         stage: str,
         num_choices: int,
-        target_turn: Optional[int] = None,
-        max_turn_diff: Optional[int] = None,
     ) -> Optional[dict]:
         cands = []
         for i, item in enumerate(self.pool[stage]):
-            if not self._matches_window(item["valid_cands"], num_choices):
+            if not self._matches_window(item["valid_cands"], num_choices, stage):
                 continue
-            dist = abs(item["turn"] - target_turn) if target_turn is not None else 0
-            if max_turn_diff is not None and dist > max_turn_diff:
-                continue
-            cands.append((dist, random.random(), i))
+            cands.append((random.random(), i))
         if not cands:
             return None
         cands.sort()
-        return self.pool[stage].pop(cands[0][2])
+        return self.pool[stage].pop(cands[0][1])
 
     def _finalize_puzzle_obj(
         self,
@@ -469,42 +493,45 @@ class PuzzleBank:
         waits: List[str],
         at_furiten: bool,
         board: dict,
-        cands: List[dict],
+        all_cands: List[dict],
+        num_choices: int,
         env_snap: riichienv.RiichiEnv,
         kyoku_events: List[dict],
         pov_seat: int,
         replay_info: dict,
         imported: bool = False,
     ) -> Tuple[dict, dict]:
+        is_free = (num_choices == 0)
+        top_k = 4 if is_free else num_choices
+        cands = all_cands[: max(2, min(len(all_cands), top_k))]
         rel_probs = self._calc_rel_probs(cands)
-        max_q = max(c["q"] for c in cands)
-        min_q = min(c["q"] for c in cands)
-        n_cands = len(cands)
-        is_best_worst = n_cands == 6
-        n_rollouts = self._rollouts_for_choices(n_cands)
+        max_q = max(c["q"] for c in all_cands)
+        n_rollouts = self._rollouts_for_choices(num_choices)
         vis_counts = count_visible_tiles(board)
 
-        ranked = []
-        for idx_r, (c, rp) in enumerate(zip(cands, rel_probs)):
+        def _build_opt(c: dict, rank_idx: int, rel_p: float) -> dict:
             m = c["mjai"]
             mtype = m.get("type")
             pai = m.get("pai") if mtype in ("dahai", "pon", "chi", "daiminkan", "kakan") else None
             uke = compute_discard_ukeire(board, pai, visible=vis_counts) if (mtype == "dahai" and pai) else {}
-            ranked.append({
-                "rank": idx_r + 1,
+            return {
+                "rank": rank_idx + 1,
                 "action_idx": c["idx"],
                 "label": c["label"],
                 "mjai_type": mtype,
                 "pai": pai,
                 "consumed": m.get("consumed", []),
                 "q": c["q"],
-                "rel_prob": rp,
+                "rel_prob": rel_p,
                 "raw_prob": c["prob"],
                 "q_diff": round(c["q"] - max_q, 2),
                 "is_best": (max_q - c["q"]) <= Q_BEST_MAX,
-                "is_worst": is_best_worst and (c["q"] - min_q) <= Q_BEST_MAX,
                 **uke,
-            })
+            }
+
+        ranked = [_build_opt(c, idx_r, rp) for idx_r, (c, rp) in enumerate(zip(cands, rel_probs))]
+        all_rel_probs = self._calc_rel_probs(all_cands)
+        all_legal = [_build_opt(c, idx_r, rp) for idx_r, (c, rp) in enumerate(zip(all_cands, all_rel_probs))]
 
         hand_pos: Dict[str, int] = {}
         for idx_h, p in enumerate(board["human_hand"]):
@@ -518,22 +545,22 @@ class PuzzleBank:
             return (1, non_discard_order.get(opt["mjai_type"], 8), opt.get("label", ""))
 
         ordered = sorted(ranked, key=_opt_order_key)
-        letters = ["A", "B", "C", "D", "E", "F"]
+        letters = ["A", "B", "C", "D"]
         for i, opt in enumerate(ordered):
-            opt["letter"] = letters[i]
+            opt["letter"] = letters[i] if i < len(letters) else str(i + 1)
 
-        stage_cn = {"early": "初盘 (1~5巡)", "mid": "中盘 (6~10巡)", "late": "残局 (11巡+/押引)"}[stage]
+        stage_cn = self.SCENARIO_CN.get(stage, "综合随机")
         puzzle_id = uuid.uuid4().hex[:12]
 
         pz_obj = {
             "puzzle_id": puzzle_id,
             "_imported": imported,
-            "mode": "best_worst" if is_best_worst else "single",
+            "mode": "free" if is_free else "single",
             "n_rollouts": n_rollouts,
             "stage": stage,
             "stage_cn": stage_cn,
             "turn": turn,
-            "num_choices": n_cands,
+            "num_choices": 0 if is_free else len(cands),
             "shanten": shanten,
             "waits": waits,
             "at_furiten": at_furiten,
@@ -542,6 +569,7 @@ class PuzzleBank:
             "replay": replay_info,
             "options": ordered,
             "ranked": ranked,
+            "all_legal": all_legal,
             "model_tag": self.model.tag,
             "analysis_status": "computing",
             "analysis": None,
@@ -564,59 +592,58 @@ class PuzzleBank:
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Optional[Tuple[dict, dict]]:
         picked = None
-        target_turn = self._sample_target_turn(stage)
-        max_batches = 8 if num_choices == 6 else 5
-        for attempt in range(max_batches):
+        max_batches = 6 if stage in ("call", "riichi", "defense") else 4
+        for _ in range(max_batches):
             if cancel_check is not None and cancel_check():
                 return None
             with self.lock:
-                # Prefer a pooled puzzle near target_turn; relax distance on later attempts
-                max_diff = 1 if attempt == 0 else (2 if attempt == 1 else None)
-                picked = self._pop_matching(stage, num_choices, target_turn=target_turn, max_turn_diff=max_diff)
+                picked = self._pop_matching(stage, num_choices)
             if picked is not None:
                 break
             collected = self._rollout_batch_rounds(
                 target_stage=stage,
                 target_n=num_choices,
                 n_rounds=self._batch_rounds,
-                min_turn=target_turn if attempt < 2 else 1,
                 cancel_check=cancel_check,
             )
             if collected:
                 with self.lock:
-                    for st_key, snap in collected:
-                        if len(self.pool[st_key]) >= self.POOL_CAP:
-                            self.pool[st_key].pop(0)
-                        self.pool[st_key].append(snap)
+                    for tags, snap in collected:
+                        for t in tags:
+                            if len(self.pool[t]) >= self.POOL_CAP:
+                                self.pool[t].pop(0)
+                            self.pool[t].append(snap)
             if cancel_check is not None and cancel_check():
                 return None
 
         if picked is None:
             with self.lock:
-                if self.pool[stage]:
+                pool_list = self.pool[stage] or self.pool["all"]
+                if pool_list:
+                    eff_k = 4 if num_choices == 0 else num_choices
                     def _score_fallback(item):
                         vc = item["valid_cands"]
-                        enough = 1 if len(vc) >= num_choices else 0
-                        if num_choices == 6 and len(vc) >= 6:
-                            return (enough, 1 if (vc[1]["q"] - vc[4]["q"]) >= 0.5 else 0, -abs((vc[0]["q"] - vc[5]["q"]) - 2.2))
+                        enough = 1 if len(vc) >= eff_k else 0
                         dq01 = vc[0]["q"] - vc[1]["q"]
-                        has_trap = 1 if (num_choices == 4 and len(vc) >= 4 and (vc[0]["q"] - vc[3]["q"]) >= 0.60) else 0
+                        has_trap = 1 if (eff_k == 4 and len(vc) >= 4 and (vc[0]["q"] - vc[3]["q"]) >= 0.60) else 0
                         return (enough, has_trap, -abs(dq01 - 0.35))
 
-                    best_i = max(range(len(self.pool[stage])), key=lambda i: _score_fallback(self.pool[stage][i]))
-                    picked = self.pool[stage].pop(best_i)
+                    best_i = max(range(len(pool_list)), key=lambda i: _score_fallback(pool_list[i]))
+                    picked = pool_list.pop(best_i)
 
         if picked is None:
             raise RuntimeError("未能生成足够有效选项的题目，请重试")
 
+        display_stage = picked["stage"] if stage == "all" else stage
         return self._finalize_puzzle_obj(
-            stage=picked["stage"],
+            stage=display_stage,
             turn=picked["turn"],
             shanten=picked["shanten"],
             waits=picked["waits"],
             at_furiten=picked["at_furiten"],
             board=picked["board"],
-            cands=picked["valid_cands"][:num_choices],
+            all_cands=picked["valid_cands"],
+            num_choices=num_choices,
             env_snap=picked["env_snap"],
             kyoku_events=picked["kyoku_events"],
             pov_seat=picked["pov_seat"],
@@ -660,13 +687,11 @@ class PuzzleBank:
             raise ValueError("该回合仅有 1 个合法动作，无需抉择")
 
         target_k = self._normalize_num_choices(max_choices)
-        cands = all_cands[: max(2, min(len(all_cands), target_k))]
 
         kyoku_slice = list(env.mjai_log[kyoku_start:])
         turn = max(1, int(states[pov].at_turn))
-        any_opp_r = any(ev.get("type") == "reach" and ev.get("actor") != pov for ev in kyoku_slice)
-        stage = self._classify_stage(turn, any_opp_r)
         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), pov)
+        stage, _ = self._classify_scenarios(env, pov, all_cands, board)
         sh_pov, waits = compute_hand_shanten_waits(list(env.hands[pov]), states[pov])
 
         replay_info = {
@@ -684,7 +709,8 @@ class PuzzleBank:
             waits=waits,
             at_furiten=bool(states[pov].at_furiten),
             board=board,
-            cands=cands,
+            all_cands=all_cands,
+            num_choices=target_k,
             env_snap=env.clone(),
             kyoku_events=kyoku_slice,
             pov_seat=pov,
@@ -693,8 +719,8 @@ class PuzzleBank:
         )
         return self._enqueue_analysis(pz_obj, job_meta)
 
-    def get_puzzle(self, stage: str = "mid", num_choices: int = 4) -> dict:
-        stage = stage if stage in ("early", "mid", "late") else "mid"
+    def get_puzzle(self, stage: str = "all", num_choices: int = 4) -> dict:
+        stage = self._normalize_stage(stage)
         num_choices = self._normalize_num_choices(num_choices)
         key = (stage, num_choices)
         self.start_worker()
