@@ -845,19 +845,36 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
                     state.update_events([ev_json], encode_last=True)
                     if state.cached_mask is not None and int(np.sum(state.cached_mask)) > 1:
                         react_idx = 45
-                        if idx_e + 1 < len(evs):
-                            nxt = evs[idx_e + 1]
-                            if nxt.get("actor") == pov:
-                                nt = nxt["type"]
+                        trumped = False
+                        # Scan immediate reactions (skipping dora/reach_accepted markers,
+                        # and checking ALL consecutive hora events for Double/Triple Ron)
+                        k = idx_e + 1
+                        while k < len(evs) and evs[k]["type"] in ("dora", "reach_accepted"):
+                            k += 1
+                        if k < len(evs):
+                            nxt = evs[k]
+                            nt = nxt["type"]
+                            if nt == "hora":
+                                hora_actors = set()
+                                while k < len(evs) and evs[k]["type"] == "hora":
+                                    hora_actors.add(evs[k].get("actor"))
+                                    k += 1
+                                if pov in hora_actors:
+                                    react_idx = 43
+                                elif not bool(state.cached_mask[43]):
+                                    # Another player Ron'd, trumping pov's chi/pon/kan opportunity
+                                    trumped = True
+                            elif nxt.get("actor") == pov:
                                 if nt == "chi":
                                     react_idx = chi_action_idx(nxt["pai"], nxt["consumed"])
                                 elif nt == "pon":
                                     react_idx = 41
                                 elif nt == "daiminkan":
                                     react_idx = 42
-                                elif nt == "hora":
-                                    react_idx = 43
-                        if react_idx != 43:
+                            elif nt in ("pon", "daiminkan") and not bool(state.cached_mask[43]):
+                                # Another player Pon/Daiminkan'd, trumping pov's chi opportunity
+                                trumped = True
+                        if react_idx != 43 and not trumped:
                             d = _eval_decision(model, state, pov, react_idx, max(1, turn), "call")
                             if d:
                                 d["ev_idx"] = idx_e + 1
