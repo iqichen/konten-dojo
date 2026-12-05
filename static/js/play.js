@@ -166,6 +166,7 @@ function render() {
   document.getElementById("diff1").value = gState.difficulties[0];
   document.getElementById("diff2").value = gState.difficulties[1];
   document.getElementById("diff3").value = gState.difficulties[2];
+  if (typeof updatePlayCfgSummary === "function") updatePlayCfgSummary();
 
   const legal = gState.legal_actions || [];
   const canWin = legal.some(a => a.kind === "tsumo" || a.kind === "ron");

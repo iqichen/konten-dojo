@@ -115,19 +115,86 @@ function resetPuzzlePicks() {
   pzRevealed = false;
 }
 
+function _applyDockModeUi(dockMode) {
+  const pop = document.getElementById("playCfgPop");
+  if (pop) pop.classList.remove("show");
+
+  const seg = document.getElementById("modeSeg");
+  if (seg) {
+    const idxMap = { puzzle: "0", play: "1", paipu: "2" };
+    seg.setAttribute("data-idx", idxMap[dockMode] || "0");
+    seg.querySelectorAll(".mode-seg-btn").forEach(b => {
+      b.classList.toggle("active", b.getAttribute("data-mode") === dockMode);
+    });
+  }
+
+  const isPz = dockMode === "puzzle";
+  const isPl = dockMode === "play";
+  const isPp = dockMode === "paipu";
+
+  if (!isPp) {
+    document.getElementById("pzTableWrap").style.display = isPz ? "flex" : "none";
+    document.getElementById("playTableWrap").style.display = isPl ? "flex" : "none";
+  }
+  document.getElementById("subPuzzle").style.display = isPz ? "grid" : "none";
+  document.getElementById("subPlay").style.display = isPl ? "grid" : "none";
+  document.getElementById("subPaipu").style.display = isPp ? "grid" : "none";
+
+  document.getElementById("puzzleSideBody").style.display = isPz ? "flex" : "none";
+  document.getElementById("playSideBody").style.display = isPl ? "flex" : "none";
+  document.getElementById("paipuSideBody").style.display = isPp ? "flex" : "none";
+
+  document.getElementById("footPuzzle").style.display = isPz ? "flex" : "none";
+  document.getElementById("footPlay").style.display = isPl ? "flex" : "none";
+}
+
+function onMainModeChange(val) {
+  if (val === "paipu") {
+    _applyDockModeUi("paipu");
+    if (typeof refreshPaipuLibrary === "function") refreshPaipuLibrary();
+    return;
+  }
+  switchTab(val === "play" ? "play" : "puzzle");
+}
+
+function togglePlayCfgPop() {
+  const pop = document.getElementById("playCfgPop");
+  if (pop) pop.classList.toggle("show");
+}
+
+function updatePlayCfgSummary() {
+  const lbl = document.getElementById("playCfgLabel");
+  if (!lbl) return;
+  const modeEl = document.getElementById("modeSel");
+  const mTxt = (modeEl && modeEl.value === "4p-red-east") ? "东风" : "半庄";
+  const shortMap = { konten: "魂天", saint: "雀圣", master: "雀豪", expert: "雀杰" };
+  const ds = ["diff1", "diff2", "diff3"].map(id => {
+    const el = document.getElementById(id);
+    return shortMap[el ? el.value : "saint"] || "雀圣";
+  });
+  const dTxt = (ds[0] === ds[1] && ds[1] === ds[2]) ? `${ds[0]}×3` : ds.join("/");
+  lbl.textContent = `${mTxt} · ${dTxt}`;
+}
+
+async function convertPlayToPuzzle() {
+  if (!gState || !gState.replay) {
+    showToast("当前实战局面尚未就绪");
+    return;
+  }
+  const built = buildCurrentExportPayload();
+  if (!built || !built.payload) return;
+  switchTab("puzzle");
+  await applyImportedJson(built.payload);
+}
+
 function switchTab(tab) {
-  if (typeof closePaipuLibrary === "function") closePaipuLibrary();
   activeTab = tab;
-  const isPlay = tab === "play";
-  document.getElementById("playView").style.display = isPlay ? "grid" : "none";
-  document.getElementById("puzzleView").style.display = isPlay ? "none" : "grid";
-  document.getElementById("playControls").style.display = isPlay ? "contents" : "none";
-  document.getElementById("puzzleControls").style.display = isPlay ? "none" : "contents";
-  document.getElementById("tabPlay").className = "tab-btn" + (isPlay ? " active" : "");
-  document.getElementById("tabPuzzle").className = "tab-btn" + (!isPlay ? " active pz" : "");
-  if (!isPlay) {
+  _applyDockModeUi(tab);
+  if (tab === "puzzle") {
     renderPuzzleStats();
     if (!pzData && !pzLoading) loadPuzzle();
+  } else if (tab === "play") {
+    updatePlayCfgSummary();
   }
   requestAnimationFrame(rescaleAllTableStages);
 }
@@ -142,9 +209,8 @@ function setPuzzleStage(st) {
 
 function setPuzzleChoices(n) {
   pzNumChoices = n;
-  document.querySelectorAll("#choiceGroup .seg-btn").forEach(b => {
-    b.className = "seg-btn" + (parseInt(b.dataset.n, 10) === n ? " active" : "");
-  });
+  const sel = document.getElementById("pzChoiceSel");
+  if (sel && parseInt(sel.value, 10) !== n) sel.value = String(n);
   renderPuzzleStats();
   if (msJob) {
     loadMajsoulMistakeItem(msJobIdx);
@@ -293,7 +359,7 @@ async function loadPuzzle(forceNew = false) {
     document.getElementById("pzOptions").innerHTML = `<span style="color:#f87171;">生成失败，请点「下一题」重试</span>`;
   } finally {
     pzLoading = false;
-    btn.textContent = "🎲 下一题";
+    btn.textContent = "下一题 →";
     btn.disabled = false;
     if (prevBtn) prevBtn.disabled = pzHistIdx <= 0;
   }
@@ -1271,7 +1337,7 @@ async function loadMajsoulMistakeItem(idx) {
   } finally {
     pzLoading = false;
     if (btn) {
-      btn.textContent = (msJob && msJobIdx + 1 < msJob.items.length) ? "🎲 下一错题" : "🎲 下一题";
+      btn.textContent = (msJob && msJobIdx + 1 < msJob.items.length) ? "下一错题 →" : "下一题 →";
       btn.disabled = false;
     }
     renderMajsoulQueueBar();
@@ -1321,12 +1387,7 @@ async function startMajsoulMistakeJob(job) {
   msJobIdx = 0;
   msPrewarmed = null;
   activeTab = "puzzle";
-  document.getElementById("playView").style.display = "none";
-  document.getElementById("puzzleView").style.display = "grid";
-  document.getElementById("playControls").style.display = "none";
-  document.getElementById("puzzleControls").style.display = "contents";
-  document.getElementById("tabPlay").className = "tab-btn";
-  document.getElementById("tabPuzzle").className = "tab-btn active pz";
+  _applyDockModeUi("puzzle");
   renderPuzzleStats();
   requestAnimationFrame(rescaleAllTableStages);
   await loadMajsoulMistakeItem(0);
@@ -1354,13 +1415,22 @@ async function initMajsoulImportFromUrl() {
   }
 }
 
+document.addEventListener("click", (e) => {
+  const pop = document.getElementById("playCfgPop");
+  const btn = document.getElementById("playCfgBtn");
+  if (pop && pop.classList.contains("show") && !pop.contains(e.target) && (!btn || !btn.contains(e.target))) {
+    pop.classList.remove("show");
+  }
+});
+
 mountTableStage("playTableWrap", "");
 mountTableStage("pzTableWrap", "pz");
 initTableStageScaler();
 initTileBack();
 initSelectors();
-initHandHoverHighlight("humanHand", "playView");
-initHandHoverHighlight("pzHumanHand", "puzzleView");
+updatePlayCfgSummary();
+initHandHoverHighlight("humanHand", "playTableWrap");
+initHandHoverHighlight("pzHumanHand", "pzTableWrap");
 (async () => {
   const handled = await initMajsoulImportFromUrl();
   if (!handled) {

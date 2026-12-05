@@ -33,7 +33,10 @@ function initSelectors() {
   for (const id of ["diff1", "diff2", "diff3"]) {
     const sel = document.getElementById(id);
     sel.innerHTML = DIFF_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
-    sel.addEventListener("change", updateDifficultiesLive);
+    sel.addEventListener("change", () => {
+      updateDifficultiesLive();
+      if (typeof updatePlayCfgSummary === "function") updatePlayCfgSummary();
+    });
   }
 }
 
@@ -344,7 +347,7 @@ function renderRankCardHtml({
 
 /* ===== Shared 1180x840 Fixed-Canvas Table Stage Builder & Uniform Scaler ===== */
 const TABLE_STAGE_W = 1180;
-const TABLE_STAGE_H = 840;
+const TABLE_STAGE_H = 880;
 
 function mountTableStage(wrapId, prefix = "") {
   const wrap = document.getElementById(wrapId);
@@ -432,6 +435,9 @@ function rescaleTableStage(wrap) {
   const rect = wrap.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return;
   const scale = Math.min(rect.width / TABLE_STAGE_W, rect.height / TABLE_STAGE_H);
+  // Expand stage along the non-limiting axis so outer hands & corner widgets always hug the felt edges
+  stage.style.width = `${Math.max(TABLE_STAGE_W, rect.width / scale).toFixed(1)}px`;
+  stage.style.height = `${Math.max(TABLE_STAGE_H, rect.height / scale).toFixed(1)}px`;
   stage.style.transform = `scale(${scale.toFixed(4)})`;
 }
 

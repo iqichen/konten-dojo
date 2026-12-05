@@ -829,3 +829,265 @@
     min-width: 0;
     flex: 1;
   }
+
+  /* ===== Full-Height 100vh 2-Column Shell + Unified Right Dock ===== */
+  .app-shell {
+    flex: 1;
+    min-height: 0;
+    height: 100vh;
+    width: 100vw;
+    display: grid;
+    grid-template-columns: 1fr clamp(340px, 28vw, 440px);
+    gap: 10px;
+    padding: 8px 10px;
+    overflow: hidden;
+  }
+  .table-col {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    position: relative;
+  }
+  .right-dock {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    font-size: 12px;
+    background: rgba(11, 24, 20, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 12px;
+    overflow: hidden;
+    position: relative;
+  }
+  .dock-top {
+    background: #0d1f1a;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    flex-shrink: 0;
+    position: relative;
+  }
+  .dock-row-1 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .dock-row-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    align-items: center;
+  }
+  .dock-select {
+    background: #142d25;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #eef5f2;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 5px 8px;
+    cursor: pointer;
+    width: 100%;
+    min-width: 0;
+  }
+  .dock-select:hover { border-color: rgba(245, 197, 66, 0.45); }
+  .dock-select.mode-sel {
+    width: auto;
+    min-width: 120px;
+    background: rgba(245, 197, 66, 0.14);
+    border-color: rgba(245, 197, 66, 0.44);
+    color: #fde68a;
+    font-weight: 700;
+    padding: 5px 10px;
+  }
+  .dock-select.mode-sel option {
+    background: #0f241e;
+    color: #eef5f2;
+  }
+  .dock-cfg-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    text-align: left;
+  }
+  .dock-new-btn {
+    padding: 5px 10px;
+    font-size: 12px;
+    border-radius: 7px;
+    width: 100%;
+  }
+  .dock-paipu-io {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+  .dock-ghost-btn {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    color: #cbe3da;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+  }
+  .dock-ghost-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #fff;
+  }
+  .dock-ghost-btn:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+  }
+  .dock-next-btn {
+    flex: 1;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+    border-radius: 7px;
+  }
+  .dock-amber-btn {
+    background: #b45309;
+    border: 1px solid #f59e0b;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 6px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .dock-amber-btn:hover { background: #d97706; }
+  .dock-body {
+    flex: 1;
+    min-height: 0;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .dock-footer {
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(7, 18, 14, 0.94);
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .play-cfg-pop {
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 10px;
+    right: 10px;
+    z-index: 30;
+    background: #0f261f;
+    border: 1px solid rgba(245, 197, 66, 0.45);
+    border-radius: 9px;
+    padding: 10px 12px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.72);
+  }
+  .play-cfg-pop.show { display: block; }
+  .play-cfg-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #fde68a;
+    margin-bottom: 8px;
+  }
+  .play-cfg-grid {
+    display: grid;
+    grid-template-columns: 44px 1fr;
+    gap: 6px 8px;
+    align-items: center;
+    font-size: 12px;
+    color: #9ec4b6;
+  }
+  .ms-play-bar {
+    width: 100%;
+    justify-content: space-between;
+    padding: 6px 9px;
+  }
+
+  /* 3-Way Sliding Segmented Mode Control (何切 / 全局 / 牌谱) */
+  .mode-seg {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: rgba(0, 0, 0, 0.38);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 2px;
+    width: 156px;
+    flex-shrink: 0;
+  }
+  .mode-seg-thumb {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    width: calc((100% - 4px) / 3);
+    border-radius: 6px;
+    background: linear-gradient(135deg, #d97706, #b45309);
+    box-shadow: 0 2px 8px rgba(217, 119, 6, 0.45);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s;
+    pointer-events: none;
+  }
+  .mode-seg[data-idx="1"] .mode-seg-thumb {
+    transform: translateX(100%);
+    background: linear-gradient(135deg, #1e7a56, #15803d);
+    box-shadow: 0 2px 8px rgba(30, 122, 86, 0.45);
+  }
+  .mode-seg[data-idx="2"] .mode-seg-thumb {
+    transform: translateX(200%);
+    background: linear-gradient(135deg, #0284c7, #0369a1);
+    box-shadow: 0 2px 8px rgba(2, 132, 199, 0.45);
+  }
+  .mode-seg-btn {
+    position: relative;
+    z-index: 1;
+    border: none;
+    background: transparent;
+    color: #9ec4b6;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 0;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color 0.16s;
+  }
+  .mode-seg-btn:hover { color: #eef5f2; background: transparent; }
+  .mode-seg-btn.active { color: #fff; }
+
+  /* External Labeled Dropdown Fields (场景 / 题型) */
+  .dock-field {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .dock-field span {
+    font-size: 11.5px;
+    color: #8fb8aa;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Compact Font Size for Live Play Mortal Hint Panel */
+  #hintPanel {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  #hintPanel .hint-item {
+    padding: 4px 7px;
+    margin-bottom: 4px;
+  }

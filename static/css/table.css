@@ -1,8 +1,8 @@
   /* Tile-back color switcher in bottom-left corner of table stage */
   .corner-back {
     position: absolute;
-    bottom: 14px;
-    left: 18px;
+    bottom: 10px;
+    left: 14px;
     z-index: 5;
     display: inline-flex;
     align-items: center;
@@ -43,25 +43,25 @@
     box-shadow: inset 0 0 70px rgba(0,0,0,0.45);
   }
 
-  /* Fixed 1180x840 logical design-space canvas (uniformly scaled by ResizeObserver) */
+  /* Fixed 1180x880 high-density design-space canvas (full 100vh zero-topbar layout) */
   .table-stage {
-    --pad-x: 16px;
+    --pad-x: 14px;
     --pad-y: 10px;
-    --lg-w: 64px;
-    --sm-w: 36px;
-    --rtb-w: 40px;
-    --rtb-h: 54px;
-    --rlr-w: 38px;
-    --rlr-h: 51.5px;
-    --core-w: 256px;
-    --core-h: 196px;
+    --lg-w: 70px;
+    --sm-w: 38px;
+    --rtb-w: 44px;
+    --rtb-h: 59.5px;
+    --rlr-w: 42px;
+    --rlr-h: 57px;
+    --core-w: 284px;
+    --core-h: 240px;
     --opp-w: 36px;
-    --side-inset: 64px;
-    --meld-edge: 78px;
+    --side-inset: 24px;
+    --meld-edge: 72px;
     width: 1180px;
-    height: 840px;
+    height: 880px;
     flex-shrink: 0;
-    padding: var(--pad-y) var(--pad-x);
+    padding: var(--pad-y) var(--pad-x) 8px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -73,8 +73,8 @@
   /* Compact top-left 5-tile Dora Indicator box (aligned with top opponent hand) */
   .corner-dora {
     position: absolute;
-    top: 23px;
-    left: 18px;
+    top: 10px;
+    left: 14px;
     z-index: 5;
     background: rgba(6, 20, 16, 0.86);
     border: 1px solid rgba(245, 197, 66, 0.36);
@@ -107,7 +107,7 @@
   /* Opponent outer wraps (anchored directly to .table-stage for exact 4-way symmetry) */
   .opp-top-wrap {
     position: absolute;
-    top: 28px;
+    top: 14px;
     left: var(--pad-x);
     right: var(--pad-x);
     display: flex;
@@ -137,14 +137,14 @@
   }
   .opp-top-wrap .melds-wrap .meld-group:first-child { margin-left: var(--opp-w); }
   .opp-top-wrap .melds-wrap .meld-group:last-child {
-    margin-right: 126px;
+    margin-right: 86px;
   }
 
   .opp-left-wrap,
   .opp-right-wrap {
     position: absolute;
-    top: 96px;
-    bottom: 132px;
+    top: 78px;
+    bottom: 140px;
     display: flex;
     flex-direction: column;
     z-index: 3;
@@ -246,7 +246,7 @@
     position: relative;
     width: var(--core-w);
     height: var(--core-h);
-    margin-top: 86px;
+    margin-top: 74px;
     flex-shrink: 0;
   }
   .center-box {
@@ -260,7 +260,7 @@
   }
   .center-info {
     position: absolute;
-    inset: 42px 44px;
+    inset: 44px 46px;
     padding: 2px 4px;
     display: flex;
     flex-direction: column;
@@ -272,11 +272,11 @@
     border: 1px solid rgba(255,255,255,0.08);
     overflow: hidden;
   }
-  .round-title { font-size: 24px; font-weight: 900; color: #fde68a; letter-spacing: 0.8px; line-height: 1.08; }
-  .round-meta { font-size: 13px; color: #a7d5c5; margin-top: 3px; font-weight: 700; line-height: 1.15; }
+  .round-title { font-size: 26px; font-weight: 900; color: #fde68a; letter-spacing: 0.8px; line-height: 1.08; }
+  .round-meta { font-size: 14px; color: #a7d5c5; margin-top: 3px; font-weight: 700; line-height: 1.15; }
   .sticks-row {
-    display: flex; gap: 10px; margin-top: 4px;
-    font-size: 12.5px; color: #cbd5e1;
+    display: flex; gap: 11px; margin-top: 4px;
+    font-size: 13px; color: #cbd5e1;
     align-items: center; font-weight: 700; line-height: 1.1;
   }
   .stick-1000 {
@@ -298,17 +298,17 @@
   .seat-edge {
     position: absolute;
     display: flex; align-items: center; justify-content: center; gap: 6px;
-    font-size: 14.5px; font-weight: 800; color: #e2f5ee;
-    height: 22px;
+    font-size: 15.5px; font-weight: 800; color: #e2f5ee;
+    height: 24px;
   }
-  .seat-edge.bottom { bottom: 7px; left: 0; right: 0; }
-  .seat-edge.top    { top: 7px; left: 0; right: 0; }
-  .seat-edge.right  { right: -60px; top: 50%; width: 156px; transform: translateY(-50%) rotate(-90deg); }
-  .seat-edge.left   { left: -60px; top: 50%; width: 156px; transform: translateY(-50%) rotate(90deg); }
+  .seat-edge.bottom { bottom: 8px; left: 0; right: 0; }
+  .seat-edge.top    { top: 8px; left: 0; right: 0; }
+  .seat-edge.right  { right: -76px; top: 50%; width: 192px; transform: translateY(-50%) rotate(-90deg); }
+  .seat-edge.left   { left: -76px; top: 50%; width: 192px; transform: translateY(-50%) rotate(90deg); }
   .wind-badge {
-    width: 22px; height: 22px;
+    width: 23px; height: 23px;
     display: inline-flex; align-items: center; justify-content: center;
-    border-radius: 5px; font-weight: 900; font-size: 12.5px;
+    border-radius: 5px; font-weight: 900; font-size: 13px;
     background: rgba(255,255,255,0.13); color: #d1fae5; flex-shrink: 0;
   }
   .wind-badge.oya { background: #dc2626; color: #fff; box-shadow: 0 0 8px rgba(239,68,68,0.65); }
@@ -318,7 +318,7 @@
   .riichi-bar {
     display: none;
     position: absolute;
-    width: 80px; height: 6.5px;
+    width: 86px; height: 6.5px;
     background: #f8fafc; border-radius: 3px;
     border: 1px solid #94a3b8;
     box-shadow: 0 0 10px rgba(239,68,68,0.75);
@@ -329,10 +329,10 @@
     content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
     width: 5px; height: 5px; border-radius: 50%; background: #ef4444;
   }
-  .riichi-bar.on-bottom { bottom: 32px; left: 50%; transform: translateX(-50%); }
-  .riichi-bar.on-top    { top: 32px; left: 50%; transform: translateX(-50%); }
-  .riichi-bar.on-right  { right: -5px; top: 50%; transform: translateY(-50%) rotate(-90deg); }
-  .riichi-bar.on-left   { left: -5px; top: 50%; transform: translateY(-50%) rotate(90deg); }
+  .riichi-bar.on-bottom { bottom: 34px; left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-top    { top: 34px; left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-right  { right: -6px; top: 50%; transform: translateY(-50%) rotate(-90deg); }
+  .riichi-bar.on-left   { left: -6px; top: 50%; transform: translateY(-50%) rotate(90deg); }
 
   /* 4 Rotated 6-per-Row Rivers hugging the Center Box */
   .river-box {
@@ -340,19 +340,20 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
+    z-index: 4;
   }
   .river-row { display: flex; gap: 3px; align-items: center; }
-  .river-bottom { top: 205px; left: 0; }
-  .river-top    { bottom: 205px; right: 0; transform: rotate(180deg); }
+  .river-bottom { top: 249px; left: 2.5px; }
+  .river-top    { bottom: 249px; right: 2.5px; transform: rotate(180deg); }
   .river-right  {
-    left: 265px;
-    top: 219.5px;
+    left: 293px;
+    top: 253.5px;
     transform: rotate(-90deg);
     transform-origin: 0 0;
   }
   .river-left   {
     left: -9px;
-    top: -23.5px;
+    top: -13.5px;
     transform: rotate(90deg);
     transform-origin: 0 0;
   }
@@ -471,12 +472,12 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 7px;
+    gap: 5px;
     padding-top: 2px;
     width: 100%;
     max-width: 100%;
     position: relative;
-    z-index: 4;
+    z-index: 6;
   }
   .bottom-zone.pz-bottom .hand-wrap {
     margin-top: 14px;
@@ -499,7 +500,7 @@
   }
   .action-bar {
     position: absolute;
-    bottom: 126px;
+    bottom: 136px;
     left: 50%;
     transform: translateX(-50%);
     width: max-content;
