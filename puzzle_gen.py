@@ -329,24 +329,25 @@ class PuzzleBank:
         }
 
     SCENARIO_TURN_POOL = {
-        "all": [3, 4, 5, 6, 7, 8, 9, 10, 11],
-        "efficiency": [3, 4, 5, 6, 7, 8, 9],
-        "defense": [6, 7, 8, 9, 10, 11, 12],
-        "riichi": [5, 6, 7, 8, 9, 10, 11],
-        "call": [3, 4, 5, 6, 7, 8, 9],
-        "all_last": [4, 5, 6, 7, 8, 9, 10, 11],
+        "all": [6, 7, 8, 9, 10, 11, 12, 13],
+        "efficiency": [5, 6, 7, 8, 9, 10],
+        "defense": [8, 9, 10, 11, 12, 13, 14],
+        "riichi": [7, 8, 9, 10, 11, 12, 13, 14],
+        "call": [6, 7, 8, 9, 10, 11, 12, 13],
+        "all_last": [7, 8, 9, 10, 11, 12, 13, 14],
     }
+    MIN_COLLECT_TURN = 5
 
     @classmethod
     def _sample_target_turn(cls, stage: str) -> int:
-        return random.choice(cls.SCENARIO_TURN_POOL.get(stage, [5, 6, 7, 8, 9]))
+        return random.choice(cls.SCENARIO_TURN_POOL.get(stage, [6, 7, 8, 9, 10, 11]))
 
     def _rollout_batch_rounds(
         self,
         target_stage: Optional[str] = None,
         target_n: int = 4,
         n_rounds: Optional[int] = None,
-        min_turn: int = 3,
+        min_turn: int = 7,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> List[tuple]:
         """Play n_rounds (24 on GPU, 8 on CPU) in parallel with batched Mortal-S42 inference
@@ -419,22 +420,37 @@ class PuzzleBank:
                     batch_refs.append((ri, p, obs, legal))
 
             if batch_items:
-                batch_res = self.model.evaluate_batch(batch_items, cand_filter=self._matches_any_window_np)
+                # Fast-forward early turns (< MIN_COLLECT_TURN) without candidate filtering or cloning
+                any_past_early = any(int(active[ri]["states"][p].at_turn) >= self.MIN_COLLECT_TURN for ri, p, _, _ in batch_refs)
+                batch_res = self.model.evaluate_batch(
+                    batch_items,
+                    cand_filter=(self._matches_any_window_np if any_past_early else None),
+                )
                 for (ri, p, obs, legal), res in zip(batch_refs, batch_res):
                     r = active[ri]
                     step_actions[ri][p] = match_idx_to_legal(
                         legal, res["chosen_idx"], res["kan_tile_idx"], obs=obs, state=r["states"][p], actor=p
                     )
+                    if not any_past_early:
+                        continue
+                    turn = max(1, int(r["states"][p].at_turn))
+                    if turn < self.MIN_COLLECT_TURN or turn > 15:
+                        continue
                     all_cands = res["candidates"]
                     if len(all_cands) >= 2 and any(self._matches_window(all_cands, k, "call") for k in (2, 4)):
-                        turn = max(1, int(r["states"][p].at_turn))
-                        if turn < 2 or turn > 15:
-                            continue
                         env = r["env"]
                         log = env.mjai_log
                         kyoku_slice = list(log[find_last_kyoku_start(log):])
                         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
                         primary_st, tags = self._classify_scenarios(env, p, all_cands, board)
+                        is_target_hit = (
+                            target_stage in tags
+                            and turn >= min_turn
+                            and self._matches_window(all_cands, target_n, target_stage)
+                        )
+                        # Downsample turns 5-6 for non-target hits so the pool stays rich in mid/late turns
+                        if not is_target_hit and turn <= 6 and random.random() > 0.35:
+                            continue
                         need_any = (target_stage in tags) or any(len(self.pool[t]) < self.POOL_CAP for t in tags)
                         if not need_any:
                             continue
@@ -461,11 +477,7 @@ class PuzzleBank:
                             },
                         }
                         collected.append((tags, snap))
-                        if (
-                            target_stage in tags
-                            and turn >= min_turn
-                            and self._matches_window(all_cands, target_n, target_stage)
-                        ):
+                        if is_target_hit:
                             found_target = True
 
             for ri, r in enumerate(active):
@@ -626,7 +638,7 @@ class PuzzleBank:
                 target_stage=stage,
                 target_n=num_choices,
                 n_rounds=self._batch_rounds,
-                min_turn=target_turn if attempt < 2 else 2,
+                min_turn=target_turn if attempt < 2 else self.MIN_COLLECT_TURN,
                 cancel_check=cancel_check,
             )
             if collected:
