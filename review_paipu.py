@@ -781,6 +781,7 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
         pov_melds_tiles: List[str] = []
         init_shanten = 3
         turn = 0
+        skip_next_tsumo_turn = False
         decs: List[dict] = []
 
         for idx_e, ev in enumerate(evs):
@@ -798,7 +799,10 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
 
             if et == "tsumo":
                 if actor == pov:
-                    turn += 1
+                    if skip_next_tsumo_turn:
+                        skip_next_tsumo_turn = False
+                    else:
+                        turn += 1
                     pov_hand.append(ev["pai"])
                     state.update_events([ev_json], encode_last=True)
                 else:
@@ -839,7 +843,7 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
                                 elif nt == "hora":
                                     react_idx = 43
                         if react_idx != 43:
-                            d = _eval_decision(model, state, pov, react_idx, turn, "call")
+                            d = _eval_decision(model, state, pov, react_idx, max(1, turn), "call")
                             if d:
                                 decs.append(d)
 
@@ -864,6 +868,7 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
                     d = _eval_decision(model, state, pov, 42, turn, "kan")
                     if d:
                         decs.append(d)
+                    skip_next_tsumo_turn = True
                     if et == "kakan" and ev.get("pai") in pov_hand:
                         pov_hand.remove(ev["pai"])
                         pov_melds_tiles.append(ev["pai"])
