@@ -852,6 +852,7 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
                     if ev.get("pai"):
                         pov_melds_tiles.append(ev["pai"])
                     if et in ("chi", "pon"):
+                        turn += 1
                         state.update_events([ev_json], encode_last=True)
                     else:
                         state.update(ev_json)
@@ -879,7 +880,7 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
         n_dec = len(decs)
         q_sum = sum(min(d["q_loss"], 2.2) for d in decs)
         play_sc = compute_play_score(q_sum, n_dec)
-        bads = sorted([d for d in decs if d["is_bad"]], key=lambda x: (x["turn"], -x["q_loss"]))
+        bads = [d for d in decs if d["is_bad"]]
 
         # Unified 5-dimension Process Luck Score v2 (shared with server.py)
         hora_info = rd["hora_info"]
