@@ -1,6 +1,6 @@
 # 🀄 魂天道场 `v2.3` · 建议更新
 
-> 雀魂对局解析与复盘深度优化修复：修复大明杠 / 加杠新翻宝牌未同步给 AI 的关键问题，补齐赤 5 加杠保留、抢杠和放铳归属与流局多段点数累加（通过 24 份实机牌谱 / 684 视角 0 误差校验）；油猴脚本 `v1.2` 改用纯 WebSocket 协议精准锁定本人视角，并新增左侧 4 人快捷切换标签、本人「我」徽标与右侧表格选中联动高亮。
+> 雀魂对局解析与复盘深度优化修复：修复大明杠 / 加杠新翻宝牌未同步给 AI 的关键问题，补齐赤 5 加杠保留、抢杠和放铳归属与流局多段点数累加（通过 24 份实机牌谱 / 684 视角 0 误差校验）；油猴脚本 `v1.3` 改用纯 WebSocket 协议精准锁定本人视角，新增左侧 4 人快捷切换标签与右侧行联动高亮，支持收起为 `38×38px` 金色「王」字牌迷你图标及 8 方向全边界缩放。
 
 ---
 
@@ -20,9 +20,9 @@
 
 - **启动服务**：双击 [`start_mortal.bat`](start_mortal.bat)（或运行 `.\.venv\Scripts\python.exe server.py --open`），自动打开 `http://127.0.0.1:8765`。默认使用 Apache-2.0 权重 `weights/s42-inference.pth`，可通过 `MORTAL_DEVICE=cpu` 强制走 CPU。
 
-- **安装 / 更新雀魂复盘脚本（当前 `v1.2`）**：
+- **安装 / 更新雀魂复盘脚本（当前 `v1.3`）**：
   1. 浏览器安装 [Tampermonkey（油猴）](https://www.tampermonkey.net/) 扩展。
-  2. 点击 [**一键安装 / 更新至 v1.2**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动复制 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js) 保存）。
+  2. 点击 [**一键安装 / 更新至 v1.3**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动复制 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js) 保存）。
   3. 使用实时复盘时需保持本地 `start_mortal.bat` 运行。
 
 ---
@@ -43,7 +43,7 @@
 - **辅助工具**：支持 5 色素面牌背切换、悬停手牌全局同牌高亮、立直现物安牌标注、可折叠进张预览、局末操作分/运气分与最大失误复盘，以及 **`↩️ 上一步`** 同牌山无损悔棋。
 - **存档与复刻**：右上角「导出 / 导入牌谱」或直接拖入本网页 JSON，可在实战续打与难题复刻间自由互通。
 
-### 3. 📊 雀魂实时 AI 复盘（油猴脚本 `v1.2`）
+### 3. 📊 雀魂实时 AI 复盘（油猴脚本 `v1.3`）
 ![雀魂实时 AI 复盘](docs/review.png)
 
 - **使用方法**（先按上方完成油猴脚本安装并保持 `start_mortal.bat` 运行）：
