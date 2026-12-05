@@ -447,8 +447,13 @@ class PuzzleBank:
                     batch_refs.append((ri, p, obs, legal))
 
             if batch_items:
-                # Fast-forward early turns (< MIN_COLLECT_TURN) without candidate filtering or cloning
-                any_past_early = any(int(active[ri]["states"][p].at_turn) >= self.MIN_COLLECT_TURN for ri, p, _, _ in batch_refs)
+                # Fast-forward early turns (< MIN_COLLECT_TURN) without candidate filtering or cloning.
+                # IMPORTANT: do NOT access states[p].at_turn here — that triggers flush_only() before
+                # evaluate_batch() can encode _pending_evs! Read discard count from RiichiEnv instead.
+                any_past_early = any(
+                    len(active[ri]["env"].discards[p]) + 1 >= self.MIN_COLLECT_TURN
+                    for ri, p, _, _ in batch_refs
+                )
                 batch_res = self.model.evaluate_batch(
                     batch_items,
                     cand_filter=(self._matches_any_window_np if any_past_early else None),
