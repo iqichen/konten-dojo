@@ -1,6 +1,6 @@
-# 🀄 魂天道场 `v2.3` · 建议更新
+# 🀄 魂天道场 `v2.4` · 建议更新
 
-> 雀魂对局解析与复盘深度优化修复：修复大明杠 / 加杠新翻宝牌未同步给 AI 的关键问题，补齐赤 5 加杠保留、抢杠和放铳归属与流局多段点数累加（通过 24 份实机牌谱 / 684 视角 0 误差校验）；油猴脚本 `v1.3` 改用纯 WebSocket 协议精准锁定本人视角，新增左侧 4 人快捷切换标签与右侧行联动高亮，支持收起为 `38×38px` 金色「王」字牌迷你图标及 8 方向全边界缩放。
+> 新增**启动自动更新**机制：双击 `start_mortal.bat` 时自动安全快进拉取最新代码（5 秒超时保护，断网或本地有修改自动跳过，依赖变化自动补装）；油猴脚本升级至 `v1.4`，接入 `@updateURL` / `@downloadURL` 原生自动更新；同步修复鸣牌（吃/碰）与暗杠/加杠岭上摸牌的巡数偏差及恶手顺序问题。
 
 ---
 
@@ -18,11 +18,11 @@
   git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; .\.venv\Scripts\pip.exe install -r requirements.txt; .\.venv\Scripts\pip.exe install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://huggingface.co/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
 
-- **启动服务**：双击 [`start_mortal.bat`](start_mortal.bat)（或运行 `.\.venv\Scripts\python.exe server.py --open`），自动打开 `http://127.0.0.1:8765`。默认使用 Apache-2.0 权重 `weights/s42-inference.pth`，可通过 `MORTAL_DEVICE=cpu` 强制走 CPU。
+- **启动与自动更新**：双击 [`start_mortal.bat`](start_mortal.bat) 启动时自动检查并拉取最新代码（断网 5 秒自动跳过，不阻塞启动），随后自动打开 `http://127.0.0.1:8765`。默认使用 Apache-2.0 权重 `weights/s42-inference.pth`，可通过 `MORTAL_DEVICE=cpu` 强制走 CPU。
 
-- **安装 / 更新雀魂复盘脚本（当前 `v1.3`）**：
+- **安装 / 更新雀魂复盘脚本（当前 `v1.4`，后续支持自动更新）**：
   1. 浏览器安装 [Tampermonkey（油猴）](https://www.tampermonkey.net/) 扩展。
-  2. 点击 [**一键安装 / 更新至 v1.3**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动复制 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js) 保存）。
+  2. 点击 [**一键安装 / 更新至 v1.4**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动复制 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js) 保存；装好 `v1.4` 后油猴将自动检查更新）。
   3. 使用实时复盘时需保持本地 `start_mortal.bat` 运行。
 
 ---
@@ -43,7 +43,7 @@
 - **辅助工具**：支持 5 色素面牌背切换、悬停手牌全局同牌高亮、立直现物安牌标注、可折叠进张预览、局末操作分/运气分与最大失误复盘，以及 **`↩️ 上一步`** 同牌山无损悔棋。
 - **存档与复刻**：右上角「导出 / 导入牌谱」或直接拖入本网页 JSON，可在实战续打与难题复刻间自由互通。
 
-### 3. 📊 雀魂实时 AI 复盘（油猴脚本 `v1.3`）
+### 3. 📊 雀魂实时 AI 复盘（油猴脚本 `v1.4`）
 ![雀魂实时 AI 复盘](docs/review.png)
 
 - **使用方法**（先按上方完成油猴脚本安装并保持 `start_mortal.bat` 运行）：
@@ -57,6 +57,7 @@
 
 ## 📋 版本更新记录
 
+- **v2.3**：修复雀魂大明杠 / 加杠新翻宝牌未同步给 AI、赤 5 加杠保留、抢杠和放铳归属与流局多段点数累加（684 视角 0 误差校验）；油猴脚本改用纯 WebSocket 精准锁定本人视角，新增左侧 4 人快捷切换、右侧行联动高亮、`38×38px` 金色「王」字牌迷你收起图标与 8 方向全边界缩放。
 - **v2.2**：上线「实时 AI 复盘」左侧原生手风琴窗口（0 延迟秒开、每小局一行、Top 3 重点局红条高亮、点击按巡目展开分色恶手、自适应高度与暗色细滚动条）；统一恶手阈值提升至 `Q ≥ 1.00` 并取消两档区分；全项目徽标与 Favicon 统一为金色「王」字牌 SVG；彻底清理旧版 PIL 复盘长图与 `Pillow` 依赖。
 - **v2.1**：全面重构「魂天道场 · 雀魂复盘」油猴脚本，升级为紧凑 5 列战报表、右上角原位折叠 + `Alt+M` 快捷键、本地离线检测与刷新重连条，并清理 300+ 行冗余导出代码。
 - **v2.0**：打通雀魂油猴复盘脚本全链路与后端 `POST /api/review_all_seats` 四家评分接口，统一 `道场_` / `雀魂_` / `天凤_` 本地牌谱归档命名规范。
