@@ -29,7 +29,7 @@
 - **启动与自动更新**：双击 [`启动魂天道场.bat`](启动魂天道场.bat) 启动时自动检查并拉取最新代码（断网 5 秒自动跳过，不阻塞启动），随后自动打开 `http://127.0.0.1:8765`（如需桌面快捷方式，可在右键属性中换用仓库自带的金色「王」字牌图标 [`static/icon.ico`](static/icon.ico)）。默认使用 Apache-2.0 权重 `weights/s42-inference.pth`，可通过 `MORTAL_DEVICE=cpu` 强制走 CPU。
 
 - **安装 / 更新雀魂复盘脚本（当前 `v1.6`，后续支持自动更新）**：
-  1. 浏览器安装 [Tampermonkey（油猴）](https://www.tampermonkey.net/) 扩展。
+  1. 浏览器安装 [Tampermonkey（油猴）](https://www.tampermonkey.net/) 扩展，并打开浏览器「扩展程序管理页」→ 点开油猴的 **「详细信息」** → 务必勾选开启 **「允许用户脚本」**（旧版 Chrome/Edge 需开启右上角「开发者模式」），否则脚本不会生效。
   2. 点击 [**一键安装 / 更新至 v1.6**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动复制 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js) 保存；装好后油猴将自动检查更新）。
   3. 使用实时复盘时需保持本地 `启动魂天道场.bat` 运行。
 
