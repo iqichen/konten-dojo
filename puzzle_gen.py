@@ -76,9 +76,19 @@ class PuzzleBank:
         t = threading.Thread(target=self._worker_loop, name="puzzle-intent-worker", daemon=True)
         t.start()
 
-    def _store_analysis(self, puzzle_id: str, status: str, data: Optional[dict] = None):
+    def _store_analysis(
+        self,
+        puzzle_id: str,
+        status: str,
+        data: Optional[dict] = None,
+        progress: Optional[Tuple[int, int]] = None,
+    ):
         with self.lock:
-            self._analyses[puzzle_id] = {"status": status, "data": data}
+            self._analyses[puzzle_id] = {
+                "status": status,
+                "data": data,
+                "progress": list(progress) if progress else None,
+            }
             if puzzle_id not in self._analysis_order:
                 self._analysis_order.append(puzzle_id)
             while len(self._analysis_order) > self.ANALYSIS_CACHE_LIMIT:
@@ -89,15 +99,19 @@ class PuzzleBank:
         with self.lock:
             rec = self._analyses.get(puzzle_id)
             if rec is None:
-                return {"status": "not_found", "data": None}
-            return {"status": rec["status"], "data": rec["data"]}
+                return {"status": "not_found", "data": None, "progress": None}
+            return {"status": rec["status"], "data": rec["data"], "progress": rec.get("progress")}
 
     def _run_analysis(
         self,
         job_meta: dict,
         cancel_check: Optional[Callable[[], bool]] = None,
+        on_partial: Optional[Callable[[Dict[str, Any], int, int], None]] = None,
     ) -> Optional[Dict[str, Any]]:
         n_rollouts = int(job_meta.get("n_rollouts") or self._rollouts_for_choices(len(job_meta["ranked"])))
+        partial_wrap = None
+        if on_partial is not None:
+            partial_wrap = lambda raw_res, d_n, t_n: on_partial({str(k): v for k, v in raw_res.items()}, d_n, t_n)
         res = analyze_puzzle_options(
             job_meta["env_snap"],
             job_meta["kyoku_events"],
@@ -106,6 +120,7 @@ class PuzzleBank:
             job_meta["ranked"],
             n_rollouts=n_rollouts,
             cancel_check=cancel_check,
+            on_partial=partial_wrap,
         )
         if res is None:
             return None
@@ -137,7 +152,8 @@ class PuzzleBank:
                 cancel_fn = (lambda g=job_gen: self._active_gen != g) if job_gen is not None else None
                 t0 = time.time()
                 try:
-                    str_res = self._run_analysis(job, cancel_check=cancel_fn)
+                    on_part = lambda p_res, d_n, t_n, _pid=pid: self._store_analysis(_pid, "partial", p_res, progress=(d_n, t_n))
+                    str_res = self._run_analysis(job, cancel_check=cancel_fn, on_partial=on_part)
                     if str_res is None:
                         print(f"[Mortal 推演] 已切题，即时中止旧题 {pid} ({time.time() - t0:.2f}s)", flush=True)
                     else:
@@ -697,15 +713,25 @@ class PuzzleBank:
             replay_info=picked["replay"],
         )
 
-    def _enqueue_analysis(self, pz_obj: dict, job_meta: dict, prefetch_key: Optional[Tuple[str, int]] = None) -> dict:
+    def _enqueue_analysis(
+        self,
+        pz_obj: dict,
+        job_meta: dict,
+        prefetch_key: Optional[Tuple[str, int]] = None,
+        background: bool = False,
+    ) -> dict:
         self._store_analysis(pz_obj["puzzle_id"], "computing", None)
         with self._worker_cv:
-            if prefetch_key is None:
-                self._active_gen += 1
+            if background:
+                job_meta["gen"] = self._active_gen
+                self._pending_jobs.append(job_meta)
             else:
-                self._prefetch_target = prefetch_key
-            job_meta["gen"] = self._active_gen
-            self._pending_jobs = [job_meta]
+                if prefetch_key is None:
+                    self._active_gen += 1
+                else:
+                    self._prefetch_target = prefetch_key
+                job_meta["gen"] = self._active_gen
+                self._pending_jobs = [job_meta]
             self._worker_cv.notify()
         return pz_obj
 
@@ -718,6 +744,7 @@ class PuzzleBank:
         difficulties: Optional[List[str]] = None,
         max_choices: int = 4,
         init_state: Optional[dict] = None,
+        background: bool = False,
     ) -> dict:
         """Convert ANY live-game replay snapshot into an interactive 一念之间 puzzle with rollout analysis."""
         self.start_worker()
@@ -764,7 +791,7 @@ class PuzzleBank:
             replay_info=replay_info,
             imported=True,
         )
-        return self._enqueue_analysis(pz_obj, job_meta)
+        return self._enqueue_analysis(pz_obj, job_meta, background=background)
 
     def get_puzzle(self, stage: str = "all", num_choices: int = 4) -> dict:
         stage = self._normalize_stage(stage)

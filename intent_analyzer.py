@@ -370,6 +370,54 @@ def _soft_winsorized_mean(values: List[int], is_oya: bool) -> int:
     return int(round(total / len(values)))
 
 
+def _summarize_rollout_stats(
+    ranked_options: List[dict],
+    stats: Dict[int, dict],
+    static_info: Dict[int, dict],
+    is_oya: bool,
+) -> Dict[int, Dict[str, Any]]:
+    out: Dict[int, Dict[str, Any]] = {}
+    for opt in ranked_options:
+        aidx = opt["action_idx"]
+        st = stats[aidx]
+        n = max(1, st["n"])
+        wins = st["wins"]
+        win_rate = round(100.0 * wins / n, 1)
+        deal_in_rate = round(100.0 * st["deal_ins"] / n, 1)
+        robust_win_pts = _soft_winsorized_mean(st["win_pts_list"], is_oya) if st["win_pts_list"] else 0
+        robust_ev = _soft_winsorized_mean(st["round_deltas"], is_oya)
+        riichi_rate = round(100.0 * st["riichis"] / n, 1)
+        call_rate = round(100.0 * st["calls"] / n, 1)
+
+        top_yaku = []
+        if wins > 0 and st["yaku_cnt"]:
+            ranked_yaku = sorted(
+                st["yaku_cnt"].items(),
+                key=lambda kv: (kv[1] * (0.75 if kv[0] in _MINOR_YAKU else 1.0), kv[1]),
+                reverse=True,
+            )
+            for yid, cnt in ranked_yaku[:4]:
+                pct = int(round(100.0 * cnt / wins))
+                if pct >= 10:
+                    top_yaku.append({"name": YAKU_CN[yid], "pct": pct})
+
+        entry = {
+            "action_idx": aidx,
+            "n_rollouts": n,
+            "win_rate": win_rate,
+            "deal_in_rate": deal_in_rate,
+            "robust_win_pts": robust_win_pts,
+            "robust_ev": robust_ev,
+            "riichi_rate": riichi_rate,
+            "call_rate": call_rate,
+            "top_yaku": top_yaku,
+            "is_fold": win_rate < 6.0 and deal_in_rate <= 12.0,
+        }
+        entry.update(static_info.get(aidx, {}))
+        out[aidx] = entry
+    return out
+
+
 def analyze_puzzle_options(
     base_env: riichienv.RiichiEnv,
     kyoku_events: List[dict],
@@ -378,6 +426,7 @@ def analyze_puzzle_options(
     ranked_options: List[dict],
     n_rollouts: int = 50,
     cancel_check: Optional[Callable[[], bool]] = None,
+    on_partial: Optional[Callable[[Dict[int, Dict[str, Any]], int, int], None]] = None,
 ) -> Optional[Dict[int, Dict[str, Any]]]:
     """Run batched Mortal-S42 Monte Carlo rollouts with Common Random Numbers for each option.
 
@@ -413,14 +462,32 @@ def analyze_puzzle_options(
         }
 
     # Minimalist same-shanten perturbed worlds + shuffled remaining wall (CRN across all options)
+    # Use progressive 2-stage chunks when on_partial is provided so UI renders in ~0.8s!
     chunk_cap = model.hw_profile["rollout_chunk_cap"]
-    chunk_size = n_rollouts if chunk_cap <= 0 else max(10, min(25, chunk_cap // max(1, len(ranked_options))))
+    if chunk_cap <= 0:
+        if on_partial is not None and n_rollouts > 20:
+            chunk_ranges = [(0, 16), (16, n_rollouts)]
+        else:
+            chunk_ranges = [(0, n_rollouts)]
+    else:
+        cs = max(10, min(20, chunk_cap // max(1, len(ranked_options))))
+        chunk_ranges = [(s, min(n_rollouts, s + cs)) for s in range(0, n_rollouts, cs)]
     max_ticks = 95
 
-    for start_r in range(0, n_rollouts, chunk_size):
+    # Clearly inferior options (q_diff >= 2.0, never top 2) only need the first chunk (~16 rollouts)
+    deep_opt_idxs = set()
+    for oi, opt in enumerate(ranked_options):
+        if oi < 2 or float(opt.get("q_diff", 0.0) or 0.0) < 2.0:
+            deep_opt_idxs.add(opt["action_idx"])
+
+    for chunk_idx, (start_r, end_r) in enumerate(chunk_ranges):
         if cancel_check is not None and cancel_check():
             return None
-        end_r = min(n_rollouts, start_r + chunk_size)
+        active_opts = ranked_options if chunk_idx == 0 else [
+            o for o in ranked_options if o["action_idx"] in deep_opt_idxs
+        ]
+        if not active_opts:
+            break
 
         def _build_world_games(r: int):
             rng_r = random.Random(base_seed + r * 7919)
@@ -432,8 +499,8 @@ def analyze_puzzle_options(
             world_init_riichi = bool(det_env.riichi_declared[pov_seat])
             world_init_calls = len(det_env.melds[pov_seat])
             out_g = []
-            for opt_i, opt in enumerate(ranked_options):
-                g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
+            for opt_i, opt in enumerate(active_opts):
+                g_env = det_env if opt_i == len(active_opts) - 1 else det_env.clone()
                 obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
                 if pov_seat not in obs_map:
                     continue
@@ -593,49 +660,12 @@ def analyze_puzzle_options(
                 st["n"] += 1
                 st["round_deltas"].append(int(g["env"].scores()[pov_seat]) - g["init_score"])
 
+        # Emit progressive partial result right after first chunk!
+        if on_partial is not None and end_r < n_rollouts:
+            on_partial(_summarize_rollout_stats(ranked_options, stats, static_info, is_oya), end_r, n_rollouts)
+
     # 4) Format clean outlier-resistant results per option
-    out: Dict[int, Dict[str, Any]] = {}
-    for opt in ranked_options:
-        aidx = opt["action_idx"]
-        st = stats[aidx]
-        n = max(1, st["n"])
-        wins = st["wins"]
-        win_rate = round(100.0 * wins / n, 1)
-        deal_in_rate = round(100.0 * st["deal_ins"] / n, 1)
-        # Combined Scheme 3 (no ura/ippatsu) + Scheme 2 (Mangan soft-winsorized)
-        robust_win_pts = _soft_winsorized_mean(st["win_pts_list"], is_oya) if st["win_pts_list"] else 0
-        robust_ev = _soft_winsorized_mean(st["round_deltas"], is_oya)
-        riichi_rate = round(100.0 * st["riichis"] / n, 1)
-        call_rate = round(100.0 * st["calls"] / n, 1)
-
-        top_yaku = []
-        if wins > 0 and st["yaku_cnt"]:
-            ranked_yaku = sorted(
-                st["yaku_cnt"].items(),
-                key=lambda kv: (kv[1] * (0.75 if kv[0] in _MINOR_YAKU else 1.0), kv[1]),
-                reverse=True,
-            )
-            for yid, cnt in ranked_yaku[:4]:
-                pct = int(round(100.0 * cnt / wins))
-                if pct >= 10:
-                    top_yaku.append({"name": YAKU_CN[yid], "pct": pct})
-
-        entry = {
-            "action_idx": aidx,
-            "n_rollouts": n,
-            "win_rate": win_rate,
-            "deal_in_rate": deal_in_rate,
-            "robust_win_pts": robust_win_pts,
-            "robust_ev": robust_ev,
-            "riichi_rate": riichi_rate,
-            "call_rate": call_rate,
-            "top_yaku": top_yaku,
-            "is_fold": win_rate < 6.0 and deal_in_rate <= 12.0,
-        }
-        entry.update(static_info.get(aidx, {}))
-        out[aidx] = entry
-
-    return out
+    return _summarize_rollout_stats(ranked_options, stats, static_info, is_oya)
 
 
 def _opt_to_mjai(opt: dict, state, actor: int) -> dict:

@@ -44,6 +44,7 @@ from mortal_engine import (
     tile136_to_mjai,
 )
 from majsoul_bridge import build_majsoul_replay_spec
+import paipu_store
 from puzzle_gen import get_puzzle_bank
 from review_paipu import evaluate_all_seats, load_paipu_bytes
 
@@ -821,6 +822,20 @@ class MajsoulLoadTurnReq(BaseModel):
     wall_mode: Optional[str] = None  # override job wall_mode ("original" | "random")
     num_choices: int = 4
     difficulties: List[str] = ["konten", "konten", "konten"]
+    background: bool = False
+
+
+class SavePaipuReq(BaseModel):
+    category: str = "puzzle"  # "puzzle" | "play"
+    payload: dict
+
+
+class OpenSavedMajsoulReq(BaseModel):
+    entry_id: str
+    mode: str = "mistakes"  # "mistakes" | "puzzle" | "play"
+    pov_seat: Optional[int] = None
+    item_index: Optional[int] = None  # if single turn from seat's bads list
+    wall_mode: str = "original"
 
 
 _import_lock = threading.Lock()
@@ -952,9 +967,100 @@ def api_review_all_seats(req: ReviewPaipuReq):
         pid = _cache_paipu_game(game)
         res = evaluate_all_seats(raw_bytes, model=MortalModel.get())
         res["paipu_id"] = pid
+        try:
+            archived = paipu_store.archive_majsoul(raw_bytes, res)
+            res["archived_id"] = archived["id"]
+        except Exception as arch_exc:
+            print(f"[牌谱归档] 自动归档跳过: {arch_exc}", flush=True)
         return res
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/paipu/list")
+def api_paipu_list(category: str = "all"):
+    return {"entries": paipu_store.list_entries(category)}
+
+
+@app.post("/api/paipu/save")
+def api_paipu_save(req: SavePaipuReq):
+    try:
+        entry = paipu_store.save_dojo_snapshot(req.payload, req.category)
+        return {"ok": True, "entry": entry}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/paipu/file/{entry_id}")
+def api_paipu_file(entry_id: str):
+    try:
+        meta, raw = paipu_store.load_entry_bytes(entry_id)
+        import json as _json
+        return {"meta": meta, "payload": _json.loads(raw.decode("utf-8"))}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/paipu/{entry_id}")
+def api_paipu_delete(entry_id: str):
+    ok = paipu_store.delete_entry(entry_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到该牌谱记录")
+    return {"ok": True}
+
+
+@app.post("/api/paipu/open_majsoul")
+def api_paipu_open_majsoul(req: OpenSavedMajsoulReq):
+    try:
+        meta, raw = paipu_store.load_entry_bytes(req.entry_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    if meta.get("category") != "majsoul":
+        raise HTTPException(status_code=400, detail="该条目不是雀魂牌谱")
+    game = load_paipu_bytes(raw)
+    pid = _cache_paipu_game(game)
+
+    seats = meta.get("seats") or []
+    pov = int(req.pov_seat) if req.pov_seat is not None else int(meta.get("pov_seat", 0))
+    s_rec = next((s for s in seats if int(s.get("seat", -1)) == pov), seats[0] if seats else None)
+    if not s_rec or not s_rec.get("bads"):
+        raise HTTPException(status_code=400, detail="该视角在本场没有可导入的恶手记录")
+
+    bads = list(s_rec["bads"])
+    if req.item_index is not None:
+        idx = int(req.item_index)
+        if idx < 0 or idx >= len(bads):
+            raise HTTPException(status_code=400, detail="恶手索引越界")
+        items = [bads[idx]]
+    else:
+        items = bads
+
+    jid = uuid.uuid4().hex[:12]
+    job = {
+        "job_id": jid,
+        "paipu_id": pid,
+        "mode": req.mode if req.mode in ("puzzle", "mistakes", "play") else "mistakes",
+        "pov_seat": int(s_rec["seat"]) % 4,
+        "player_name": s_rec.get("name") or "",
+        "room": meta.get("room") or "雀魂",
+        "wall_mode": "random" if req.wall_mode == "random" else "original",
+        "items": items,
+    }
+    with _import_lock:
+        _import_jobs[jid] = job
+        while len(_import_jobs) > 30:
+            _import_jobs.popitem(last=False)
+    return {
+        "job_id": jid,
+        "mode": job["mode"],
+        "pov_seat": job["pov_seat"],
+        "player_name": job["player_name"],
+        "room": job["room"],
+        "wall_mode": job["wall_mode"],
+        "items": job["items"],
+    }
 
 
 @app.post("/api/majsoul_import_job")
@@ -1063,6 +1169,7 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
             difficulties=_normalize_diffs(req.difficulties),
             max_choices=req.num_choices,
             init_state=spec["init_state"],
+            background=req.background,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

@@ -116,6 +116,7 @@ function resetPuzzlePicks() {
 }
 
 function switchTab(tab) {
+  if (typeof closePaipuLibrary === "function") closePaipuLibrary();
   activeTab = tab;
   const isPlay = tab === "play";
   document.getElementById("playView").style.display = isPlay ? "grid" : "none";
@@ -175,8 +176,15 @@ function pollPuzzleAnalysis(puzzleId, attempt = 0) {
       if (d.status === "ready" && d.data) {
         pzData.analysis = d.data;
         pzData.analysis_status = "ready";
+        pzData.analysis_progress = null;
         if (pzRevealed) renderPuzzle();
         return;
+      }
+      if (d.status === "partial" && d.data) {
+        pzData.analysis = d.data;
+        pzData.analysis_status = "partial";
+        pzData.analysis_progress = d.progress || null;
+        if (pzRevealed) renderPuzzle();
       }
       if (d.status === "error" || d.status === "not_found") {
         pzData.analysis_status = d.status;
@@ -619,6 +627,10 @@ function renderPuzzle() {
 
     if (!analysisMap && pzData.analysis_status === "computing") {
       html += `<div class="intent-loading">⏳ Mortal 正在推演各选项预期役种与攻守数据，稍候自动显示...</div>`;
+    } else if (pzData.analysis_status === "partial") {
+      const pr = pzData.analysis_progress;
+      const prTxt = (Array.isArray(pr) && pr.length === 2) ? `${pr[0]}/${pr[1]} 盘` : "初步结果";
+      html += `<div class="intent-loading">⚡ 已展示初步推演（${prTxt}），后台正在精算补全...</div>`;
     }
     if (pzData.majsoul_meta && pzData.majsoul_meta.actual) {
       const m = pzData.majsoul_meta;
@@ -710,7 +722,7 @@ function _buildUnifiedBaseSnapshot(board, meta) {
   };
 }
 
-function exportCurrentJson() {
+function buildCurrentExportPayload() {
   const now = new Date();
   const tsDisplay = `${now.getFullYear()}-${_pad2(now.getMonth()+1)}-${_pad2(now.getDate())} ${_pad2(now.getHours())}:${_pad2(now.getMinutes())}:${_pad2(now.getSeconds())}`;
   const tsFile = `${now.getFullYear()}${_pad2(now.getMonth()+1)}${_pad2(now.getDate())}_${_pad2(now.getHours())}${_pad2(now.getMinutes())}${_pad2(now.getSeconds())}`;
@@ -719,10 +731,7 @@ function exportCurrentJson() {
   let filename = "";
 
   if (activeTab === "puzzle") {
-    if (!pzData) {
-      alert("题目尚未加载完成，请稍候再导出。");
-      return;
-    }
+    if (!pzData) return null;
     const b = pzData.board;
     const letterByAction = {};
     for (const o of pzData.options || []) letterByAction[o.action_idx] = o.letter;
@@ -790,12 +799,9 @@ function exportCurrentJson() {
         ? { letter: pickedBestObj.letter, label: pickedBestObj.label, is_best: !!pickedBestObj.is_best }
         : null;
     }
-    filename = `道场_${b.round_label}_第${pzData.turn}巡_${tsFile}.json`;
+    filename = `${tsFile}_${pzData.stage_cn || "考题"}_${b.round_label}_第${pzData.turn}巡.json`;
   } else {
-    if (!gState) {
-      alert("牌局尚未加载完成，请稍候再导出。");
-      return;
-    }
+    if (!gState) return null;
     const turnNum = gState.turn || ((gState.discards && gState.discards[0] ? gState.discards[0].length : 0) + 1);
     payload = _buildUnifiedBaseSnapshot(gState, {
       source: "实战练习",
@@ -810,8 +816,18 @@ function exportCurrentJson() {
     });
     payload.game_mode = gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场";
     payload.mortal_hint = gState.hint && gState.hint.available ? gState.hint.top : null;
-    filename = `道场_${gState.round_label}_第${turnNum}巡_${tsFile}.json`;
+    filename = `${tsFile}_${gState.round_label}_第${turnNum}巡_${gState.scores ? gState.scores[0] + "点" : "实战"}.json`;
   }
+  return { payload, filename };
+}
+
+function exportCurrentJson() {
+  const built = buildCurrentExportPayload();
+  if (!built) {
+    alert("牌局尚未加载完成，请稍候再导出。");
+    return;
+  }
+  const { payload, filename } = built;
 
   const jsonStr = JSON.stringify(payload, null, 2);
   const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
@@ -1121,6 +1137,31 @@ document.addEventListener("keydown", (e) => {
 let msJob = null;
 let msJobIdx = 0;
 let msPlayContext = null;
+let msPrewarmed = null; // { jobId, idx, numChoices, data }
+
+function prewarmNextMajsoulMistake(jobId, nextIdx, numChoices) {
+  if (!msJob || msJob.job_id !== jobId || nextIdx >= msJob.items.length) return;
+  if (msPrewarmed && msPrewarmed.jobId === jobId && msPrewarmed.idx === nextIdx && msPrewarmed.numChoices === numChoices) return;
+  fetch("/api/majsoul_load_turn", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      job_id: jobId,
+      item_index: nextIdx,
+      target_mode: "puzzle",
+      wall_mode: "original",
+      num_choices: numChoices,
+      background: true,
+    }),
+  })
+    .then(r => (r.ok ? r.json() : null))
+    .then(data => {
+      if (data && msJob && msJob.job_id === jobId) {
+        msPrewarmed = { jobId, idx: nextIdx, numChoices, data };
+      }
+    })
+    .catch(() => {});
+}
 
 function renderMajsoulQueueBar() {
   const bar = document.getElementById("msQueueBar");
@@ -1193,24 +1234,35 @@ async function loadMajsoulMistakeItem(idx) {
     optsEl.innerHTML = `<span style="grid-column:1/-1;color:#fde68a;font-size:13px;">⏳ 正在还原雀魂原局盘面并启动 Mortal-S42 推演...</span>`;
   }
   try {
-    const res = await fetch("/api/majsoul_load_turn", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        job_id: msJob.job_id,
-        item_index: idx,
-        target_mode: "puzzle",
-        wall_mode: "original",
-        num_choices: pzNumChoices,
-      }),
-    });
-    if (!res.ok) throw new Error(await res.text());
-    pzData = await res.json();
+    if (
+      msPrewarmed &&
+      msPrewarmed.jobId === msJob.job_id &&
+      msPrewarmed.idx === idx &&
+      msPrewarmed.numChoices === pzNumChoices
+    ) {
+      pzData = msPrewarmed.data;
+      msPrewarmed = null;
+    } else {
+      const res = await fetch("/api/majsoul_load_turn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          job_id: msJob.job_id,
+          item_index: idx,
+          target_mode: "puzzle",
+          wall_mode: "original",
+          num_choices: pzNumChoices,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      pzData = await res.json();
+    }
     pushPuzzleToHistory();
     renderPuzzle();
-    if (pzData.puzzle_id && pzData.analysis_status === "computing") {
+    if (pzData.puzzle_id && (pzData.analysis_status === "computing" || pzData.analysis_status === "partial")) {
       pollPuzzleAnalysis(pzData.puzzle_id);
     }
+    prewarmNextMajsoulMistake(msJob.job_id, idx + 1, pzNumChoices);
   } catch (e) {
     console.error(e);
     showToast("❌ 雀魂局面还原失败：" + (e.message || e));
@@ -1262,6 +1314,22 @@ function reloadMajsoulPlayTurn(wallMode) {
   loadMajsoulPlayTurn(msPlayContext.job_id, msPlayContext.item_index || 0, wallMode);
 }
 
+async function startMajsoulMistakeJob(job) {
+  msJob = job;
+  msJobIdx = 0;
+  msPrewarmed = null;
+  activeTab = "puzzle";
+  document.getElementById("playView").style.display = "none";
+  document.getElementById("puzzleView").style.display = "grid";
+  document.getElementById("playControls").style.display = "none";
+  document.getElementById("puzzleControls").style.display = "contents";
+  document.getElementById("tabPlay").className = "tab-btn";
+  document.getElementById("tabPuzzle").className = "tab-btn active pz";
+  renderPuzzleStats();
+  requestAnimationFrame(rescaleAllTableStages);
+  await loadMajsoulMistakeItem(0);
+}
+
 async function initMajsoulImportFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const jobId = params.get("import_job");
@@ -1275,19 +1343,7 @@ async function initMajsoulImportFromUrl() {
       await loadMajsoulPlayTurn(job.job_id, 0, job.wall_mode || "original");
       return true;
     }
-    msJob = job;
-    msJobIdx = 0;
-    // Switch to puzzle tab without triggering a random puzzle fetch
-    activeTab = "puzzle";
-    document.getElementById("playView").style.display = "none";
-    document.getElementById("puzzleView").style.display = "grid";
-    document.getElementById("playControls").style.display = "none";
-    document.getElementById("puzzleControls").style.display = "contents";
-    document.getElementById("tabPlay").className = "tab-btn";
-    document.getElementById("tabPuzzle").className = "tab-btn active pz";
-    renderPuzzleStats();
-    requestAnimationFrame(rescaleAllTableStages);
-    await loadMajsoulMistakeItem(0);
+    await startMajsoulMistakeJob(job);
     return true;
   } catch (e) {
     console.error(e);

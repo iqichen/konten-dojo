@@ -12,6 +12,7 @@ weights/*.pt
 weights/*.onnx
 
 # Local paipu, scorecards & temporary files
+replays/
 牌谱/
 对局文件/
 难题/
