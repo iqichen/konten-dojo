@@ -401,7 +401,8 @@
   }
   .center-info {
     position: absolute;
-    inset: clamp(34px, 5.4cqh, 46px) clamp(44px, 5.2cqw, 58px);
+    inset: clamp(35px, 5.5cqh, 45px) clamp(40px, 5.0cqw, 56px);
+    padding: 2px 4px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -410,24 +411,25 @@
     background: rgba(16, 48, 38, 0.54);
     border-radius: 10px;
     border: 1px solid rgba(255,255,255,0.08);
+    overflow: hidden;
   }
-  .round-title { font-size: clamp(19px, 2.5cqw, 29px); font-weight: 900; color: #fde68a; letter-spacing: 1px; line-height: 1.1; }
-  .round-meta { font-size: clamp(11px, 1.25cqw, 14.5px); color: #a7d5c5; margin-top: 3px; font-weight: 700; }
+  .round-title { font-size: clamp(14px, min(2.2cqw, 3.1cqh), 26px); font-weight: 900; color: #fde68a; letter-spacing: 0.8px; line-height: 1.08; }
+  .round-meta { font-size: clamp(10px, min(1.15cqw, 1.55cqh), 13.5px); color: #a7d5c5; margin-top: 2px; font-weight: 700; line-height: 1.15; }
   .sticks-row {
-    display: flex; gap: 12px; margin-top: 5px;
-    font-size: clamp(11px, 1.15cqw, 13.5px); color: #cbd5e1;
-    align-items: center; font-weight: 700;
+    display: flex; gap: clamp(6px, 1cqw, 12px); margin-top: 3px;
+    font-size: clamp(10px, min(1.1cqw, 1.45cqh), 13px); color: #cbd5e1;
+    align-items: center; font-weight: 700; line-height: 1.1;
   }
   .stick-1000 {
-    display: inline-block; width: 26px; height: 6px; background: #f8fafc; border-radius: 2px;
+    display: inline-block; width: clamp(18px, 2.2cqw, 25px); height: 5px; background: #f8fafc; border-radius: 2px;
     position: relative; vertical-align: 1px; margin-right: 4px; border: 0.5px solid #94a3b8;
   }
   .stick-1000::after {
     content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
-    width: 4.5px; height: 4.5px; border-radius: 50%; background: #ef4444;
+    width: 4px; height: 4px; border-radius: 50%; background: #ef4444;
   }
   .stick-100 {
-    display: inline-block; width: 24px; height: 6px; background: #f8fafc; border-radius: 2px;
+    display: inline-block; width: clamp(16px, 2cqw, 23px); height: 5px; background: #f8fafc; border-radius: 2px;
     position: relative; vertical-align: 1px; margin-right: 4px; border: 0.5px solid #94a3b8;
     background-image: radial-gradient(#1e293b 1px, transparent 1px);
     background-size: 4px 4px;
@@ -467,8 +469,8 @@
     content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
     width: 5px; height: 5px; border-radius: 50%; background: #ef4444;
   }
-  .riichi-bar.on-bottom { bottom: clamp(27px, 4.0cqh, 34px); left: 50%; transform: translateX(-50%); }
-  .riichi-bar.on-top    { top: clamp(27px, 4.0cqh, 34px); left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-bottom { bottom: clamp(25px, 3.8cqh, 32px); left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-top    { top: clamp(25px, 3.8cqh, 32px); left: 50%; transform: translateX(-50%); }
   .riichi-bar.on-right  { right: 2px; top: 50%; transform: translateY(-50%) rotate(-90deg); }
   .riichi-bar.on-left   { left: 2px; top: 50%; transform: translateY(-50%) rotate(90deg); }
 
