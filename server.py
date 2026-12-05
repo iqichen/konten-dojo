@@ -1,4 +1,5 @@
 import base64
+from collections import OrderedDict
 import logging
 import os
 import random
@@ -6,6 +7,7 @@ import socket
 import sys
 import threading
 import time
+import uuid
 import webbrowser
 from typing import Dict, List, Optional
 
@@ -41,8 +43,9 @@ from mortal_engine import (
     riichienv_action_to_mortal_idx,
     tile136_to_mjai,
 )
+from majsoul_bridge import build_majsoul_replay_spec
 from puzzle_gen import get_puzzle_bank
-from review_paipu import evaluate_all_seats
+from review_paipu import evaluate_all_seats, load_paipu_bytes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -801,6 +804,52 @@ class ReviewPaipuReq(BaseModel):
     content_b64: str
 
 
+class MajsoulImportJobReq(BaseModel):
+    paipu_id: Optional[str] = None
+    content_b64: Optional[str] = None
+    mode: str = "puzzle"  # "puzzle" | "mistakes" | "play"
+    pov_seat: int = 0
+    player_name: str = ""
+    wall_mode: str = "original"  # "original" | "random"
+    items: List[dict] = []
+
+
+class MajsoulLoadTurnReq(BaseModel):
+    job_id: str
+    item_index: int = 0
+    target_mode: str = "puzzle"  # "puzzle" | "play"
+    wall_mode: Optional[str] = None  # override job wall_mode ("original" | "random")
+    num_choices: int = 4
+    difficulties: List[str] = ["konten", "konten", "konten"]
+
+
+_import_lock = threading.Lock()
+_paipu_cache: "OrderedDict[str, dict]" = OrderedDict()
+_import_jobs: "OrderedDict[str, dict]" = OrderedDict()
+
+
+def _cache_paipu_game(game: dict) -> str:
+    pid = uuid.uuid4().hex[:12]
+    with _import_lock:
+        _paipu_cache[pid] = game
+        while len(_paipu_cache) > 20:
+            _paipu_cache.popitem(last=False)
+    return pid
+
+
+def _get_cached_paipu(paipu_id: Optional[str], content_b64: Optional[str]) -> tuple:
+    with _import_lock:
+        if paipu_id and paipu_id in _paipu_cache:
+            _paipu_cache.move_to_end(paipu_id)
+            return paipu_id, _paipu_cache[paipu_id]
+    if content_b64:
+        raw_bytes = base64.b64decode(content_b64)
+        game = load_paipu_bytes(raw_bytes)
+        pid = _cache_paipu_game(game)
+        return pid, game
+    raise HTTPException(status_code=404, detail="牌谱缓存已过期，请在雀魂页面重新点开该牌谱后再导入")
+
+
 @app.get("/")
 def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
@@ -899,9 +948,126 @@ def api_import_as_puzzle(req: ImportGameReq):
 def api_review_all_seats(req: ReviewPaipuReq):
     try:
         raw_bytes = base64.b64decode(req.content_b64)
-        return evaluate_all_seats(raw_bytes, model=MortalModel.get())
+        game = load_paipu_bytes(raw_bytes)
+        pid = _cache_paipu_game(game)
+        res = evaluate_all_seats(raw_bytes, model=MortalModel.get())
+        res["paipu_id"] = pid
+        return res
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/majsoul_import_job")
+def api_majsoul_import_job(req: MajsoulImportJobReq):
+    if not req.items:
+        raise HTTPException(status_code=400, detail="没有可导入的对局巡目")
+    pid, game = _get_cached_paipu(req.paipu_id, req.content_b64)
+    jid = uuid.uuid4().hex[:12]
+    job = {
+        "job_id": jid,
+        "paipu_id": pid,
+        "mode": req.mode if req.mode in ("puzzle", "mistakes", "play") else "puzzle",
+        "pov_seat": int(req.pov_seat) % 4,
+        "player_name": req.player_name or "",
+        "room": game.get("room") or "雀魂",
+        "wall_mode": "random" if req.wall_mode == "random" else "original",
+        "items": list(req.items),
+    }
+    with _import_lock:
+        _import_jobs[jid] = job
+        while len(_import_jobs) > 30:
+            _import_jobs.popitem(last=False)
+    return {
+        "job_id": jid,
+        "url": f"http://127.0.0.1:8765/?import_job={jid}",
+        "count": len(job["items"]),
+    }
+
+
+@app.get("/api/majsoul_import_job/{job_id}")
+def api_get_majsoul_import_job(job_id: str):
+    with _import_lock:
+        job = _import_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="导入任务不存在或已过期，请从雀魂复盘面板重新点击导入")
+    return {
+        "job_id": job["job_id"],
+        "mode": job["mode"],
+        "pov_seat": job["pov_seat"],
+        "player_name": job["player_name"],
+        "room": job["room"],
+        "wall_mode": job["wall_mode"],
+        "items": job["items"],
+    }
+
+
+@app.post("/api/majsoul_load_turn")
+def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
+    global _session
+    with _import_lock:
+        job = _import_jobs.get(req.job_id)
+        game = _paipu_cache.get(job["paipu_id"]) if job else None
+    if not job or not game:
+        raise HTTPException(status_code=404, detail="导入任务或牌谱缓存已过期，请从雀魂重新点开导入")
+    items = job["items"]
+    idx = int(req.item_index)
+    if idx < 0 or idx >= len(items):
+        raise HTTPException(status_code=400, detail="错题索引越界")
+    it = items[idx]
+    w_mode = req.wall_mode if req.wall_mode in ("original", "random") else job["wall_mode"]
+    try:
+        spec = build_majsoul_replay_spec(
+            game,
+            round_idx=int(it["round_idx"]),
+            ev_idx=int(it["ev_idx"]),
+            pov_seat=int(job["pov_seat"]),
+            wall_mode=w_mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    meta = {
+        "job_id": job["job_id"],
+        "item_index": idx,
+        "total_items": len(items),
+        "room": job["room"],
+        "player_name": job["player_name"],
+        "wall_mode": w_mode,
+        "label": it.get("label") or spec["meta"].get("round_label") or "",
+        "turn": it.get("turn"),
+        "actual": it.get("actual"),
+        "best": it.get("best"),
+        "q_loss": it.get("q_loss"),
+    }
+
+    if req.target_mode == "play":
+        sess = GameSession(
+            spec["game_mode"],
+            _normalize_diffs(req.difficulties),
+            True,
+            seed=spec["seed"],
+            human_seat=spec["pov_seat"],
+            init_state=spec["init_state"],
+        )
+        state = sess.replay_from_steps(spec["steps"])
+        _session = sess
+        state["majsoul_meta"] = meta
+        return state
+
+    try:
+        pz = get_puzzle_bank().build_puzzle_from_replay(
+            seed=spec["seed"],
+            game_mode=spec["game_mode"],
+            pov_seat=spec["pov_seat"],
+            steps=spec["steps"],
+            difficulties=_normalize_diffs(req.difficulties),
+            max_choices=req.num_choices,
+            init_state=spec["init_state"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    pz["majsoul_meta"] = meta
+    return pz
 
 
 class _QuietPollFilter(logging.Filter):

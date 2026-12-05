@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      1.6
+// @version      1.7
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -23,7 +23,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '1.6';
+  const VERSION = '1.7';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -1166,11 +1166,27 @@
           display: flex; flex-direction: column; gap: 4px;
         }
         .bm-row {
-          display: flex; align-items: center; gap: 7px;
+          display: flex; align-items: center; gap: 6px;
           font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums;
           padding: 3px 5px; border-radius: 5px;
           background: rgba(255,255,255,0.025);
         }
+        .bm-btns { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+        .bm-btn {
+          border: 1px solid rgba(255,255,255,0.16); border-radius: 4px;
+          padding: 1px 5px; font-size: 10.5px; font-weight: 600; cursor: pointer;
+          background: rgba(15, 36, 30, 0.9); color: #e2e8f0; line-height: 1.4;
+          transition: background 0.12s, border-color 0.12s;
+        }
+        .bm-btn.pz { border-color: rgba(245,197,66,0.42); color: #fde68a; }
+        .bm-btn.pz:hover { background: rgba(180,83,9,0.55); }
+        .bm-btn.play { border-color: rgba(52,211,153,0.42); color: #a7f3d0; }
+        .bm-btn.play:hover { background: rgba(22,101,52,0.55); }
+        .hdr-btn.mistake {
+          border-color: rgba(245,197,66,0.48); color: #fde68a;
+          background: rgba(180,83,9,0.28);
+        }
+        .hdr-btn.mistake:hover { background: rgba(180,83,9,0.55); }
         .bm-turn { color: #8fb8aa; font-weight: 700; width: 38px; flex-shrink: 0; }
         .bm-act { display: inline-flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
         .bm-arrow { color: #64748b; font-weight: 700; }
@@ -1369,6 +1385,7 @@
             <span class="drawer-title">📊 详细复盘</span>
             <span class="drawer-sub" id="qh-drawer-sub"></span>
             <span class="hdr-spacer"></span>
+            <button class="hdr-btn mistake" id="qh-drawer-mistakes" style="display:none;" title="将本场该玩家所有恶手导入魂天道场「一念之间」错题本">⚡ 错题本</button>
             <button class="hdr-btn" id="qh-drawer-expand-all" title="展开/收起全部有恶手的局">全展开</button>
             <button class="hdr-btn" id="qh-drawer-close" title="关闭详细复盘">✕</button>
           </div>
@@ -1428,6 +1445,7 @@
       drawer: $('qh-drawer'),
       drawerSub: $('qh-drawer-sub'),
       drawerTabs: $('qh-drawer-tabs'),
+      drawerMistakes: $('qh-drawer-mistakes'),
       drawerExpandAll: $('qh-drawer-expand-all'),
       drawerClose: $('qh-drawer-close'),
       drawerBody: $('qh-drawer-body'),
@@ -1493,6 +1511,72 @@
       state.activeReviewSeat = null;
       renderUi();
     });
+    const sendToDojo = async (rep, scoreData, seatData, mode, items, wallMode = 'original') => {
+      if (!rep || !seatData || !items || !items.length) return;
+      showToast(mode === 'play' ? '🀄 正在发送到道场准备原牌山重打...' : '⚡ 正在发送到魂天道场...');
+      const payload = {
+        paipu_id: (scoreData && scoreData.paipu_id) || null,
+        content_b64: (scoreData && scoreData.paipu_id) ? null : utf8ToBase64(JSON.stringify(rep)),
+        mode,
+        pov_seat: seatData.seat,
+        player_name: seatData.name || '',
+        wall_mode: wallMode,
+        items,
+      };
+      try {
+        let res;
+        try {
+          res = await gmPostJson(`${DOJO_URL}/api/majsoul_import_job`, payload);
+        } catch (err) {
+          // If cached paipu_id expired after server restart, retry once with full content_b64
+          if (payload.paipu_id) {
+            payload.paipu_id = null;
+            payload.content_b64 = utf8ToBase64(JSON.stringify(rep));
+            res = await gmPostJson(`${DOJO_URL}/api/majsoul_import_job`, payload);
+          } else {
+            throw err;
+          }
+        }
+        if (res && res.url) {
+          window.open(res.url, '_blank');
+          showToast(mode === 'mistakes' ? `⚡ 已导入 ${items.length} 道错题到魂天道场！` : '✅ 已在魂天道场打开该局面！');
+        }
+      } catch (e) {
+        console.error('[konten-dojo] sendToDojo failed:', e);
+        showToast('❌ 导入道场失败，请确认本地魂天道场已启动', true);
+      }
+    };
+    uiRefs.sendToDojo = sendToDojo;
+
+    uiRefs.drawerMistakes.addEventListener('click', () => {
+      const uuid = state.activeReviewUuid;
+      const rep = uuid ? state.replays.get(uuid) : null;
+      const scoreRec = uuid ? state.aiScores.get(uuid) : null;
+      const seatData = getPovSeatData(rep, scoreRec && scoreRec.data);
+      const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
+      const items = [];
+      for (const r of rounds) {
+        for (const b of (r.bad_moves || [])) {
+          if (typeof b.ev_idx === 'number') {
+            items.push({
+              round_idx: typeof b.round_idx === 'number' ? b.round_idx : r.idx,
+              ev_idx: b.ev_idx,
+              label: r.label,
+              turn: b.turn,
+              actual: b.actual_label || b.actual || '',
+              best: b.best_label || b.best || '',
+              q_loss: b.q_loss,
+            });
+          }
+        }
+      }
+      if (!items.length) {
+        showToast('本场没有可导入的恶手记录（若刚更新请刷新或重开本地道场）', true);
+        return;
+      }
+      sendToDojo(rep, scoreRec && scoreRec.data, seatData, 'mistakes', items, 'original');
+    });
+
     uiRefs.drawerExpandAll.addEventListener('click', () => {
       const uuid = state.activeReviewUuid;
       const rep = uuid ? state.replays.get(uuid) : null;
@@ -1721,6 +1805,7 @@
       uiRefs.drawerSub.textContent = '';
       uiRefs.drawerTabs.className = 'drawer-tabs';
       uiRefs.drawerTabs.innerHTML = '';
+      uiRefs.drawerMistakes.style.display = 'none';
       uiRefs.drawerExpandAll.style.display = 'none';
       uiRefs.drawerBody.innerHTML = `<div class="drawer-state">⏳ 正在等待 Mortal-S42 评分完成...</div>`;
       return;
@@ -1731,6 +1816,7 @@
       uiRefs.drawerSub.textContent = '';
       uiRefs.drawerTabs.className = 'drawer-tabs';
       uiRefs.drawerTabs.innerHTML = '';
+      uiRefs.drawerMistakes.style.display = 'none';
       uiRefs.drawerExpandAll.style.display = 'none';
       uiRefs.drawerBody.innerHTML = `<div class="drawer-state">⚠ 暂无逐局复盘数据，请重启本地魂天道场后重试</div>`;
       return;
@@ -1758,7 +1844,10 @@
       });
     });
     const badRoundIdxs = rounds.filter((r) => r.bad_moves && r.bad_moves.length > 0).map((r) => r.idx);
+    const totalImportableBads = rounds.reduce((acc, r) => acc + (r.bad_moves || []).filter((b) => typeof b.ev_idx === 'number').length, 0);
     const allOpen = badRoundIdxs.length > 0 && badRoundIdxs.every((i) => state.expandedDetailRounds.has(i));
+    uiRefs.drawerMistakes.style.display = totalImportableBads > 0 ? 'inline-flex' : 'none';
+    uiRefs.drawerMistakes.textContent = `⚡ 错题本(${totalImportableBads})`;
     uiRefs.drawerExpandAll.style.display = badRoundIdxs.length > 0 ? 'inline-flex' : 'none';
     uiRefs.drawerExpandAll.textContent = allOpen ? '全收起' : '全展开';
 
@@ -1790,7 +1879,15 @@
 
       let badsHtml = '';
       if (isOpen) {
-        const bmRows = bads.map((b) => `<div class="bm-row">
+        const bmRows = bads.map((b, bi) => {
+          const canImport = typeof b.ev_idx === 'number';
+          const btnsHtml = canImport
+            ? `<span class="bm-btns">
+                <button class="bm-btn pz" data-bm-act="puzzle" data-rd="${r.idx}" data-bi="${bi}" title="导入到魂天道场「一念之间」重练此巡">🎯 刷题</button>
+                <button class="bm-btn play" data-bm-act="play" data-rd="${r.idx}" data-bi="${bi}" title="导入到魂天道场「实战练习」原牌山重打此巡">🀄 重打</button>
+              </span>`
+            : '';
+          return `<div class="bm-row">
             <span class="bm-turn">${b.turn}巡</span>
             <span class="bm-act">
               <span>实打</span>${renderActionPill(b.actual_idx)}
@@ -1798,7 +1895,9 @@
               <span>AI</span>${renderActionPill(b.best_idx)}
             </span>
             <span class="bm-q">-${Number(b.q_loss).toFixed(2)}</span>
-          </div>`).join('');
+            ${btnsHtml}
+          </div>`;
+        }).join('');
         badsHtml = `<div class="rd-bads">${bmRows}</div>`;
       }
 
@@ -1831,6 +1930,27 @@
         if (state.expandedDetailRounds.has(idx)) state.expandedDetailRounds.delete(idx);
         else state.expandedDetailRounds.add(idx);
         renderReviewDrawer();
+      });
+    });
+
+    uiRefs.drawerBody.querySelectorAll('.bm-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const mode = btn.getAttribute('data-bm-act') === 'play' ? 'play' : 'puzzle';
+        const rdIdx = Number(btn.getAttribute('data-rd'));
+        const bi = Number(btn.getAttribute('data-bi'));
+        const rd = rounds.find((x) => x.idx === rdIdx);
+        const b = rd && rd.bad_moves ? rd.bad_moves[bi] : null;
+        if (!b || typeof b.ev_idx !== 'number') return;
+        uiRefs.sendToDojo(rep, scoreRec && scoreRec.data, seatData, mode, [{
+          round_idx: typeof b.round_idx === 'number' ? b.round_idx : rd.idx,
+          ev_idx: b.ev_idx,
+          label: rd.label,
+          turn: b.turn,
+          actual: b.actual_label || b.actual || '',
+          best: b.best_label || b.best || '',
+          q_loss: b.q_loss,
+        }], 'original');
       });
     });
   }

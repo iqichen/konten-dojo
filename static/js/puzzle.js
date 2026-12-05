@@ -135,6 +135,7 @@ function setPuzzleStage(st) {
   pzStage = st;
   const sel = document.getElementById("pzScenarioSel");
   if (sel && sel.value !== st) sel.value = st;
+  if (msJob) exitMajsoulQueue(true);
   loadPuzzle(true);
 }
 
@@ -144,6 +145,10 @@ function setPuzzleChoices(n) {
     b.className = "seg-btn" + (parseInt(b.dataset.n, 10) === n ? " active" : "");
   });
   renderPuzzleStats();
+  if (msJob) {
+    loadMajsoulMistakeItem(msJobIdx);
+    return;
+  }
   loadPuzzle(true);
 }
 
@@ -236,6 +241,14 @@ function prevPuzzle() {
 
 async function loadPuzzle(forceNew = false) {
   if (pzLoading) return;
+  if (msJob && !forceNew) {
+    if (msJobIdx + 1 < msJob.items.length) {
+      await loadMajsoulMistakeItem(msJobIdx + 1);
+      return;
+    }
+    showToast("🎉 本场雀魂错题已全部刷完！已切回常规「一念之间」");
+    exitMajsoulQueue(true);
+  }
   syncCurrentPuzzleHistory();
   if (!forceNew && pzHistIdx >= 0 && pzHistIdx < pzHistory.length - 1) {
     restorePuzzleFromHistory(pzHistIdx + 1);
@@ -607,8 +620,15 @@ function renderPuzzle() {
     if (!analysisMap && pzData.analysis_status === "computing") {
       html += `<div class="intent-loading">⏳ Mortal 正在推演各选项预期役种与攻守数据，稍候自动显示...</div>`;
     }
+    if (pzData.majsoul_meta && pzData.majsoul_meta.actual) {
+      const m = pzData.majsoul_meta;
+      const qTxt = (typeof m.q_loss === "number") ? `（Q 损失 ${m.q_loss.toFixed(2)}）` : "";
+      const note = `<div class="ms-origin-note">📌 雀魂原局（${m.label || ""} 第${m.turn || "?"}巡）你当时选了：<b>${m.actual}</b>${qTxt}</div>`;
+      html = note + html;
+    }
     ansEl.innerHTML = html;
   }
+  renderMajsoulQueueBar();
   const takeOverBtn = document.getElementById("takeOverPzBtn");
   if (takeOverBtn) takeOverBtn.disabled = !(pzData && pzData.replay);
   const prevBtn = document.getElementById("prevPzBtn");
@@ -1097,6 +1117,185 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+/* ===== Majsoul One-Click Import (Play 1: Mistake Queue, Play 2: Original/Random Wall Takeover) ===== */
+let msJob = null;
+let msJobIdx = 0;
+let msPlayContext = null;
+
+function renderMajsoulQueueBar() {
+  const bar = document.getElementById("msQueueBar");
+  if (!bar) return;
+  if (!msJob || !msJob.items || !msJob.items.length) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
+  const it = msJob.items[msJobIdx] || {};
+  const total = msJob.items.length;
+  const tag = total > 1
+    ? `🀄 雀魂错题 ${msJobIdx + 1}/${total} · ${it.label || ""} 第${it.turn || "?"}巡`
+    : `🀄 雀魂复刻 · ${it.label || ""} 第${it.turn || "?"}巡`;
+  bar.style.display = "flex";
+  bar.innerHTML = `
+    <span class="ms-queue-title" title="${tag}">${tag}</span>
+    <span class="ms-queue-btns">
+      ${total > 1 ? `<button class="ms-q-btn" onclick="loadMajsoulMistakeItem(${msJobIdx - 1})" ${msJobIdx <= 0 || pzLoading ? "disabled" : ""}>◀</button>` : ""}
+      ${total > 1 ? `<button class="ms-q-btn" onclick="loadMajsoulMistakeItem(${msJobIdx + 1})" ${msJobIdx >= total - 1 || pzLoading ? "disabled" : ""}>▶</button>` : ""}
+      <button class="ms-q-btn" onclick="exitMajsoulQueue()">退出</button>
+    </span>`;
+}
+
+function exitMajsoulQueue(silent = false) {
+  msJob = null;
+  msJobIdx = 0;
+  renderMajsoulQueueBar();
+  if (!silent) {
+    showToast("已退出雀魂错题本，回到常规「一念之间」");
+    loadPuzzle(true);
+  }
+}
+
+function renderMajsoulPlayBar() {
+  const bar = document.getElementById("msPlayBar");
+  if (!bar) return;
+  if (!msPlayContext) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
+  const m = msPlayContext;
+  const modeTag = m.wall_mode === "random" ? "随机新牌山" : "原牌山";
+  bar.style.display = "inline-flex";
+  bar.innerHTML = `
+    <span>🀄 雀魂·${m.label || ""} 第${m.turn || "?"}巡（${modeTag}）</span>
+    <button class="ms-q-btn" onclick="reloadMajsoulPlayTurn('original')" title="用雀魂原牌山重新从这一巡开打">♻️ 原牌山</button>
+    <button class="ms-q-btn" onclick="reloadMajsoulPlayTurn('random')" title="保留已出现牌，洗混剩余未知牌山重打本巡">🔀 新牌山</button>
+  `;
+}
+
+function clearMajsoulPlayBar() {
+  msPlayContext = null;
+  renderMajsoulPlayBar();
+}
+
+async function loadMajsoulMistakeItem(idx) {
+  if (!msJob || !msJob.items || idx < 0 || idx >= msJob.items.length || pzLoading) return;
+  msJobIdx = idx;
+  stopPuzzlePoll();
+  pzLoading = true;
+  resetPuzzlePicks();
+  renderMajsoulQueueBar();
+  const btn = document.getElementById("genPuzzleBtn");
+  if (btn) { btn.textContent = "⏳ 还原中..."; btn.disabled = true; }
+  const optsEl = document.getElementById("pzOptions");
+  if (optsEl) {
+    optsEl.className = "pz-options";
+    optsEl.innerHTML = `<span style="grid-column:1/-1;color:#fde68a;font-size:13px;">⏳ 正在还原雀魂原局盘面并启动 Mortal-S42 推演...</span>`;
+  }
+  try {
+    const res = await fetch("/api/majsoul_load_turn", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        job_id: msJob.job_id,
+        item_index: idx,
+        target_mode: "puzzle",
+        wall_mode: "original",
+        num_choices: pzNumChoices,
+      }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    pzData = await res.json();
+    pushPuzzleToHistory();
+    renderPuzzle();
+    if (pzData.puzzle_id && pzData.analysis_status === "computing") {
+      pollPuzzleAnalysis(pzData.puzzle_id);
+    }
+  } catch (e) {
+    console.error(e);
+    showToast("❌ 雀魂局面还原失败：" + (e.message || e));
+  } finally {
+    pzLoading = false;
+    if (btn) {
+      btn.textContent = (msJob && msJobIdx + 1 < msJob.items.length) ? "🎲 下一错题" : "🎲 下一题";
+      btn.disabled = false;
+    }
+    renderMajsoulQueueBar();
+  }
+}
+
+async function loadMajsoulPlayTurn(jobId, itemIndex, wallMode = "original") {
+  clearBotTimer();
+  const diffs = [
+    document.getElementById("diff1").value || "konten",
+    document.getElementById("diff2").value || "konten",
+    document.getElementById("diff3").value || "konten",
+  ];
+  showToast(wallMode === "random" ? "🔀 正在洗混剩余牌山并还原雀魂局面..." : "🀄 正在以原牌山还原雀魂局面...");
+  try {
+    const res = await fetch("/api/majsoul_load_turn", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        job_id: jobId,
+        item_index: itemIndex,
+        target_mode: "play",
+        wall_mode: wallMode,
+        difficulties: diffs,
+      }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    gState = await res.json();
+    msPlayContext = gState.majsoul_meta || { job_id: jobId, item_index: itemIndex, wall_mode: wallMode };
+    switchTab("play");
+    renderMajsoulPlayBar();
+    await afterStateUpdate();
+    showToast(`🀄 已接管雀魂 ${msPlayContext.label || ""} 第${msPlayContext.turn || "?"}巡（${wallMode === "random" ? "随机新牌山" : "原牌山"}）`);
+  } catch (e) {
+    console.error(e);
+    showToast("❌ 雀魂接管失败：" + (e.message || e));
+  }
+}
+
+function reloadMajsoulPlayTurn(wallMode) {
+  if (!msPlayContext) return;
+  loadMajsoulPlayTurn(msPlayContext.job_id, msPlayContext.item_index || 0, wallMode);
+}
+
+async function initMajsoulImportFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const jobId = params.get("import_job");
+  if (!jobId) return false;
+  try {
+    window.history.replaceState({}, "", window.location.pathname);
+    const res = await fetch(`/api/majsoul_import_job/${encodeURIComponent(jobId)}`);
+    if (!res.ok) throw new Error(await res.text());
+    const job = await res.json();
+    if (job.mode === "play") {
+      await loadMajsoulPlayTurn(job.job_id, 0, job.wall_mode || "original");
+      return true;
+    }
+    msJob = job;
+    msJobIdx = 0;
+    // Switch to puzzle tab without triggering a random puzzle fetch
+    activeTab = "puzzle";
+    document.getElementById("playView").style.display = "none";
+    document.getElementById("puzzleView").style.display = "grid";
+    document.getElementById("playControls").style.display = "none";
+    document.getElementById("puzzleControls").style.display = "contents";
+    document.getElementById("tabPlay").className = "tab-btn";
+    document.getElementById("tabPuzzle").className = "tab-btn active pz";
+    renderPuzzleStats();
+    requestAnimationFrame(rescaleAllTableStages);
+    await loadMajsoulMistakeItem(0);
+    return true;
+  } catch (e) {
+    console.error(e);
+    showToast("❌ 雀魂导入任务已过期或无效：" + (e.message || e));
+    return false;
+  }
+}
+
 mountTableStage("playTableWrap", "");
 mountTableStage("pzTableWrap", "pz");
 initTableStageScaler();
@@ -1104,5 +1303,10 @@ initTileBack();
 initSelectors();
 initHandHoverHighlight("humanHand", "playView");
 initHandHoverHighlight("pzHumanHand", "puzzleView");
-fetchState();
-switchTab("puzzle");
+(async () => {
+  const handled = await initMajsoulImportFromUrl();
+  if (!handled) {
+    fetchState();
+    switchTab("puzzle");
+  }
+})();

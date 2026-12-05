@@ -157,11 +157,17 @@ def _convert_majsoul(data: dict) -> dict:
         if 0 <= s < 4:
             final_scores[s] = int(fr.get("partPoint1", 25000))
 
+    paishan_list = [
+        (a.get("data") or {}).get("paishan", "")
+        for a in (data.get("actions") or [])
+        if a.get("type") == "RecordNewRound"
+    ]
     rounds_out = []
     for rd in data.get("rounds") or []:
         ridx = int(rd.get("index", 0))
         if ridx == 0:
             continue
+        ps_str = rd.get("paishan") or (paishan_list[len(rounds_out)] if len(rounds_out) < len(paishan_list) else "")
         chang = int(rd.get("chang", 0))
         ju = int(rd.get("ju", 0))
         ben = int(rd.get("ben", 0))
@@ -321,6 +327,11 @@ def _convert_majsoul(data: dict) -> dict:
             "ura_markers": ura_markers,
             "deltas": deltas,
             "hora_info": hora_info,
+            "paishan": ps_str,
+            "round_wind": chang,
+            "oya": oya,
+            "honba": ben,
+            "kyotaku": liqibang,
             "events": mjai_evs,
         })
 
@@ -812,6 +823,8 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
                 if actor == pov:
                     d = _eval_decision(model, state, pov, 37, turn, "reach")
                     if d:
+                        d["ev_idx"] = idx_e
+                        d["round_idx"] = rd["idx"]
                         decs.append(d)
                     state.update_events([ev_json], encode_last=True)
                 else:
@@ -822,6 +835,8 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
                 if actor == pov:
                     d = _eval_decision(model, state, pov, mjai_to_idx37(pai), turn, "dahai")
                     if d:
+                        d["ev_idx"] = idx_e
+                        d["round_idx"] = rd["idx"]
                         decs.append(d)
                     if pai in pov_hand:
                         pov_hand.remove(pai)
@@ -845,6 +860,8 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
                         if react_idx != 43:
                             d = _eval_decision(model, state, pov, react_idx, max(1, turn), "call")
                             if d:
+                                d["ev_idx"] = idx_e + 1
+                                d["round_idx"] = rd["idx"]
                                 decs.append(d)
 
             elif et in ("chi", "pon", "daiminkan"):
@@ -867,6 +884,8 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
                 if actor == pov:
                     d = _eval_decision(model, state, pov, 42, turn, "kan")
                     if d:
+                        d["ev_idx"] = idx_e
+                        d["round_idx"] = rd["idx"]
                         decs.append(d)
                     skip_next_tsumo_turn = True
                     if et == "kakan" and ev.get("pai") in pov_hand:

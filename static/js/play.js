@@ -443,6 +443,7 @@ async function undoPlayMove() {
 
 async function startNewGame() {
   clearBotTimer();
+  if (typeof clearMajsoulPlayBar === "function") clearMajsoulPlayBar();
   const mode = document.getElementById("modeSel").value;
   const diffs = [
     document.getElementById("diff1").value,
