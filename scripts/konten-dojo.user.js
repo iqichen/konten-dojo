@@ -988,14 +988,42 @@
           overflow: hidden;
         }
         .shell.collapsed {
-          width: auto !important; height: auto !important; min-width: 0; min-height: 0;
-          border-radius: 999px;
+          width: 38px !important; height: 38px !important; min-width: 0; min-height: 0;
+          border-radius: 10px; overflow: visible;
+          opacity: 0.8; transition: opacity 0.15s, transform 0.15s, box-shadow 0.15s;
+        }
+        .shell.collapsed:hover {
+          opacity: 1; transform: scale(1.04);
+          box-shadow: 0 8px 24px rgba(0,0,0,0.65), 0 0 0 1px rgba(245, 197, 66, 0.55);
         }
         .shell.expanded {
           width: 436px; height: 418px;
           min-width: 380px; min-height: 220px; max-width: 92vw; max-height: 92vh;
         }
         .shell.collapsed .rz { display: none; }
+        .shell.collapsed .hdr {
+          width: 100%; height: 100%; padding: 0; gap: 0;
+          justify-content: center; border-radius: 10px;
+          cursor: pointer; background: transparent;
+        }
+        .shell.collapsed .brand-emblem { width: 21px; height: 24px; }
+        .shell.collapsed .hdr-title-text,
+        .shell.collapsed .hdr-ver,
+        .shell.collapsed .hdr-cnt,
+        .shell.collapsed .hdr-spacer,
+        .shell.collapsed .hdr-btn { display: none !important; }
+        .shell.collapsed .dot {
+          position: absolute; bottom: 3px; right: 3px;
+          width: 7px; height: 7px; border: 1.5px solid #0a1c16;
+        }
+        .mini-badge {
+          display: none; position: absolute; top: -5px; right: -5px;
+          min-width: 16px; height: 16px; padding: 0 4px;
+          border-radius: 999px; background: #d97706; color: #fffbeb;
+          border: 1.5px solid #0a1c16; font-size: 10px; font-weight: 800;
+          line-height: 13px; text-align: center; pointer-events: none;
+        }
+        .shell.collapsed .mini-badge.show { display: inline-block; }
 
         .drawer {
           display: none;
@@ -1359,15 +1387,15 @@
                 <rect x="4" y="3.5" width="18" height="20.5" rx="3" stroke="#f5c542" stroke-opacity="0.28" stroke-width="0.8"/>
                 <path d="M7.5 8.2H18.5M8.7 13.8H17.3M6.8 19.6H19.2M13 8.2V19.6" stroke="url(#kdGold)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              <span>魂天道场</span>
+              <span class="hdr-title-text">魂天道场</span>
             </span>
             <span class="hdr-ver">v${VERSION}</span>
             <span class="hdr-cnt" id="qh-cnt"></span>
             <span class="hdr-spacer"></span>
             <button class="hdr-btn clear" id="qh-clear" title="清空已捕获牌谱">清空</button>
-            <button class="hdr-btn toggle" id="qh-toggle" title="展开/收起 (Alt+M)">展开 ▾</button>
-            <button class="hdr-btn" id="qh-hide" title="完全隐藏悬浮窗 (按 Alt+M 或油猴菜单恢复)">✕</button>
+            <button class="hdr-btn toggle" id="qh-toggle" title="收起为迷你图标 (Alt+M)">收起 ▴</button>
           </div>
+          <span class="mini-badge" id="qh-mini-badge"></span>
           <div class="offline-bar" id="qh-offline-bar">
             <span>⚠ 请先打开本地「魂天道场」(start_mortal.bat)</span>
             <button class="refresh-btn" id="qh-refresh-btn">🔄 刷新</button>
@@ -1395,7 +1423,7 @@
       drag: $('qh-drag'),
       clear: $('qh-clear'),
       toggle: $('qh-toggle'),
-      hide: $('qh-hide'),
+      miniBadge: $('qh-mini-badge'),
       offlineBar: $('qh-offline-bar'),
       refreshBtn: $('qh-refresh-btn'),
       toast: $('qh-toast'),
@@ -1445,7 +1473,6 @@
     }
 
     uiRefs.toggle.addEventListener('click', toggleExpand);
-    uiRefs.hide.addEventListener('click', () => setHidden(true));
     uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
     uiRefs.drawerClose.addEventListener('click', () => {
       state.activeReviewUuid = null;
@@ -1800,7 +1827,12 @@
     const protoOk = Boolean(state.pbRoot);
     uiRefs.dot.className = protoOk ? 'dot ok' : 'dot';
     uiRefs.cnt.textContent = state.replays.size > 0 ? `(${state.replays.size}谱)` : '';
+    uiRefs.miniBadge.textContent = state.replays.size > 0 ? String(state.replays.size) : '';
+    uiRefs.miniBadge.className = state.replays.size > 0 ? 'mini-badge show' : 'mini-badge';
     uiRefs.shell.className = state.uiExpanded ? 'shell expanded' : 'shell collapsed';
+    uiRefs.drag.title = state.uiExpanded
+      ? '可拖拽移动 · 所有边缘可缩放 · Alt+M 收起'
+      : '点击展开「魂天道场」· 可拖拽移动 (Alt+M)';
     uiRefs.toggle.textContent = state.uiExpanded ? '收起 ▴' : '展开 ▾';
     uiRefs.offlineBar.className = state.dojoOffline ? 'offline-bar show' : 'offline-bar';
     renderReviewDrawer();
