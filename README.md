@@ -1,6 +1,6 @@
 # 🀄 魂天道场 `v2.4` · 建议更新
 
-> 新增**启动自动更新**机制：双击 `start_mortal.bat` 时自动安全快进拉取最新代码（5 秒超时保护，断网或本地有修改自动跳过，依赖变化自动补装）；油猴脚本升级至 `v1.4`，接入 `@updateURL` / `@downloadURL` 原生自动更新；同步修复鸣牌（吃/碰）与暗杠/加杠岭上摸牌的巡数偏差及恶手顺序问题。
+> 新增**启动自动更新**机制：双击 `start_mortal.bat` 时自动安全快进拉取最新代码（5 秒超时保护，断网或本地有修改自动跳过，依赖变化自动补装）；油猴脚本升级至 `v1.5`，接入 `@updateURL` / `@downloadURL` 原生自动更新并支持打开牌谱即自动展开面板；同步修复鸣牌（吃/碰）与暗杠/加杠岭上摸牌的巡数偏差及恶手顺序问题。
 
 ---
 
@@ -20,9 +20,9 @@
 
 - **启动与自动更新**：双击 [`start_mortal.bat`](start_mortal.bat) 启动时自动检查并拉取最新代码（断网 5 秒自动跳过，不阻塞启动），随后自动打开 `http://127.0.0.1:8765`。默认使用 Apache-2.0 权重 `weights/s42-inference.pth`，可通过 `MORTAL_DEVICE=cpu` 强制走 CPU。
 
-- **安装 / 更新雀魂复盘脚本（当前 `v1.4`，后续支持自动更新）**：
+- **安装 / 更新雀魂复盘脚本（当前 `v1.5`，后续支持自动更新）**：
   1. 浏览器安装 [Tampermonkey（油猴）](https://www.tampermonkey.net/) 扩展。
-  2. 点击 [**一键安装 / 更新至 v1.4**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动复制 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js) 保存；装好 `v1.4` 后油猴将自动检查更新）。
+  2. 点击 [**一键安装 / 更新至 v1.5**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动复制 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js) 保存；装好后油猴将自动检查更新）。
   3. 使用实时复盘时需保持本地 `start_mortal.bat` 运行。
 
 ---
@@ -43,7 +43,7 @@
 - **辅助工具**：支持 5 色素面牌背切换、悬停手牌全局同牌高亮、立直现物安牌标注、可折叠进张预览、局末操作分/运气分与最大失误复盘，以及 **`↩️ 上一步`** 同牌山无损悔棋。
 - **存档与复刻**：右上角「导出 / 导入牌谱」或直接拖入本网页 JSON，可在实战续打与难题复刻间自由互通。
 
-### 3. 📊 雀魂实时 AI 复盘（油猴脚本 `v1.4`）
+### 3. 📊 雀魂实时 AI 复盘（油猴脚本 `v1.5`）
 ![雀魂实时 AI 复盘](docs/review.png)
 
 - **使用方法**（先按上方完成油猴脚本安装并保持 `start_mortal.bat` 运行）：
