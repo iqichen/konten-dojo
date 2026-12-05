@@ -46,6 +46,7 @@ from review_paipu import evaluate_all_seats
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
+APP_VERSION = "2.6"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -702,6 +703,7 @@ class GameSession:
 
         ui_diffs = self._ui_diffs()
         return {
+            "app_version": APP_VERSION,
             "game_mode": self.game_mode,
             "model_tag": self.model.tag,
             "difficulties": ui_diffs,
@@ -922,12 +924,19 @@ def _open_browser_when_ready(host: str, port: int):
 if __name__ == "__main__":
     import uvicorn
 
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleTitleW(f"魂天道场 v{APP_VERSION}")
+        except Exception:
+            pass
+
     logging.getLogger("uvicorn.access").addFilter(_QuietPollFilter())
     # Warm up Mortal weights BEFORE binding port and opening browser
-    print("正在加载 Mortal-S42 (v4) 模型权重，请稍候...", flush=True)
+    print(f"魂天道场 v{APP_VERSION} · 正在加载 Mortal-S42 (v4) 模型权重，请稍候...", flush=True)
     m = MortalModel.get()
     get_puzzle_bank().start_worker()
-    print(f"模型加载完成 ({m.device_label})，正在启动本地服务 http://127.0.0.1:8765 ...", flush=True)
+    print(f"魂天道场 v{APP_VERSION} 就绪 ({m.device_label}) -> http://127.0.0.1:8765", flush=True)
     if "--open" in sys.argv:
         threading.Thread(target=_open_browser_when_ready, args=("127.0.0.1", 8765), daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=8765)

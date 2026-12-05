@@ -1178,8 +1178,9 @@
       <!-- Calligraphic geometric 王 mark -->
       <path d="M7.5 8.2H18.5M8.7 13.8H17.3M6.8 19.6H19.2M13 8.2V19.6" stroke="url(#wpGold)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
-    <div class="brand-text">
+    <div class="brand-text" style="display:flex;align-items:baseline;gap:5px;">
       <span class="brand-title">魂天道场</span>
+      <span id="brandVer" style="font-size:11px;font-weight:700;color:#8fb8aa;opacity:0.85;letter-spacing:0.3px;">v2.6</span>
     </div>
   </div>
   <span class="brand-sep"></span>
@@ -2171,6 +2172,12 @@ async function fetchState() {
   clearBotTimer();
   const res = await fetch("/api/state");
   gState = await res.json();
+  if (gState && gState.app_version) {
+    const vStr = "v" + gState.app_version;
+    const bv = document.getElementById("brandVer");
+    if (bv) bv.textContent = vStr;
+    document.title = `魂天道场 ${vStr} · 日麻决策与实战训练台`;
+  }
   await afterStateUpdate();
 }
 
