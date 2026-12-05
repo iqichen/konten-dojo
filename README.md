@@ -15,15 +15,16 @@
 
 ### 1. 一键部署（Windows PowerShell，**无需安装 Rust 编译器**）
 
-- **CPU 版（无独显通用）**
+- **CPU 版（无独显 / AMD 显卡通用）**
   ```powershell
-  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; .\.venv\Scripts\pip.exe install -r requirements.txt; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://huggingface.co/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; .venv/Scripts/pip.exe install -r requirements.txt; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
 
 - **GPU 版（NVIDIA 独显 10×+ 加速；RTX 50 系显卡可将 `cu128` 换为 `cu130`）**
   ```powershell
-  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; .\.venv\Scripts\pip.exe install -r requirements.txt; .\.venv\Scripts\pip.exe install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://huggingface.co/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; .venv/Scripts/pip.exe install -r requirements.txt; .venv/Scripts/pip.exe install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
+  *(模型权重默认走国内镜像 `hf-mirror.com`，若需走原站可将链接域名换为 `huggingface.co`。)*
 
 - **启动与自动更新**：双击 [`启动魂天道场.bat`](启动魂天道场.bat) 启动时自动检查并拉取最新代码（断网 5 秒自动跳过，不阻塞启动），随后自动打开 `http://127.0.0.1:8765`（如需桌面快捷方式，可在右键属性中换用仓库自带的金色「王」字牌图标 [`static/icon.ico`](static/icon.ico)）。默认使用 Apache-2.0 权重 `weights/s42-inference.pth`，可通过 `MORTAL_DEVICE=cpu` 强制走 CPU。
 
