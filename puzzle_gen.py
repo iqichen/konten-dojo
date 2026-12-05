@@ -329,14 +329,22 @@ class PuzzleBank:
         }
 
     SCENARIO_TURN_POOL = {
-        "all": [6, 7, 8, 9, 10, 11, 12, 13],
-        "efficiency": [5, 6, 7, 8, 9, 10],
-        "defense": [8, 9, 10, 11, 12, 13, 14],
-        "riichi": [7, 8, 9, 10, 11, 12, 13, 14],
-        "call": [6, 7, 8, 9, 10, 11, 12, 13],
-        "all_last": [7, 8, 9, 10, 11, 12, 13, 14],
+        "all": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+        "efficiency": [3, 4, 5, 6, 7, 8],
+        "defense": [8, 9, 10, 11, 12, 13, 14, 15],
+        "riichi": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+        "call": [4, 5, 6, 7, 8, 9, 10],
+        "all_last": [5, 6, 7, 8, 9, 10, 11, 12, 13],
     }
-    MIN_COLLECT_TURN = 5
+    SCENARIO_MIN_TURN = {
+        "all": 4,
+        "efficiency": 3,
+        "defense": 7,
+        "riichi": 4,
+        "call": 4,
+        "all_last": 5,
+    }
+    MIN_COLLECT_TURN = 3
 
     @classmethod
     def _sample_target_turn(cls, stage: str) -> int:
@@ -443,13 +451,15 @@ class PuzzleBank:
                         kyoku_slice = list(log[find_last_kyoku_start(log):])
                         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
                         primary_st, tags = self._classify_scenarios(env, p, all_cands, board)
+                        # For scarce riichi decisions, any turn >= 4 is an immediate high-value hit
+                        eff_min_turn = self.SCENARIO_MIN_TURN.get(target_stage, min_turn) if target_stage == "riichi" else min_turn
                         is_target_hit = (
                             target_stage in tags
-                            and turn >= min_turn
+                            and turn >= eff_min_turn
                             and self._matches_window(all_cands, target_n, target_stage)
                         )
-                        # Downsample turns 5-6 for non-target hits so the pool stays rich in mid/late turns
-                        if not is_target_hit and turn <= 6 and random.random() > 0.35:
+                        # Downsample very early turns (3-4) for non-target hits so pool stays well-balanced
+                        if not is_target_hit and turn <= 4 and "riichi" not in tags and random.random() > 0.35:
                             continue
                         need_any = (target_stage in tags) or any(len(self.pool[t]) < self.POOL_CAP for t in tags)
                         if not need_any:
@@ -638,7 +648,7 @@ class PuzzleBank:
                 target_stage=stage,
                 target_n=num_choices,
                 n_rounds=self._batch_rounds,
-                min_turn=target_turn if attempt < 2 else self.MIN_COLLECT_TURN,
+                min_turn=target_turn if attempt < 2 else self.SCENARIO_MIN_TURN.get(stage, self.MIN_COLLECT_TURN),
                 cancel_check=cancel_check,
             )
             if collected:
