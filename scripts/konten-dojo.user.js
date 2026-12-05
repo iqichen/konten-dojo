@@ -12,6 +12,7 @@
 // @require      https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js
 // @grant        unsafeWindow
 // @grant        GM_xmlhttpRequest
+// @grant        GM_registerMenuCommand
 // @connect      *
 // @run-at       document-start
 // ==/UserScript==
@@ -74,6 +75,7 @@
     dojoOffline: false,       // stop auto-retrying when local server is offline
     uiMounted: false,
     uiExpanded: false,
+    uiHidden: false,
   };
 
   function diag(level, msg, extra) {
@@ -964,7 +966,19 @@
         .dock {
           display: flex; align-items: flex-start; gap: 10px;
         }
+        .dock.hidden { display: none; }
+        .hide-hint {
+          position: fixed; top: 14px; right: 14px;
+          padding: 7px 14px; border-radius: 999px;
+          background: rgba(10, 28, 22, 0.94); color: #fde68a;
+          border: 1px solid rgba(245, 197, 66, 0.45);
+          box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+          font-size: 12px; font-weight: 700;
+          opacity: 0; pointer-events: none; transition: opacity 0.2s;
+        }
+        .hide-hint.show { opacity: 1; }
         .shell, .drawer {
+          position: relative;
           display: flex; flex-direction: column;
           background: linear-gradient(160deg, rgba(10, 28, 22, 0.96), rgba(8, 17, 24, 0.97));
           color: #eef5f2;
@@ -974,23 +988,33 @@
           overflow: hidden;
         }
         .shell.collapsed {
-          width: auto; height: auto !important; min-width: 0; min-height: 0;
-          resize: none; border-radius: 999px;
+          width: auto !important; height: auto !important; min-width: 0; min-height: 0;
+          border-radius: 999px;
         }
         .shell.expanded {
           width: 436px; height: 418px;
-          min-width: 396px; min-height: 260px; max-width: 90vw; max-height: 90vh;
-          resize: both;
+          min-width: 380px; min-height: 220px; max-width: 92vw; max-height: 92vh;
         }
+        .shell.collapsed .rz { display: none; }
 
         .drawer {
           display: none;
           width: 448px; height: auto;
-          min-width: 350px; min-height: 140px;
-          max-width: calc(100vw - 470px); max-height: 76vh;
-          resize: horizontal;
+          min-width: 340px; min-height: 160px;
+          max-width: 90vw; max-height: 82vh;
         }
         .drawer.open { display: flex; }
+
+        /* 8-direction border & corner resize handles */
+        .rz { position: absolute; z-index: 25; }
+        .rz-n { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+        .rz-s { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+        .rz-w { left: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+        .rz-e { right: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+        .rz-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; z-index: 30; }
+        .rz-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; z-index: 30; }
+        .rz-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; z-index: 30; }
+        .rz-se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; z-index: 30; }
         .drawer-hdr {
           display: flex; align-items: center; gap: 8px;
           padding: 8px 12px;
@@ -1292,8 +1316,13 @@
         .btn:disabled { opacity: 0.45; cursor: not-allowed; }
       </style>
 
-      <div class="dock">
+      <div class="hide-hint" id="qh-hide-hint">已隐藏魂天道场 · 按 Alt+M 或点击油猴菜单恢复</div>
+      <div class="dock" id="qh-dock">
         <div class="drawer" id="qh-drawer">
+          <div class="rz rz-n" data-dir="n"></div><div class="rz rz-s" data-dir="s"></div>
+          <div class="rz rz-w" data-dir="w"></div><div class="rz rz-e" data-dir="e"></div>
+          <div class="rz rz-nw" data-dir="nw"></div><div class="rz rz-ne" data-dir="ne"></div>
+          <div class="rz rz-sw" data-dir="sw"></div><div class="rz rz-se" data-dir="se"></div>
           <div class="drawer-hdr">
             <span class="drawer-title">📊 详细复盘</span>
             <span class="drawer-sub" id="qh-drawer-sub"></span>
@@ -1306,7 +1335,11 @@
         </div>
 
         <div class="shell collapsed" id="qh-shell">
-          <div class="hdr" id="qh-drag" title="可拖拽移动 · 快捷键 Alt+M 展开/收起">
+          <div class="rz rz-n" data-dir="n"></div><div class="rz rz-s" data-dir="s"></div>
+          <div class="rz rz-w" data-dir="w"></div><div class="rz rz-e" data-dir="e"></div>
+          <div class="rz rz-nw" data-dir="nw"></div><div class="rz rz-ne" data-dir="ne"></div>
+          <div class="rz rz-sw" data-dir="sw"></div><div class="rz rz-se" data-dir="se"></div>
+          <div class="hdr" id="qh-drag" title="可拖拽移动 · 所有边缘可缩放 · Alt+M 显示/展开">
             <span class="dot" id="qh-dot"></span>
             <span class="hdr-title">
               <svg class="brand-emblem" viewBox="0 0 26 30" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -1333,6 +1366,7 @@
             <span class="hdr-spacer"></span>
             <button class="hdr-btn clear" id="qh-clear" title="清空已捕获牌谱">清空</button>
             <button class="hdr-btn toggle" id="qh-toggle" title="展开/收起 (Alt+M)">展开 ▾</button>
+            <button class="hdr-btn" id="qh-hide" title="完全隐藏悬浮窗 (按 Alt+M 或油猴菜单恢复)">✕</button>
           </div>
           <div class="offline-bar" id="qh-offline-bar">
             <span>⚠ 请先打开本地「魂天道场」(start_mortal.bat)</span>
@@ -1347,6 +1381,8 @@
     const $ = (id) => shadow.getElementById(id);
     uiRefs = {
       host,
+      dock: $('qh-dock'),
+      hideHint: $('qh-hide-hint'),
       drawer: $('qh-drawer'),
       drawerSub: $('qh-drawer-sub'),
       drawerTabs: $('qh-drawer-tabs'),
@@ -1359,6 +1395,7 @@
       drag: $('qh-drag'),
       clear: $('qh-clear'),
       toggle: $('qh-toggle'),
+      hide: $('qh-hide'),
       offlineBar: $('qh-offline-bar'),
       refreshBtn: $('qh-refresh-btn'),
       toast: $('qh-toast'),
@@ -1378,11 +1415,37 @@
     };
 
     const toggleExpand = () => {
-      state.uiExpanded = !state.uiExpanded;
+      if (state.uiHidden) {
+        state.uiHidden = false;
+        state.uiExpanded = true;
+      } else {
+        state.uiExpanded = !state.uiExpanded;
+      }
       renderUi();
     };
 
+    const setHidden = (hide) => {
+      state.uiHidden = Boolean(hide);
+      renderUi();
+      if (state.uiHidden) {
+        uiRefs.hideHint.classList.add('show');
+        setTimeout(() => {
+          if (uiRefs) uiRefs.hideHint.classList.remove('show');
+        }, 2800);
+      }
+    };
+
+    if (typeof GM_registerMenuCommand === 'function') {
+      try {
+        GM_registerMenuCommand('显示 / 隐藏 魂天道场 (Alt+M)', () => {
+          if (state.uiHidden) setHidden(false);
+          else setHidden(true);
+        });
+      } catch {}
+    }
+
     uiRefs.toggle.addEventListener('click', toggleExpand);
+    uiRefs.hide.addEventListener('click', () => setHidden(true));
     uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
     uiRefs.drawerClose.addEventListener('click', () => {
       state.activeReviewUuid = null;
@@ -1444,6 +1507,67 @@
       host.style.top = `${nt}px`;
     });
     window.addEventListener('mouseup', () => { dragging = false; });
+
+    // 8-direction border & corner resizing for both shell and drawer
+    function attachEdgeResizer(el, opts) {
+      let resizing = false, dir = '', sx = 0, sy = 0, sw = 0, sh = 0, origRight = 14, origTop = 14;
+      el.querySelectorAll('.rz').forEach((handle) => {
+        handle.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          resizing = true;
+          dir = handle.getAttribute('data-dir') || '';
+          const rect = el.getBoundingClientRect();
+          const hRect = host.getBoundingClientRect();
+          sx = e.clientX; sy = e.clientY;
+          sw = rect.width; sh = rect.height;
+          origRight = window.innerWidth - hRect.right;
+          origTop = hRect.top;
+          document.body.style.userSelect = 'none';
+        });
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!resizing) return;
+        const dx = e.clientX - sx;
+        const dy = e.clientY - sy;
+        const maxW = Math.max(opts.minW, window.innerWidth - 24);
+        const maxH = Math.max(opts.minH, window.innerHeight - 24);
+
+        if (dir.includes('w')) {
+          const nw = Math.max(opts.minW, Math.min(maxW, sw - dx));
+          el.style.width = `${Math.round(nw)}px`;
+        }
+        if (dir.includes('e')) {
+          const nw = Math.max(opts.minW, Math.min(maxW, sw + dx));
+          el.style.width = `${Math.round(nw)}px`;
+          if (opts.adjustRightOnEast) {
+            const nr = Math.max(4, Math.min(window.innerWidth - 120, origRight - (nw - sw)));
+            host.style.left = 'auto';
+            host.style.right = `${Math.round(nr)}px`;
+          }
+        }
+        if (dir.includes('s')) {
+          const nh = Math.max(opts.minH, Math.min(maxH, sh + dy));
+          el.style.height = `${Math.round(nh)}px`;
+          el.style.maxHeight = '92vh';
+        }
+        if (dir.includes('n')) {
+          const nh = Math.max(opts.minH, Math.min(maxH, sh - dy));
+          const nt = Math.max(4, Math.min(window.innerHeight - 60, origTop - (nh - sh)));
+          el.style.height = `${Math.round(nh)}px`;
+          el.style.maxHeight = '92vh';
+          host.style.top = `${Math.round(nt)}px`;
+        }
+      });
+      window.addEventListener('mouseup', () => {
+        if (!resizing) return;
+        resizing = false;
+        document.body.style.userSelect = '';
+      });
+    }
+
+    attachEdgeResizer(uiRefs.shell, { minW: 380, minH: 220, adjustRightOnEast: true });
+    attachEdgeResizer(uiRefs.drawer, { minW: 340, minH: 160, adjustRightOnEast: false });
 
     // Clicking anywhere on collapsed pill header opens it immediately
     uiRefs.drag.addEventListener('click', (e) => {
@@ -1672,6 +1796,7 @@
 
   function renderUi() {
     if (!uiRefs) return;
+    uiRefs.dock.className = state.uiHidden ? 'dock hidden' : 'dock';
     const protoOk = Boolean(state.pbRoot);
     uiRefs.dot.className = protoOk ? 'dot ok' : 'dot';
     uiRefs.cnt.textContent = state.replays.size > 0 ? `(${state.replays.size}谱)` : '';
