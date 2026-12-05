@@ -94,11 +94,11 @@ async function saveCurrentToLibrary() {
     });
     if (!res.ok) throw new Error(await res.text());
     const d = await res.json();
-    showToast(`⭐ 已收藏到牌谱库：${d.entry.title}`);
+    showToast(`⭐ 已存局：${d.entry.title}`);
     await refreshPaipuLibrary();
   } catch (e) {
     console.error(e);
-    showToast("❌ 收藏失败：" + (e.message || e));
+    showToast("❌ 存局失败：" + (e.message || e));
   }
 }
 
@@ -175,10 +175,10 @@ function renderPaipuLibrary() {
 
   const listHtml = !shown.length
     ? `<div class="pl-empty">
-        暂无此类牌谱记录。<br>
-        · 点顶栏 <b>⭐ 收藏</b> 可保存当前考题或实战局面<br>
-        · 在雀魂点开历史牌谱复盘会自动归档至此<br>
-        · 也支持直接把 JSON 文件拖进本页面
+        暂无此类牌谱。<br>
+        · 点顶栏 <b>⭐ 存局</b> 可保存当前何切或实战局面<br>
+        · 在雀魂复盘历史牌谱时会自动归档至此<br>
+        · 支持直接把 JSON 文件拖进页面导入
       </div>`
     : shown.map(e => {
         if (e.category === "majsoul") {
@@ -200,10 +200,10 @@ function renderPaipuLibrary() {
                     <span class="pl-bad-txt" title="${b.label} ${b.turn}巡：实打 ${b.actual} → AI ${b.best}">
                       <b>${b.label} ${b.turn}巡</b> ${b.actual}→${b.best} <span style="color:#f87171;">-${Number(b.q_loss).toFixed(1)}</span>
                     </span>
-                    <button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','puzzle',${sObj.seat},${bi})">🎯</button>
-                    <button class="pl-mini-btn green" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">🀄</button>
+                    <button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','puzzle',${sObj.seat},${bi})">何切</button>
+                    <button class="pl-mini-btn green" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">重打</button>
                   </div>`).join("")
-              : `<div style="font-size:11px;color:#7fa699;padding:4px 2px;">该视角本场无恶手 🎉</div>`;
+              : `<div style="font-size:11px;color:#7fa699;padding:4px 2px;">该视角本场无恶手</div>`;
             badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${rows}</div>`;
           }
           return `<div class="pl-item">
@@ -215,9 +215,9 @@ function renderPaipuLibrary() {
             <div class="pl-item-sub">
               <span>操作 <b style="color:#fde68a;">${e.overall_play}</b> · 恶手 ${e.bad_count}</span>
               <span class="pl-item-btns">
-                ${sObj.bad_count > 0 ? `<button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','mistakes',${sObj.seat})">⚡ 错题(${sObj.bad_count})</button>` : ""}
-                <button class="pl-mini-btn" onclick="togglePaipuExpand('${e.id}')">${isOpen ? "收起 ▴" : "恶手 ▾"}</button>
-                <button class="pl-mini-btn danger" onclick="deletePaipuEntry('${e.id}')" title="删除">🗑️</button>
+                ${sObj.bad_count > 0 ? `<button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','mistakes',${sObj.seat})">刷错题(${sObj.bad_count})</button>` : ""}
+                <button class="pl-mini-btn" onclick="togglePaipuExpand('${e.id}')">${isOpen ? "收起 ▴" : "详情 ▾"}</button>
+                <button class="pl-mini-btn danger" onclick="deletePaipuEntry('${e.id}')" title="删除">删</button>
               </span>
             </div>
             ${badsHtml}
@@ -227,7 +227,7 @@ function renderPaipuLibrary() {
         const isPz = e.category === "puzzle";
         return `<div class="pl-item">
           <div class="pl-item-top">
-            <span class="pl-badge ${isPz ? "pz" : "pl"}">${isPz ? "考题" : "实战"}</span>
+            <span class="pl-badge ${isPz ? "pz" : "pl"}">${isPz ? "何切" : "实战"}</span>
             <span class="pl-item-title">${e.title || e.filename}</span>
             <span class="pl-item-time">${e.time_str || ""}</span>
           </div>
@@ -235,11 +235,11 @@ function renderPaipuLibrary() {
             <span>${e.subtitle || ""}</span>
             <span class="pl-item-btns">
               ${isPz
-                ? `<button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">🎯 重练</button>
-                   <button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">🀄 亲手打</button>`
-                : `<button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">⚔️ 续打</button>
-                   <button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">🎯 转考题</button>`}
-              <button class="pl-mini-btn danger" onclick="deletePaipuEntry('${e.id}')" title="删除">🗑️</button>
+                ? `<button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">再做</button>
+                   <button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">接管</button>`
+                : `<button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">继续</button>
+                   <button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">何切</button>`}
+              <button class="pl-mini-btn danger" onclick="deletePaipuEntry('${e.id}')" title="删除">删</button>
             </span>
           </div>
         </div>`;
@@ -248,17 +248,17 @@ function renderPaipuLibrary() {
   el.innerHTML = `
     <div class="side-card pl-card">
       <div class="pl-hdr">
-        <span class="pl-hdr-title">📂 牌谱库</span>
+        <span class="pl-hdr-title">📂 牌谱管理</span>
         <span class="pl-hdr-actions">
-          <button class="pl-mini-btn" onclick="exportCurrentJson()" title="将当前局面导出为 JSON 文件分享">📥 导出</button>
-          <button class="pl-mini-btn" onclick="triggerImportJson()" title="从电脑导入本地 JSON 牌谱">📂 导入</button>
-          <button class="pl-mini-btn" onclick="closePaipuLibrary()" title="关闭牌谱库">✕</button>
+          <button class="pl-mini-btn" onclick="exportCurrentJson()" title="导出当前局面 JSON 文件">导出</button>
+          <button class="pl-mini-btn" onclick="triggerImportJson()" title="导入本地 JSON 文件">导入</button>
+          <button class="pl-mini-btn" onclick="closePaipuLibrary()" title="关闭牌谱管理">✕</button>
         </span>
       </div>
       <div class="pl-tabs">
         <button class="pl-tab ${paipuLibFilter === "all" ? "active" : ""}" onclick="setPaipuLibFilter('all')">全部 ${cntAll}</button>
         <button class="pl-tab ${paipuLibFilter === "majsoul" ? "active" : ""}" onclick="setPaipuLibFilter('majsoul')">雀魂 ${cntMs}</button>
-        <button class="pl-tab ${paipuLibFilter === "puzzle" ? "active" : ""}" onclick="setPaipuLibFilter('puzzle')">考题 ${cntPz}</button>
+        <button class="pl-tab ${paipuLibFilter === "puzzle" ? "active" : ""}" onclick="setPaipuLibFilter('puzzle')">何切 ${cntPz}</button>
         <button class="pl-tab ${paipuLibFilter === "play" ? "active" : ""}" onclick="setPaipuLibFilter('play')">实战 ${cntPl}</button>
       </div>
       <div class="pl-list">${listHtml}</div>
