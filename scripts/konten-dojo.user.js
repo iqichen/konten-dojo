@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.1
+// @version      2.2
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -23,7 +23,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.1';
+  const VERSION = '2.2';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -99,12 +99,25 @@
     return undefined;
   }
 
+  function isBlobLike(data) {
+    if (!data || typeof data !== 'object') return false;
+    if (data instanceof Blob) return true;
+    if (PAGE_WIN.Blob && data instanceof PAGE_WIN.Blob) return true;
+    return Object.prototype.toString.call(data) === '[object Blob]' && typeof data.arrayBuffer === 'function';
+  }
+
   function toUint8Array(data) {
     if (!data) return null;
     if (data instanceof Uint8Array) return data;
-    if (data instanceof ArrayBuffer) return new Uint8Array(data);
     if (ArrayBuffer.isView(data)) {
       return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    if (
+      data instanceof ArrayBuffer ||
+      (PAGE_WIN.ArrayBuffer && data instanceof PAGE_WIN.ArrayBuffer) ||
+      Object.prototype.toString.call(data) === '[object ArrayBuffer]'
+    ) {
+      return new Uint8Array(data);
     }
     return null;
   }
@@ -359,7 +372,7 @@
   const origWsSend = OrigWebSocket.prototype.send;
 
   function onWsFrame(direction, rawData) {
-    if (rawData instanceof Blob) {
+    if (isBlobLike(rawData)) {
       rawData.arrayBuffer().then((buf) => handleBinaryFrame(direction, new Uint8Array(buf))).catch(() => {});
       return;
     }
