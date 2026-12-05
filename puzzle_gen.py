@@ -64,6 +64,7 @@ class PuzzleBank:
         self._worker_cv = threading.Condition()
         self._worker_started = False
         self._active_gen = 0
+        self._pause_bg = 0
         self._pending_jobs: List[dict] = []
         self._prefetch_target: Optional[Tuple[str, int]] = ("all", 4)
         self._next_ready: Dict[Tuple[str, int], List[dict]] = {}
@@ -127,22 +128,40 @@ class PuzzleBank:
             return None
         return {str(k): v for k, v in res.items()}
 
+    def pause_background(self):
+        """Context manager to immediately yield background prefetch CPU/GPU to high-priority review requests."""
+        bank = self
+        class _PauseCtx:
+            def __enter__(self):
+                with bank._worker_cv:
+                    bank._pause_bg += 1
+                    bank._worker_cv.notify_all()
+            def __exit__(self, exc_type, exc, tb):
+                with bank._worker_cv:
+                    bank._pause_bg = max(0, bank._pause_bg - 1)
+                    bank._worker_cv.notify_all()
+        return _PauseCtx()
+
     def _worker_loop(self):
         while True:
             job = None
             prefetch_key = None
 
             with self._worker_cv:
-                while not self._pending_jobs and (
-                    self._prefetch_target is None
-                    or len(self._next_ready.get(self._prefetch_target, [])) >= self._prefetch_depth
+                while self._pause_bg > 0 or (
+                    not self._pending_jobs
+                    and (
+                        self._prefetch_target is None
+                        or len(self._next_ready.get(self._prefetch_target, [])) >= self._prefetch_depth
+                    )
                 ):
                     self._worker_cv.wait(timeout=3.0)
 
-                if self._pending_jobs:
+                if self._pending_jobs and self._pause_bg == 0:
                     job = self._pending_jobs.pop(0)
                 elif (
-                    self._prefetch_target is not None
+                    self._pause_bg == 0
+                    and self._prefetch_target is not None
                     and len(self._next_ready.get(self._prefetch_target, [])) < self._prefetch_depth
                 ):
                     prefetch_key = self._prefetch_target
@@ -168,7 +187,7 @@ class PuzzleBank:
 
             if prefetch_key is not None:
                 st, n_ch = prefetch_key
-                cancel_fn = lambda k=prefetch_key: bool(self._pending_jobs) or self._prefetch_target != k
+                cancel_fn = lambda k=prefetch_key: self._pause_bg > 0 or bool(self._pending_jobs) or self._prefetch_target != k
                 t0 = time.time()
                 try:
                     built = self._build_one_puzzle(st, n_ch, cancel_check=cancel_fn)

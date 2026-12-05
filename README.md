@@ -1,4 +1,4 @@
-# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v3.3.2`
+# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v3.3.3`
 
 本地日麻决策训练、1v3 人机对弈与雀魂赛后复盘工作台（基于 Mortal-S42）。
 
@@ -32,9 +32,9 @@
 - 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 自动检查更新（断网 5 秒跳过，不阻塞启动）并打开 `http://127.0.0.1:8765`。
 - 仓库自带桌面快捷方式图标 [`static/icon.ico`](static/icon.ico)；默认加载 `weights/s42-inference.pth`，可设环境变量 `MORTAL_DEVICE=cpu` 强制走 CPU。
 
-### 3. 雀魂复盘油猴脚本（当前 `v2.2`，支持自动更新）
+### 3. 雀魂复盘油猴脚本（当前 `v2.3`，支持自动更新）
 1. 浏览器安装 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)，进入扩展程序管理页 → 点开篡改猴 **「详细信息」** → 勾选开启 **「允许用户脚本」**（旧版 Chrome/Edge 为开启右上角「开发者模式」）。
-2. 点击 [**一键安装 / 更新至 v2.2**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动导入 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js)）。
+2. 点击 [**一键安装 / 更新至 v2.3**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动导入 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js)）。
 3. 复盘时需保持本地 `启动魂天道场.bat` 运行。
 
 ---
@@ -57,7 +57,7 @@
 - **对局辅助**：5 色牌背切换、悬停手牌全局同牌高亮、立直现物安牌标注、实时段位与进张预览、可折叠 Mortal Top-5 建议、局末操作分/运气分与最大差异手复盘。
 - **底部操作**：支持 **悔棋**（同牌山无损撤回）、**存局**、以及一键 **转何切**（将当前争议巡直接送入何切推演）。
 
-### 3. 牌谱 & 雀魂实时复盘（油猴脚本 `v2.2`）
+### 3. 牌谱 & 雀魂实时复盘（油猴脚本 `v2.3`）
 ![雀魂实时复盘](docs/review.png)
 
 - **统一牌谱管理**：右侧切至 **牌谱** 即可统一管理本地 `replays/{majsoul,puzzles,plays}/` 全部记录（按 **全部 / 雀魂 / 何切 / 全局** 筛选，支持导出/导入与全屏拖拽 JSON）。
@@ -70,6 +70,7 @@
 
 ## 版本更新记录
 
+- **v3.3.3**：彻底修复 Edge + 篡改猴 MV3 环境下 `GM_xmlhttpRequest` 断连导致误报未启动的问题（后端开启 CORS 与 `Access-Control-Allow-Private-Network` 响应头，油猴脚本 `v2.3` 显式声明 `@connect 127.0.0.1 / localhost` 并在 `GM_xmlhttpRequest` 失败时自动回退页面 `fetch` 直连）；同步优化纯 CPU 复盘体验（收到复盘请求时自动暂停后台何切预热，并将算分超时放宽至 300 秒）。
 - **v3.3.2**：修复牌谱复盘中一炮双响 / 三响（多家同和）时后位和牌者被误判为「跳过」的问题，并同步排除被他家荣和或碰杠截断的吃碰误判。
 - **v3.3.1**：紧急修复何切抽题前 3 巡因提前读取 `at_turn` 触发 `flush_only()` 导致四家机械切最小编号牌的牌河异常 Bug，全面恢复真实魂天对局牌河。
 - **v3.3**：全面代码梳理与专业竞技风统一（新增 `docs/STYLE_GUIDE.md`；Web 端与油猴脚本 `v2.1` 全去彩色 Emoji，统一「何切 / 全局 / 牌谱」词表；拆出 `static/js/app.js` 并清理 155 行旧顶栏死样式）。

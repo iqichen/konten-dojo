@@ -11,7 +11,8 @@ import uuid
 import webbrowser
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -50,7 +51,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.3.2"
+APP_VERSION = "3.3.3"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -758,6 +759,23 @@ class GameSession:
 
 
 app = FastAPI(title="魂天道场 · 本地日麻决策与实战训练台")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def _private_network_access_header(request: Request, call_next):
+    response = await call_next(request)
+    if request.headers.get("access-control-request-private-network"):
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 _session: Optional[GameSession] = None
@@ -965,7 +983,8 @@ def api_review_all_seats(req: ReviewPaipuReq):
         raw_bytes = base64.b64decode(req.content_b64)
         game = load_paipu_bytes(raw_bytes)
         pid = _cache_paipu_game(game)
-        res = evaluate_all_seats(raw_bytes, model=MortalModel.get())
+        with get_puzzle_bank().pause_background():
+            res = evaluate_all_seats(raw_bytes, model=MortalModel.get())
         res["paipu_id"] = pid
         try:
             archived = paipu_store.archive_majsoul(raw_bytes, res)

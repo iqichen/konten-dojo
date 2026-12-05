@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.2
+// @version      2.3
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -15,6 +15,8 @@
 // @grant        unsafeWindow
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
+// @connect      127.0.0.1
+// @connect      localhost
 // @connect      *
 // @run-at       document-start
 // ==/UserScript==
@@ -23,7 +25,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.2';
+  const VERSION = '2.3';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -781,13 +783,47 @@
     return btoa(bin);
   }
 
-  function gmPostJson(url, payload, timeoutMs = 60000) {
-    return new Promise((resolve, reject) => {
-      if (typeof GM_xmlhttpRequest !== 'function') {
-        const err = new Error('当前环境不支持 GM_xmlhttpRequest');
-        err.isOffline = true;
-        return reject(err);
+  async function fetchPostJson(url, payload, timeoutMs = 60000) {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const res = await origFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      const text = await res.text();
+      if (res.ok) {
+        try {
+          return JSON.parse(text);
+        } catch {
+          throw new Error('解析本地服务响应失败');
+        }
       }
+      let detail = `HTTP ${res.status}`;
+      try { detail = JSON.parse(text).detail || detail; } catch {}
+      throw new Error(detail);
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        throw new Error('本地算分超时，请稍后重试');
+      }
+      if (e instanceof TypeError) {
+        const err = new Error('未检测到本地魂天道场，请先双击「启动魂天道场.bat」');
+        err.isOffline = true;
+        throw err;
+      }
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function gmPostJson(url, payload, timeoutMs = 60000) {
+    if (typeof GM_xmlhttpRequest !== 'function') {
+      return fetchPostJson(url, payload, timeoutMs);
+    }
+    return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
         method: 'POST',
         url,
@@ -807,10 +843,9 @@
             reject(new Error(detail));
           }
         },
-        onerror: () => {
-          const err = new Error('未检测到本地魂天道场，请先双击「启动魂天道场.bat」');
-          err.isOffline = true;
-          reject(err);
+        onerror: (gmErr) => {
+          diag('warn', 'GM_xmlhttpRequest 连接失败，自动回退页面直连 fetch', gmErr || '');
+          fetchPostJson(url, payload, timeoutMs).then(resolve, reject);
         },
         ontimeout: () => reject(new Error('本地算分超时，请稍后重试')),
       });
@@ -832,7 +867,7 @@
       const data = await gmPostJson(`${DOJO_URL}/api/review_all_seats`, {
         content_b64: utf8ToBase64(JSON.stringify(rep)),
         filename: replayFileName(rep),
-      });
+      }, 300000);
       state.dojoOffline = false;
       state.aiScores.set(uuid, { loading: false, error: null, data });
       if (!silent && uiRefs) uiRefs.showToast('四家 Mortal-S42 评分完成');
