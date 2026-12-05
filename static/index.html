@@ -1216,9 +1216,9 @@
       <select id="pzScenarioSel" onchange="setPuzzleStage(this.value)">
         <option value="all" selected>🎲 综合随机</option>
         <option value="efficiency">🎯 牌效何切</option>
-        <option value="defense">🛡️ 立直攻防</option>
-        <option value="riichi">⚡ 立直抉择</option>
         <option value="call">🀄 鸣牌判断</option>
+        <option value="riichi">⚡ 立直抉择</option>
+        <option value="defense">🛡️ 立直攻防</option>
         <option value="all_last">🔥 南四决胜</option>
       </select>
     </div>
@@ -2292,7 +2292,7 @@ let pzHistIdx = -1;
 const PZ_STATS_KEY = "konten_dojo_pz_stats_v1";
 const RANK_MIN_PUZZLES = 10;
 const RANK_WINDOW_SIZE = 50;
-const PZ_SCENARIO_KEYS = ["efficiency", "defense", "riichi", "call", "all_last"];
+const PZ_SCENARIO_KEYS = ["efficiency", "call", "riichi", "defense", "all_last"];
 
 function createEmptyPzStats() {
   const byStage = {};
@@ -2595,9 +2595,9 @@ function renderPuzzleStats() {
     badTotal: hist.length,
     rightRowsHtml:
       stageLine("efficiency", "牌效")
-      + stageLine("defense", "攻防")
-      + stageLine("riichi", "立直")
       + stageLine("call", "鸣牌")
+      + stageLine("riichi", "立直")
+      + stageLine("defense", "攻防")
       + stageLine("all_last", "南四"),
     recent10: hist.slice(-10).map(r => verdictFromQLoss(r.qLoss)),
     formLbl: "近10题",

@@ -36,7 +36,7 @@ class PuzzleBank:
     POOL_CAP = 40
     ANALYSIS_CACHE_LIMIT = 20
     ROLLOUTS_BY_CHOICES = {0: 40, 2: 50, 4: 40}
-    SCENARIO_KEYS = ("all", "efficiency", "defense", "riichi", "call", "all_last")
+    SCENARIO_KEYS = ("all", "efficiency", "call", "riichi", "defense", "all_last")
     SCENARIO_CN = {
         "all": "综合随机",
         "efficiency": "牌效何切",
