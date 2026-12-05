@@ -17,12 +17,12 @@
 
 - **CPU 版（无独显 / AMD 显卡通用）**
   ```powershell
-  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; .venv/Scripts/pip.exe install -r requirements.txt; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/pip.exe install -r requirements.txt; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
 
 - **GPU 版（NVIDIA 独显 10×+ 加速；RTX 50 系显卡可将 `cu128` 换为 `cu130`）**
   ```powershell
-  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; .venv/Scripts/pip.exe install -r requirements.txt; .venv/Scripts/pip.exe install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/pip.exe install -r requirements.txt; ./.venv/Scripts/pip.exe install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
   *(模型权重默认走国内镜像 `hf-mirror.com`，若需走原站可将链接域名换为 `huggingface.co`。)*
 

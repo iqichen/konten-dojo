@@ -42,18 +42,18 @@ python -m venv .venv
 
 **③ 安装基础组件（约 1-2 分钟）**
 ```powershell
-.venv/Scripts/pip.exe install -r requirements.txt
+./.venv/Scripts/pip.exe install -r requirements.txt
 ```
 
 **④（仅 NVIDIA 独立显卡用户运行，无独显 / AMD 显卡请直接跳过此步！）安装显卡 10× 加速**
 > 体积约 2GB，下载需要几分钟，耐心等待进度条走完即可。
 > - **RTX 20 / 30 / 40 系及常规 N 卡**运行：
 >   ```powershell
->   .venv/Scripts/pip.exe install torch --index-url https://download.pytorch.org/whl/cu128
+>   ./.venv/Scripts/pip.exe install torch --index-url https://download.pytorch.org/whl/cu128
 >   ```
 > - **RTX 50 系显卡**（如 5060/5070/5080/5090）把末尾换成 `cu130`：
 >   ```powershell
->   .venv/Scripts/pip.exe install torch --index-url https://download.pytorch.org/whl/cu130
+>   ./.venv/Scripts/pip.exe install torch --index-url https://download.pytorch.org/whl/cu130
 >   ```
 
 **⑤ 下载 Mortal-S42 AI 模型权重（约 80MB）**
