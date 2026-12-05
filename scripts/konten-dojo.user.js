@@ -951,13 +951,14 @@
   }
 
   function mountUi() {
-    if (state.uiMounted || !document.body) return;
+    const parent = document.body || document.documentElement;
+    if (state.uiMounted || !parent) return;
     state.uiMounted = true;
 
     const host = document.createElement('div');
     host.id = 'qh-exporter-host';
     host.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483647;font-family:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;';
-    document.body.appendChild(host);
+    parent.appendChild(host);
 
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
@@ -1898,13 +1899,31 @@
   }
 
   // =========================================================================
-  // 6. Bootstrap
+  // 6. Bootstrap (Mount mini icon immediately upon entering Majsoul)
   // =========================================================================
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => mountUi(), { once: true });
-  } else {
-    mountUi();
+  function ensureMounted() {
+    const parent = document.body || document.documentElement;
+    if (!parent) return false;
+    if (!state.uiMounted) {
+      mountUi();
+    } else if (uiRefs && uiRefs.host && !document.contains(uiRefs.host)) {
+      parent.appendChild(uiRefs.host);
+    }
+    return Boolean(state.uiMounted && uiRefs && document.contains(uiRefs.host));
   }
+
+  ensureMounted();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => ensureMounted(), { once: true });
+  }
+  window.addEventListener('load', () => ensureMounted(), { once: true });
+
+  // Guard against Majsoul's canvas boot replacing/reordering body nodes
+  let mountChecks = 0;
+  const mountGuard = setInterval(() => {
+    ensureMounted();
+    if (++mountChecks >= 20) clearInterval(mountGuard);
+  }, 500);
 
   setTimeout(() => {
     if (!state.pbRoot) {
