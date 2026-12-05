@@ -1,4 +1,4 @@
-# 🀄 魂天道场 `v2.5` · 建议更新
+# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v2.5` · 建议更新
 
 > 📖 **零基础萌新？** 👉 [**点这里看保姆级图文安装教程（手把手从安装 Python 开始）**](docs/GUIDE.md)
 
