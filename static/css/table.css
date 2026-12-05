@@ -395,10 +395,10 @@
   }
   .tile img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block; }
   .tile.xs { width: 24px; height: 33px; border-bottom-width: 2px; border-radius: 4px; padding: 1px; }
-  .tile.sm { width: var(--sm-w); height: 48.5px; border-bottom-width: 2.5px; border-radius: 5px; padding: 1.5px; }
+  .tile.sm { width: var(--sm-w); height: calc(var(--sm-w) * 1.35); border-bottom-width: 2.5px; border-radius: 5px; padding: 1.5px; }
   .tile.md { width: 51px; height: 68px; border-bottom-width: 5px; border-radius: 6px; padding: 2px; }
   .tile.win-md { width: 38px; height: 52px; border-bottom-width: 3px; border-radius: 5px; padding: 1.5px; }
-  .tile.lg { width: var(--lg-w); height: 87px; border-bottom-width: 5px; border-radius: 7px; padding: 2.5px; }
+  .tile.lg { width: var(--lg-w); height: calc(var(--lg-w) * 1.36); border-bottom-width: 5px; border-radius: 7px; padding: 2.5px; }
   .tile.red5 {
     border-color: #f43f5e;
     box-shadow: 0 2px 8px rgba(244, 63, 94, 0.45);
