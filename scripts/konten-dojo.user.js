@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.0
+// @version      2.1
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -23,7 +23,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.0';
+  const VERSION = '2.1';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -1382,10 +1382,10 @@
           <div class="rz rz-nw" data-dir="nw"></div><div class="rz rz-ne" data-dir="ne"></div>
           <div class="rz rz-sw" data-dir="sw"></div><div class="rz rz-se" data-dir="se"></div>
           <div class="drawer-hdr">
-            <span class="drawer-title">📊 详细复盘</span>
+            <span class="drawer-title">详细复盘</span>
             <span class="drawer-sub" id="qh-drawer-sub"></span>
             <span class="hdr-spacer"></span>
-            <button class="hdr-btn mistake" id="qh-drawer-mistakes" style="display:none;" title="将本场该玩家所有恶手导入魂天道场「一念之间」错题本">⚡ 错题本</button>
+            <button class="hdr-btn mistake" id="qh-drawer-mistakes" style="display:none;" title="将本场该玩家所有恶手导入魂天道场何切错题集">错题集</button>
             <button class="hdr-btn" id="qh-drawer-expand-all" title="展开/收起全部有恶手的局">全展开</button>
             <button class="hdr-btn" id="qh-drawer-close" title="关闭详细复盘">✕</button>
           </div>
@@ -1428,8 +1428,8 @@
           </div>
           <span class="mini-badge" id="qh-mini-badge"></span>
           <div class="offline-bar" id="qh-offline-bar">
-            <span>⚠ 请先双击本地「启动魂天道场.bat」</span>
-            <button class="refresh-btn" id="qh-refresh-btn">🔄 刷新</button>
+            <span>请先启动本地「启动魂天道场.bat」</span>
+            <button class="refresh-btn" id="qh-refresh-btn">刷新</button>
           </div>
           <div class="toast" id="qh-toast"></div>
           <div class="body" id="qh-replay-list"></div>
@@ -1513,7 +1513,7 @@
     });
     const sendToDojo = async (rep, scoreData, seatData, mode, items, wallMode = 'original') => {
       if (!rep || !seatData || !items || !items.length) return;
-      showToast(mode === 'play' ? '🀄 正在发送到道场准备原牌山重打...' : '⚡ 正在发送到魂天道场...');
+      showToast(mode === 'play' ? '正在发送至道场准备接管…' : '正在发送至魂天道场…');
       const payload = {
         paipu_id: (scoreData && scoreData.paipu_id) || null,
         content_b64: (scoreData && scoreData.paipu_id) ? null : utf8ToBase64(JSON.stringify(rep)),
@@ -1539,11 +1539,11 @@
         }
         if (res && res.url) {
           window.open(res.url, '_blank');
-          showToast(mode === 'mistakes' ? `⚡ 已导入 ${items.length} 道错题到魂天道场！` : '✅ 已在魂天道场打开该局面！');
+          showToast(mode === 'mistakes' ? `已导入 ${items.length} 道错题至魂天道场` : '已在魂天道场打开该局面');
         }
       } catch (e) {
         console.error('[konten-dojo] sendToDojo failed:', e);
-        showToast('❌ 导入道场失败，请确认本地魂天道场已启动', true);
+        showToast('导入失败，请确认本地魂天道场已启动', true);
       }
     };
     uiRefs.sendToDojo = sendToDojo;
@@ -1706,7 +1706,7 @@
 
   function renderScoreTable(rep, scoreRec) {
     if (scoreRec && scoreRec.loading) {
-      return `<div class="ai-msg">⏳ 正在调用本地魂天道场 Mortal-S42 计算四家操作分与运气分...</div>`;
+      return `<div class="ai-msg">正在调用本地 Mortal 计算四家操作分与运气分…</div>`;
     }
     if (scoreRec && scoreRec.data && Array.isArray(scoreRec.data.seats)) {
       const selfSeat = resolveSelfSeat(rep, scoreRec.data);
@@ -1765,7 +1765,7 @@
       ? h.finalResults.map((p) => ({ rank: p.rank, name: p.nickname, score: p.partPoint1 }))
       : (h.players || []).map((p, i) => ({ rank: i + 1, name: p.nickname, score: null }));
     const errHtml = (scoreRec && scoreRec.error && !state.dojoOffline)
-      ? `<div class="ai-msg err">⚠ ${escHtml(scoreRec.error)}</div>`
+      ? `<div class="ai-msg err">${escHtml(scoreRec.error)}</div>`
       : '';
     if (!list.length) return errHtml || `<div class="ai-msg">已捕获牌谱，等待评分</div>`;
     const rows = list.map((p) => {
@@ -1807,7 +1807,7 @@
       uiRefs.drawerTabs.innerHTML = '';
       uiRefs.drawerMistakes.style.display = 'none';
       uiRefs.drawerExpandAll.style.display = 'none';
-      uiRefs.drawerBody.innerHTML = `<div class="drawer-state">⏳ 正在等待 Mortal-S42 评分完成...</div>`;
+      uiRefs.drawerBody.innerHTML = `<div class="drawer-state">正在等待 Mortal 评分完成…</div>`;
       return;
     }
     const seatData = getPovSeatData(rep, scoreRec.data);
@@ -1818,7 +1818,7 @@
       uiRefs.drawerTabs.innerHTML = '';
       uiRefs.drawerMistakes.style.display = 'none';
       uiRefs.drawerExpandAll.style.display = 'none';
-      uiRefs.drawerBody.innerHTML = `<div class="drawer-state">⚠ 暂无逐局复盘数据，请重启本地魂天道场后重试</div>`;
+      uiRefs.drawerBody.innerHTML = `<div class="drawer-state">暂无逐局复盘数据，请重启本地魂天道场后重试</div>`;
       return;
     }
 
@@ -1847,7 +1847,7 @@
     const totalImportableBads = rounds.reduce((acc, r) => acc + (r.bad_moves || []).filter((b) => typeof b.ev_idx === 'number').length, 0);
     const allOpen = badRoundIdxs.length > 0 && badRoundIdxs.every((i) => state.expandedDetailRounds.has(i));
     uiRefs.drawerMistakes.style.display = totalImportableBads > 0 ? 'inline-flex' : 'none';
-    uiRefs.drawerMistakes.textContent = `⚡ 错题本(${totalImportableBads})`;
+    uiRefs.drawerMistakes.textContent = `错题(${totalImportableBads})`;
     uiRefs.drawerExpandAll.style.display = badRoundIdxs.length > 0 ? 'inline-flex' : 'none';
     uiRefs.drawerExpandAll.textContent = allOpen ? '全收起' : '全展开';
 
@@ -1883,8 +1883,8 @@
           const canImport = typeof b.ev_idx === 'number';
           const btnsHtml = canImport
             ? `<span class="bm-btns">
-                <button class="bm-btn pz" data-bm-act="puzzle" data-rd="${r.idx}" data-bi="${bi}" title="导入到魂天道场「一念之间」重练此巡">🎯 刷题</button>
-                <button class="bm-btn play" data-bm-act="play" data-rd="${r.idx}" data-bi="${bi}" title="导入到魂天道场「实战练习」原牌山重打此巡">🀄 重打</button>
+                <button class="bm-btn pz" data-bm-act="puzzle" data-rd="${r.idx}" data-bi="${bi}" title="导入到魂天道场何切重做此巡">何切</button>
+                <button class="bm-btn play" data-bm-act="play" data-rd="${r.idx}" data-bi="${bi}" title="导入到魂天道场全局原牌山接管此巡">接管</button>
               </span>`
             : '';
           return `<div class="bm-row">
@@ -1997,8 +1997,8 @@
           <div class="card-body">
             ${renderScoreTable(rep, scoreRec)}
             <div class="card-actions">
-              <button class="btn gold ${isReviewOpen ? 'active' : ''}" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '📊 收起复盘' : '📊 详细复盘'}</button>
-              <button class="btn" data-act="json">📥 导出牌谱</button>
+              <button class="btn gold ${isReviewOpen ? 'active' : ''}" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
+              <button class="btn" data-act="json">导出牌谱</button>
             </div>
           </div>
         ` : ''}

@@ -48,11 +48,11 @@ async function saveCurrentToLibrary() {
     });
     if (!res.ok) throw new Error(await res.text());
     const d = await res.json();
-    showToast(`⭐ 已存局：${d.entry.title}`);
+    showToast(`已存局：${d.entry.title}`);
     await refreshPaipuLibrary();
   } catch (e) {
     console.error(e);
-    showToast("❌ 存局失败：" + (e.message || e));
+    showToast("存局失败：" + (e.message || e));
   }
 }
 
@@ -65,7 +65,7 @@ async function deletePaipuEntry(entryId) {
     renderPaipuLibrary();
     showToast("已删除该牌谱");
   } catch (e) {
-    showToast("❌ 删除失败：" + (e.message || e));
+    showToast("删除失败：" + (e.message || e));
   }
 }
 
@@ -78,7 +78,7 @@ async function openSavedDojoEntry(entryId, targetTab) {
     await applyImportedJson(payload);
   } catch (e) {
     console.error(e);
-    showToast("❌ 打开牌谱失败：" + (e.message || e));
+    showToast("打开牌谱失败：" + (e.message || e));
   }
 }
 
@@ -104,7 +104,7 @@ async function openSavedMajsoulEntry(entryId, mode, povSeat = null, itemIndex = 
     await startMajsoulMistakeJob(job);
   } catch (e) {
     console.error(e);
-    showToast("❌ 打开雀魂牌谱失败：" + (e.message || e));
+    showToast("打开雀魂牌谱失败：" + (e.message || e));
   }
 }
 
@@ -122,7 +122,7 @@ function renderPaipuLibrary() {
     sel.options[0].text = `全部 (${cntAll})`;
     sel.options[1].text = `雀魂 (${cntMs})`;
     sel.options[2].text = `何切 (${cntPz})`;
-    sel.options[3].text = `实战 (${cntPl})`;
+    sel.options[3].text = `全局 (${cntPl})`;
   }
 
   const shown = paipuLibFilter === "all"
@@ -132,9 +132,9 @@ function renderPaipuLibrary() {
   if (!shown.length) {
     listEl.innerHTML = `<div class="pl-empty">
       暂无此类牌谱。<br>
-      · 点底部 <b>存局</b> 可保存当前何切或实战局面<br>
-      · 在雀魂复盘历史牌谱时会自动归档至此<br>
-      · 支持直接把 JSON 文件拖进页面导入
+      · 点击底部 <b>存局</b> 可保存当前何切或全局进度<br>
+      · 雀魂复盘历史牌谱时会自动归档至此<br>
+      · 支持直接拖入 JSON 文件导入
     </div>`;
     return;
   }
@@ -160,7 +160,7 @@ function renderPaipuLibrary() {
                   <b>${b.label} ${b.turn}巡</b> ${b.actual}→${b.best} <span style="color:#f87171;">-${Number(b.q_loss).toFixed(1)}</span>
                 </span>
                 <button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','puzzle',${sObj.seat},${bi})">何切</button>
-                <button class="pl-mini-btn green" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">重打</button>
+                <button class="pl-mini-btn green" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">接管</button>
               </div>`).join("")
           : `<div style="font-size:11px;color:#7fa699;padding:4px 2px;">该视角本场无恶手</div>`;
         badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${rows}</div>`;
@@ -174,7 +174,7 @@ function renderPaipuLibrary() {
         <div class="pl-item-sub">
           <span>操作 <b style="color:#fde68a;">${e.overall_play}</b> · 恶手 ${e.bad_count}</span>
           <span class="pl-item-btns">
-            ${sObj.bad_count > 0 ? `<button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','mistakes',${sObj.seat})">刷错题(${sObj.bad_count})</button>` : ""}
+            ${sObj.bad_count > 0 ? `<button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','mistakes',${sObj.seat})">错题(${sObj.bad_count})</button>` : ""}
             <button class="pl-mini-btn" onclick="togglePaipuExpand('${e.id}')">${isOpen ? "收起 ▴" : "详情 ▾"}</button>
             <button class="pl-mini-btn danger" onclick="deletePaipuEntry('${e.id}')" title="删除">删</button>
           </span>
@@ -186,7 +186,7 @@ function renderPaipuLibrary() {
     const isPz = e.category === "puzzle";
     return `<div class="pl-item">
       <div class="pl-item-top">
-        <span class="pl-badge ${isPz ? "pz" : "pl"}">${isPz ? "何切" : "实战"}</span>
+        <span class="pl-badge ${isPz ? "pz" : "pl"}">${isPz ? "何切" : "全局"}</span>
         <span class="pl-item-title">${e.title || e.filename}</span>
         <span class="pl-item-time">${e.time_str || ""}</span>
       </div>
@@ -194,9 +194,9 @@ function renderPaipuLibrary() {
         <span>${e.subtitle || ""}</span>
         <span class="pl-item-btns">
           ${isPz
-            ? `<button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">再做</button>
+            ? `<button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">重做</button>
                <button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">接管</button>`
-            : `<button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">继续</button>
+            : `<button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">续局</button>
                <button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">何切</button>`}
           <button class="pl-mini-btn danger" onclick="deletePaipuEntry('${e.id}')" title="删除">删</button>
         </span>

@@ -125,7 +125,7 @@ function renderUkeirePanel() {
   if (rs.length > 0) {
     html += `<div class="safe-banner">`;
     for (const r of rs) {
-      html += `<div class="safe-head">🛡️ 对 ${r.label}(${r.wind}) 立直现物：</div>`;
+      html += `<div class="safe-head">对 ${r.label}(${r.wind}) 立直现物：</div>`;
       if (r.safe_tiles && r.safe_tiles.length > 0) {
         html += `<div class="mini-tiles-grid" style="margin-top:2px;margin-bottom:5px;">` +
           r.safe_tiles.map(p => tileHtml(p, "xs")).join("") + `</div>`;
@@ -143,7 +143,7 @@ function renderHintPanel() {
   const el = document.getElementById("hintPanel");
   const h = gState && gState.hint;
   if (!h || !h.available || !h.top || h.top.length === 0) {
-    el.innerHTML = `<span style="color:#89aba0;">轮到你切牌时将自动显示满血 Mortal Top-5 推荐与 Q 值。</span>`;
+    el.innerHTML = `<span style="color:#89aba0;">轮到切牌时自动显示 Mortal Top-5 推荐与 Q 值。</span>`;
     return;
   }
   el.innerHTML = h.top.map((item, i) => `
@@ -208,7 +208,7 @@ function render() {
   const bar = document.getElementById("actionBar");
   if (gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
     bar.classList.remove("has-actions");
-    bar.innerHTML = `<span style="font-size:12px;color:#7dd3fc;">⏳ 他家思考中...</span>`;
+    bar.innerHTML = `<span style="font-size:12px;color:#7dd3fc;">他家思考中…</span>`;
   } else if (nonDiscard.length === 0) {
     bar.classList.remove("has-actions");
     bar.innerHTML = Object.keys(discardMap).length > 0
@@ -302,19 +302,19 @@ function render() {
       const wm = rt.human_worst_mistake;
       if (wm) {
         body += `<div class="win-box" style="font-size:12px;border-color:rgba(56,189,248,0.35);">
-          <b style="color:#7dd3fc;">🔍 本局 Mortal 复盘（最大差异手 · 第 ${wm.turn} 巡）：</b>
+          <b style="color:#7dd3fc;">本局 Mortal 复盘（最大差异手 · 第 ${wm.turn} 巡）：</b>
           你选了 <b style="color:#fca5a5;">${wm.you}</b> → 满血 Mortal 推荐 <b style="color:#4ade80;">${wm.mortal}</b>
           <span style="color:#94a3b8;">(Q值差 -${wm.q_loss}，本局配牌 ${rt.init_shantens[0]} 向听)</span>
         </div>`;
       } else {
         body += `<div class="win-box" style="font-size:12px;border-color:rgba(74,222,128,0.35);">
-          <b style="color:#4ade80;">✨ 本局 Mortal 复盘：</b> 全程无明显失误，操作拉满！
+          <b style="color:#4ade80;">本局 Mortal 复盘：</b> 全程无明显失误。
           <span style="color:#94a3b8;">(本局配牌 ${rt.init_shantens[0]} 向听)</span>
         </div>`;
       }
     }
     body += `<div class="modal-footer">
-      ${gState.can_undo ? `<button class="import-btn" style="padding:8px 16px;font-size:13.5px;" onclick="undoPlayMove()">↩️ 回到上一步</button>` : ""}
+      ${gState.can_undo ? `<button class="dock-ghost-btn" style="padding:8px 16px;font-size:13px;" onclick="undoPlayMove()">悔棋重打</button>` : ""}
       <button class="primary" style="padding:8px 20px;font-size:14px;" onclick="nextRound()">${r.game_over ? "查看终局排名" : "继续下一局 →"}</button>
     </div>`;
     modalEl.innerHTML = body;
@@ -322,7 +322,7 @@ function render() {
   } else if (gState.game_over) {
     const go = gState.game_over;
     const st = go.human_stats;
-    let body = `<h2>🏆 终局结算 (${gState.game_mode === "4p-red-half" ? "南风场" : "东风场"})</h2>`;
+    let body = `<h2>终局结算（${gState.game_mode === "4p-red-half" ? "南风场" : "东风场"}）</h2>`;
     body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>场均操作分</th><th>场均运气分</th></tr>`;
     for (const row of go.standings) {
       const hl = row.seat === 0 ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
@@ -433,7 +433,7 @@ async function undoPlayMove() {
       return;
     }
     gState = await res.json();
-    showToast("↩️ 已回到上一步");
+    showToast("已悔棋");
   } catch (e) {
     console.error(e);
   } finally {

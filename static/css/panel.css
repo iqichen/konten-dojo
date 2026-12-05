@@ -41,19 +41,7 @@
     flex-direction: column;
   }
 
-  /* Top toolbar */
-  .topbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 10px;
-    padding: 6px 14px;
-    min-height: 46px;
-    flex-shrink: 0;
-    background: #0d1f1a;
-    border-bottom: 1px solid var(--border);
-    font-size: 13px;
-  }
+  /* Brand & base controls */
   .brand {
     display: inline-flex;
     align-items: center;
@@ -85,22 +73,6 @@
     background-clip: text;
     filter: drop-shadow(0 1px 2px rgba(0,0,0,0.55));
   }
-  .brand-sep {
-    width: 1px;
-    height: 26px;
-    margin: 0 2px;
-    background: linear-gradient(180deg, transparent 0%, rgba(245, 197, 66, 0.36) 50%, transparent 100%);
-    flex-shrink: 0;
-  }
-  .bar-sep {
-    width: 1px;
-    height: 22px;
-    background: rgba(255,255,255,0.14);
-    flex-shrink: 0;
-  }
-  .ctrl-group { display: flex; align-items: center; gap: 6px; white-space: nowrap; flex-wrap: nowrap; }
-  .ctrl-group label { color: #9ec4b6; font-size: 12px; }
-  .io-group { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: auto; }
   select, button {
     font-family: inherit;
     font-size: 12px;
@@ -117,47 +89,7 @@
   button:hover { background: #214a3e; border-color: rgba(255,255,255,0.35); }
   button.primary { background: #1e7a56; border-color: #34d399; font-weight: 600; }
   button.primary:hover { background: #25966a; }
-  button.export-btn { background: #2b274f; border-color: #a78bfa; color: #ede9fe; font-weight: 600; }
-  button.export-btn:hover { background: #3b356e; }
-  button.import-btn { background: #1f334a; border-color: #60a5fa; color: #dbeafe; font-weight: 600; }
-  button.import-btn:hover { background: #294566; }
-  .spacer { flex: 1; min-width: 4px; }
 
-  @media (max-width: 1380px) {
-    .topbar { padding: 5px 10px; gap: 5px 8px; font-size: 12px; }
-    .topbar button { padding: 4px 8px; font-size: 11.5px; }
-    .tab-btn { padding: 4px 10px; font-size: 12px; }
-    .seg-btn { padding: 3px 8px; font-size: 11.5px; }
-    .bar-sep { display: none; }
-  }
-
-  /* Main layout: Wide 16:9 balanced table + spacious right sidebar */
-  .main {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(340px, 27vw, 435px);
-    gap: 10px;
-    padding: 8px 10px;
-    width: 100%;
-    overflow: hidden;
-  }
-
-
-  /* Sidebar */
-  .sidebar {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    font-size: 12px;
-    height: 100%;
-    min-height: 0;
-    overflow: hidden;
-  }
   .side-card {
     background: rgba(255,255,255,0.03);
     border: 1px solid var(--border);
@@ -235,30 +167,7 @@
   .score-table th, .score-table td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.1); text-align: left; }
   .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 
-  /* Mode Tabs & Puzzle Mode */
-  .nav-tabs {
-    display: inline-flex; background: #0a1713; padding: 3px; border-radius: 8px;
-    border: 1px solid rgba(255,255,255,0.12); gap: 4px; flex-shrink: 0;
-  }
-  .tab-btn {
-    padding: 5px 13px; border: none; background: transparent; color: #95bdb0;
-    font-weight: 700; font-size: 13px; border-radius: 6px;
-  }
-  .tab-btn:hover { color: #fff; background: rgba(255,255,255,0.06); }
-  .tab-btn.active { background: #1e7a56; color: #fff; box-shadow: 0 2px 8px rgba(30,122,86,0.45); }
-  .tab-btn.active.pz { background: #b45309; color: #fff; box-shadow: 0 2px 8px rgba(217,119,6,0.45); }
-
-  .seg-group {
-    display: inline-flex; background: #0a1713; padding: 3px; border-radius: 7px;
-    border: 1px solid rgba(255,255,255,0.12); gap: 3px; flex-shrink: 0;
-  }
-  .seg-btn {
-    padding: 4px 11px; border: none; background: transparent; color: #9ec4b6;
-    font-size: 12px; font-weight: 600; border-radius: 5px;
-  }
-  .seg-btn.active { background: #225c49; color: #fff; }
-  .seg-btn.active.amber { background: #b45309; color: #fff; }
-
+  /* Puzzle Mode */
   .pz-step-pill {
     display: none;
     padding: 3px 12px;
@@ -634,46 +543,7 @@
     line-height: 1.4;
   }
 
-  /* Unified Right-Sidebar Paipu Library (Scheme 1) */
-  #paipuLibBtn.active {
-    background: #1e7a56;
-    border-color: #34d399;
-    color: #fff;
-  }
-  .paipu-lib-sidebar {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-height: 0;
-    height: 100%;
-    overflow: hidden;
-  }
-  .pl-card {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .pl-hdr {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid rgba(255,255,255,0.08);
-  }
-  .pl-hdr-title {
-    font-size: 13.5px;
-    font-weight: 800;
-    color: #fde68a;
-    white-space: nowrap;
-  }
-  .pl-hdr-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
+  /* Paipu Library List Items */
   .pl-mini-btn {
     padding: 3px 7px;
     font-size: 11px;
@@ -689,27 +559,6 @@
   .pl-mini-btn.green { border-color: rgba(52,211,153,0.42); color: #a7f3d0; background: rgba(22,101,52,0.28); }
   .pl-mini-btn.green:hover { background: rgba(22,101,52,0.55); }
   .pl-mini-btn.danger:hover { border-color: rgba(248,113,113,0.6); color: #fecaca; background: rgba(153,27,27,0.35); }
-  .pl-tabs {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 4px;
-    background: rgba(0,0,0,0.28);
-    padding: 3px;
-    border-radius: 7px;
-    border: 1px solid rgba(255,255,255,0.08);
-  }
-  .pl-tab {
-    padding: 4px 2px;
-    font-size: 11.5px;
-    font-weight: 700;
-    border: none;
-    border-radius: 5px;
-    background: transparent;
-    color: #8fb8aa;
-    cursor: pointer;
-  }
-  .pl-tab:hover { color: #eef5f2; background: rgba(255,255,255,0.06); }
-  .pl-tab.active { background: #1e7a56; color: #fff; }
   .pl-list {
     flex: 1;
     min-height: 0;

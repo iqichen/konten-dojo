@@ -2,8 +2,8 @@
 Bridge between Majsoul paipu JSON and RiichiEnv unified replay specs (`init_state.wall` + `steps`).
 
 Enables:
-  - Play 1: Importing Majsoul mistakes into 「⚡ 一念之间」 (single turn or full-game mistake queue)
-  - Play 2: Taking over any Majsoul turn in 「⚔️ 实战练习」 with either exact original wall or randomized remaining wall
+  - Play 1: Importing Majsoul mistakes into 何切 (single turn or full-game mistake queue)
+  - Play 2: Taking over any Majsoul turn in 全局 with either exact original wall or randomized remaining wall
 """
 from __future__ import annotations
 

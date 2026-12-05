@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>魂天道场 · 日麻决策与实战训练台</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E" />
-<link rel="stylesheet" href="/static/css/panel.css?v=3.2.2" />
-<link rel="stylesheet" href="/static/css/table.css?v=3.2.5" />
+<link rel="stylesheet" href="/static/css/panel.css?v=3.3" />
+<link rel="stylesheet" href="/static/css/table.css?v=3.3" />
 </head>
 <body>
 
 <input type="file" id="jsonFileInput" accept=".json,application/json" style="display:none;" onchange="handleImportJson(event)" />
 <div id="toastMsg" class="toast"></div>
-<div id="dropOverlay" class="drop-overlay">📂 松开鼠标即可导入道场牌谱或难题 JSON</div>
+<div id="dropOverlay" class="drop-overlay">松开鼠标导入牌谱 JSON</div>
 
 <div class="app-shell">
   <!-- Left: Full 100vh Mahjong Table Stage (toggles between Puzzle & Play) -->
@@ -46,7 +46,7 @@
           </svg>
           <div class="brand-text" style="display:flex;flex-direction:row;align-items:baseline;gap:5px;">
             <span class="brand-title">魂天道场</span>
-            <span id="brandVer" style="font-size:11px;font-weight:700;color:#8fb8aa;opacity:0.85;letter-spacing:0.3px;">v3.2</span>
+            <span id="brandVer" style="font-size:11px;font-weight:700;color:#8fb8aa;opacity:0.85;letter-spacing:0.3px;">v3.3</span>
           </div>
         </div>
         <div class="mode-seg" id="modeSeg" data-idx="0">
@@ -128,7 +128,7 @@
       <div class="side-card" style="flex:1;min-height:0;display:flex;flex-direction:column;">
         <h3>
           <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
-            <span id="pzCardTitle">🎯 请选择最优打法</span>
+            <span id="pzCardTitle">请选择最优打法</span>
             <span id="pzVerdictPill" class="verdict-pill"></span>
           </span>
           <span id="pzIntentHint" style="font-size:11px;color:#8fb8aa;font-weight:400;flex-shrink:0;"></span>
@@ -137,8 +137,8 @@
         <div class="pz-step-pill" id="pzStepPill" style="margin-bottom:8px;"></div>
         <div class="pz-options" id="pzOptions"></div>
         <div id="pzAnswerPanel" style="color:#89aba0;line-height:1.5;overflow-y:auto;flex:1;padding-right:2px;">
-          请从选项卡片（或直接点手牌中带 A/B/C/D 标签的牌）选出最优解。<br>
-          <small style="color:#6d9487;">支持快捷键：1~4 / A~D 答题，空格或回车下一题</small>
+          点击右侧选项卡片或手牌上方标签作答。<br>
+          <small style="color:#6d9487;">快捷键：1–4 / A–D 作答，空格或回车下一题</small>
         </div>
       </div>
     </div>
@@ -149,7 +149,7 @@
 
       <div class="side-card collapsible" id="cardEval">
         <h3 class="card-toggle" onclick="togglePlayPanel('eval')">
-          <span style="white-space:nowrap;">📊 实时段位</span>
+          <span style="white-space:nowrap;">实时段位</span>
           <span class="toggle-meta" style="white-space:nowrap;flex-shrink:0;"><span id="liveRankBadge" style="color:#f5c542;font-weight:600;"></span><span class="chev" id="chevEval">▾</span></span>
         </h3>
         <div class="card-body" id="liveEvalPanel" style="color:#89aba0;">
@@ -159,21 +159,21 @@
 
       <div class="side-card collapsible" id="cardUkeire">
         <h3 class="card-toggle" onclick="togglePlayPanel('ukeire')">
-          <span>🎯 牌效进张 & 听牌</span>
+          <span>牌效进张与听牌</span>
           <span class="chev" id="chevUkeire">▾</span>
         </h3>
         <div class="card-body" id="ukeirePanel" style="color:#89aba0;font-size:11.5px;">
-          鼠标悬停手牌即可查看切牌后的有效进张与剩余枚数。
+          悬停手牌查看切牌后的有效进张与剩余枚数。
         </div>
       </div>
 
       <div class="side-card collapsible collapsed" id="cardHint">
         <h3 class="card-toggle" onclick="togglePlayPanel('hint')">
-          <span>💡 满血 Mortal 建议</span>
+          <span>Mortal 建议</span>
           <span class="chev" id="chevHint">▸</span>
         </h3>
         <div class="card-body" id="hintPanel" style="color:#89aba0;">
-          展开后将自动拉取本巡满血 Mortal Top-5 推荐与 Q 值。
+          展开后自动拉取本巡 Mortal Top-5 推荐与 Q 值。
         </div>
       </div>
     </div>
@@ -187,14 +187,14 @@
     <div class="dock-footer" id="footPuzzle">
       <button class="dock-ghost-btn" id="prevPzBtn" onclick="prevPuzzle()" disabled title="回到上一题" style="padding:6px 10px;">←</button>
       <button class="dock-ghost-btn" onclick="saveCurrentToLibrary()" title="保存本题到本地牌谱">存局</button>
-      <button class="dock-ghost-btn" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="带着本局面进入实战练习亲手打完">亲手打</button>
+      <button class="dock-ghost-btn" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="进入全局接管本局面手打">接管</button>
       <button class="primary dock-next-btn" id="genPuzzleBtn" onclick="loadPuzzle()">下一题 →</button>
     </div>
 
     <div class="dock-footer" id="footPlay" style="display:none;">
-      <button class="dock-ghost-btn" id="undoPlayBtn" onclick="undoPlayMove()" disabled style="flex:1;" title="回到本局上一步">↩ 悔棋</button>
-      <button class="dock-ghost-btn" onclick="saveCurrentToLibrary()" style="flex:1;" title="保存当前实战局面到本地牌谱">存局</button>
-      <button class="dock-amber-btn" onclick="convertPlayToPuzzle()" style="flex:1;" title="把当前实战局面转为一念之间何切并启动推演">转何切</button>
+      <button class="dock-ghost-btn" id="undoPlayBtn" onclick="undoPlayMove()" disabled style="flex:1;" title="回到本局上一步">悔棋</button>
+      <button class="dock-ghost-btn" onclick="saveCurrentToLibrary()" style="flex:1;" title="保存当前局面到本地牌谱">存局</button>
+      <button class="dock-amber-btn" onclick="convertPlayToPuzzle()" style="flex:1;" title="转为当前局面何切并启动推演">转何切</button>
     </div>
   </div>
 </div>
@@ -204,9 +204,10 @@
   <div class="modal" id="modalContent"></div>
 </div>
 
-<script src="/static/js/table.js?v=3.2.4"></script>
-<script src="/static/js/play.js?v=3.2.1"></script>
-<script src="/static/js/puzzle.js?v=3.2.1"></script>
-<script src="/static/js/paipu_lib.js?v=3.2.2"></script>
+<script src="/static/js/table.js?v=3.3"></script>
+<script src="/static/js/play.js?v=3.3"></script>
+<script src="/static/js/puzzle.js?v=3.3"></script>
+<script src="/static/js/paipu_lib.js?v=3.3"></script>
+<script src="/static/js/app.js?v=3.3"></script>
 </body>
 </html>

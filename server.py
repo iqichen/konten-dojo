@@ -50,7 +50,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.2"
+APP_VERSION = "3.3"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:

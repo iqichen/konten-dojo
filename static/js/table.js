@@ -1,6 +1,6 @@
 const Z_CN = { E:"东", S:"南", W:"西", N:"北", P:"白", F:"发", C:"中" };
 const DIFF_OPTS = [
-  ["konten", "魂天 (满血)"],
+  ["konten", "魂天"],
   ["saint",  "雀圣"],
   ["master", "雀豪"],
   ["expert", "雀杰"],
