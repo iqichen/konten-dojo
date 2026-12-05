@@ -6,7 +6,12 @@
 
 ## ⚡ 安装与启动
 
-以下为 Windows PowerShell 一键部署命令（Python 3.10-3.12 通用，**无需安装 Rust 编译器**）：
+### 0. 零基础前置（已装 Python 3.10-3.12 和 Git 可跳过）
+- **安装 Python 3.11**：前往 [python.org/downloads](https://www.python.org/downloads/release/python-3119/) 下载 Windows 安装包（推荐 64-bit），安装界面底部**务必勾选 `Add python.exe to PATH`**；或直接在 PowerShell 运行：`winget install Python.Python.3.11`
+- **安装 Git**（若未安装）：前往 [git-scm.com](https://git-scm.com/downloads/win) 默认下一步安装，或运行：`winget install Git.Git`
+- *装完后**关闭并重新打开 PowerShell**，再执行下方一键命令即可。*
+
+### 1. 一键部署（Windows PowerShell，**无需安装 Rust 编译器**）
 
 - **CPU 版（无独显通用）**
   ```powershell
