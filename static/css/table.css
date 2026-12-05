@@ -1,0 +1,587 @@
+  /* Tile-back color switcher in bottom-left corner of table stage */
+  .corner-back {
+    position: absolute;
+    bottom: 14px;
+    left: 18px;
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: rgba(6, 20, 16, 0.86);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 99px;
+    padding: 4px 9px;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.32);
+  }
+  .back-picker-lbl { font-size: 11px; color: #8fb8aa; margin-right: 1px; }
+  .back-dot {
+    width: 14px; height: 14px; border-radius: 50%;
+    padding: 0; border: 1.5px solid rgba(255,255,255,0.38);
+    cursor: pointer; transition: transform 0.12s, box-shadow 0.12s;
+  }
+  .back-dot:hover { transform: scale(1.18); }
+  .back-dot.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(245,197,66,0.85); transform: scale(1.12); }
+  .back-dot.c-red    { background: linear-gradient(135deg, #dc2626, #7f1d1d); }
+  .back-dot.c-green  { background: linear-gradient(135deg, #278a63, #0e402c); }
+  .back-dot.c-amber  { background: linear-gradient(135deg, #f5bd33, #b36b00); }
+  .back-dot.c-blue   { background: linear-gradient(135deg, #2e77c2, #123462); }
+  .back-dot.c-black  { background: linear-gradient(135deg, #2d313a, #0d0f13); border-color: #d4a63e; }
+
+  /* Outer felt container (fills left grid column; centers & clips scaled .table-stage) */
+  .table-wrap {
+    background: radial-gradient(ellipse at 50% 44%, #155340 0%, #0d392c 58%, #072219 100%);
+    border: 1.5px solid rgba(245, 197, 66, 0.28);
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    position: relative;
+    box-shadow: inset 0 0 70px rgba(0,0,0,0.45);
+  }
+
+  /* Fixed 1180x840 logical design-space canvas (uniformly scaled by ResizeObserver) */
+  .table-stage {
+    --pad-x: 16px;
+    --pad-y: 10px;
+    --lg-w: 64px;
+    --sm-w: 36px;
+    --rtb-w: 40px;
+    --rtb-h: 54px;
+    --rlr-w: 38px;
+    --rlr-h: 51.5px;
+    --core-w: 256px;
+    --core-h: 196px;
+    --opp-w: 36px;
+    --side-inset: 64px;
+    --meld-edge: 78px;
+    width: 1180px;
+    height: 840px;
+    flex-shrink: 0;
+    padding: var(--pad-y) var(--pad-x);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    transform-origin: center center;
+    will-change: transform;
+  }
+
+  /* Compact top-left 5-tile Dora Indicator box (aligned with top opponent hand) */
+  .corner-dora {
+    position: absolute;
+    top: 23px;
+    left: 18px;
+    z-index: 5;
+    background: rgba(6, 20, 16, 0.86);
+    border: 1px solid rgba(245, 197, 66, 0.36);
+    border-radius: 9px;
+    padding: 4px 6px;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+  }
+  .tile.dora-sm {
+    width: var(--opp-w);
+    height: calc(var(--opp-w) * 1.32);
+    border-bottom-width: 2.5px;
+    border-radius: 4px;
+    padding: 1.5px;
+  }
+
+  /* Tenhou Wide Arena (holds centered square-core + 4 rivers) */
+  .arena {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+  }
+
+  /* Opponent outer wraps (anchored directly to .table-stage for exact 4-way symmetry) */
+  .opp-top-wrap {
+    position: absolute;
+    top: 28px;
+    left: var(--pad-x);
+    right: var(--pad-x);
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .opp-top-wrap::before {
+    content: "";
+    flex: 1 1 0;
+    min-width: 214px;
+  }
+  .opp-top-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .opp-top-hand { display: flex; gap: 2px; align-items: center; flex-shrink: 0; }
+  .opp-top-wrap .melds-wrap {
+    flex: 1 1 0;
+    min-width: max-content;
+    justify-content: flex-end;
+    align-items: flex-start;
+  }
+  .opp-top-wrap .melds-wrap .meld-group:first-child { margin-left: var(--opp-w); }
+  .opp-top-wrap .melds-wrap .meld-group:last-child {
+    margin-right: 126px;
+  }
+
+  .opp-left-wrap,
+  .opp-right-wrap {
+    position: absolute;
+    top: 96px;
+    bottom: 132px;
+    display: flex;
+    flex-direction: column;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .opp-left-wrap  { left: var(--side-inset); align-items: flex-start; }
+  .opp-right-wrap { right: var(--side-inset); align-items: flex-end; }
+  .opp-left-wrap::before,
+  .opp-right-wrap::after { content: ""; flex: 1 1 0; min-height: 0; }
+  .opp-side-center {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .opp-left-wrap .opp-side-center  { align-items: flex-start; }
+  .opp-right-wrap .opp-side-center { align-items: flex-end; }
+  .opp-side-hand { display: flex; flex-direction: column; gap: 2px; }
+
+  .seat-chip {
+    background: rgba(6, 22, 17, 0.85);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 6px;
+    padding: 2px 9px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #bfe0d3;
+    white-space: nowrap;
+  }
+  .seat-chip.riichi-on {
+    border-color: rgba(239,68,68,0.75);
+    color: #fecaca;
+    box-shadow: 0 0 10px rgba(239,68,68,0.32);
+  }
+  .seat-chip.active-turn {
+    border-color: rgba(56,189,248,0.7);
+    color: #bae6fd;
+  }
+
+  /* Side melds (symmetric 3-slot flex: bottom-left for 上家, top-right for 下家) */
+  .side-melds { display: flex; flex-direction: column; gap: 6px; flex: 1 1 0; min-height: max-content; }
+  .opp-left-wrap .side-melds  { align-items: flex-start; justify-content: flex-end; }
+  .opp-left-wrap .meld-col    { align-items: flex-start; }
+  .opp-right-wrap .side-melds { align-items: flex-end; justify-content: flex-start; }
+  .opp-right-wrap .meld-col   { align-items: flex-end; }
+  .opp-left-wrap .side-melds .meld-col:first-child  { margin-top: 30px; }
+  .opp-right-wrap .side-melds .meld-col:last-child  { margin-bottom: 30px; }
+  .meld-col {
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .tile.meld-v {
+    width: 48px;
+    height: 34px;
+    padding: 1.5px;
+    border-bottom-width: 2px;
+    border-radius: 4px;
+  }
+  .tile.meld-v img {
+    width: 32px;
+    height: 45px;
+    transform: rotate(-90deg);
+  }
+  .tile.meld-v.left-rot img { transform: rotate(90deg); }
+  .tile.meld-v.called-upright {
+    width: 35px;
+    height: 47px;
+  }
+  .tile.meld-v.called-upright img {
+    width: 100%; height: 100%; transform: none;
+  }
+  .tile.meld-h {
+    width: 35px;
+    height: 48px;
+    padding: 1.5px;
+    border-bottom-width: 2px;
+    border-radius: 4px;
+  }
+  .tile.meld-h.called-side {
+    width: 48px;
+    height: 35px;
+  }
+  .tile.meld-h.called-side img {
+    width: 32px;
+    height: 45px;
+    transform: rotate(90deg);
+  }
+  .tile.sm.called-side {
+    width: 48px;
+    height: 35px;
+  }
+  .tile.sm.called-side img {
+    width: 32px;
+    height: 45px;
+    transform: rotate(90deg);
+  }
+
+  /* Wide Center Core + 4 Flush 6-per-Row Rivers */
+  .square-core {
+    position: relative;
+    width: var(--core-w);
+    height: var(--core-h);
+    margin-top: 86px;
+    flex-shrink: 0;
+  }
+  .center-box {
+    width: 100%;
+    height: 100%;
+    border-radius: 14px;
+    background: linear-gradient(145deg, #071b15, #0a241c);
+    border: 2px solid rgba(245, 197, 66, 0.52);
+    box-shadow: 0 0 32px rgba(0,0,0,0.58), inset 0 0 22px rgba(245,197,66,0.09);
+    position: relative;
+  }
+  .center-info {
+    position: absolute;
+    inset: 42px 44px;
+    padding: 2px 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: rgba(16, 48, 38, 0.54);
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.08);
+    overflow: hidden;
+  }
+  .round-title { font-size: 24px; font-weight: 900; color: #fde68a; letter-spacing: 0.8px; line-height: 1.08; }
+  .round-meta { font-size: 13px; color: #a7d5c5; margin-top: 3px; font-weight: 700; line-height: 1.15; }
+  .sticks-row {
+    display: flex; gap: 10px; margin-top: 4px;
+    font-size: 12.5px; color: #cbd5e1;
+    align-items: center; font-weight: 700; line-height: 1.1;
+  }
+  .stick-1000 {
+    display: inline-block; width: 22px; height: 5px; background: #f8fafc; border-radius: 2px;
+    position: relative; vertical-align: 1px; margin-right: 4px; border: 0.5px solid #94a3b8;
+  }
+  .stick-1000::after {
+    content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    width: 4px; height: 4px; border-radius: 50%; background: #ef4444;
+  }
+  .stick-100 {
+    display: inline-block; width: 20px; height: 5px; background: #f8fafc; border-radius: 2px;
+    position: relative; vertical-align: 1px; margin-right: 4px; border: 0.5px solid #94a3b8;
+    background-image: radial-gradient(#1e293b 1px, transparent 1px);
+    background-size: 4px 4px;
+  }
+
+  /* 4 Seat Score Edges inside Center Box */
+  .seat-edge {
+    position: absolute;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: 14.5px; font-weight: 800; color: #e2f5ee;
+    height: 22px;
+  }
+  .seat-edge.bottom { bottom: 7px; left: 0; right: 0; }
+  .seat-edge.top    { top: 7px; left: 0; right: 0; }
+  .seat-edge.right  { right: -60px; top: 50%; width: 156px; transform: translateY(-50%) rotate(-90deg); }
+  .seat-edge.left   { left: -60px; top: 50%; width: 156px; transform: translateY(-50%) rotate(90deg); }
+  .wind-badge {
+    width: 22px; height: 22px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 5px; font-weight: 900; font-size: 12.5px;
+    background: rgba(255,255,255,0.13); color: #d1fae5; flex-shrink: 0;
+  }
+  .wind-badge.oya { background: #dc2626; color: #fff; box-shadow: 0 0 8px rgba(239,68,68,0.65); }
+  .score-val { font-weight: 800; color: #eef5f2; font-variant-numeric: tabular-nums; }
+
+  /* 1000-pt Riichi bars embedded symmetrically on each active riichi seat's edge */
+  .riichi-bar {
+    display: none;
+    position: absolute;
+    width: 80px; height: 6.5px;
+    background: #f8fafc; border-radius: 3px;
+    border: 1px solid #94a3b8;
+    box-shadow: 0 0 10px rgba(239,68,68,0.75);
+    z-index: 2;
+  }
+  .riichi-bar.show { display: block; }
+  .riichi-bar::after {
+    content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    width: 5px; height: 5px; border-radius: 50%; background: #ef4444;
+  }
+  .riichi-bar.on-bottom { bottom: 32px; left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-top    { top: 32px; left: 50%; transform: translateX(-50%); }
+  .riichi-bar.on-right  { right: -5px; top: 50%; transform: translateY(-50%) rotate(-90deg); }
+  .riichi-bar.on-left   { left: -5px; top: 50%; transform: translateY(-50%) rotate(90deg); }
+
+  /* 4 Rotated 6-per-Row Rivers hugging the Center Box */
+  .river-box {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .river-row { display: flex; gap: 3px; align-items: center; }
+  .river-bottom { top: 205px; left: 0; }
+  .river-top    { bottom: 205px; right: 0; transform: rotate(180deg); }
+  .river-right  {
+    left: 265px;
+    top: 219.5px;
+    transform: rotate(-90deg);
+    transform-origin: 0 0;
+  }
+  .river-left   {
+    left: -9px;
+    top: -23.5px;
+    transform: rotate(90deg);
+    transform-origin: 0 0;
+  }
+  .tile.river-tb { width: var(--rtb-w); height: var(--rtb-h); border-bottom-width: 2.5px; border-radius: 5px; padding: 1.5px; }
+  .tile.river-lr { width: var(--rlr-w); height: var(--rlr-h); border-bottom-width: 2.5px; border-radius: 5px; padding: 1.5px; }
+
+  /* Seat info pill (bottom self strip) */
+  .seat-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    background: rgba(0,0,0,0.44);
+    padding: 3px 10px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    white-space: nowrap;
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+  .riichi-tag {
+    background: #e53e3e; color: #fff; font-size: 10px; font-weight: 700;
+    padding: 1px 6px; border-radius: 99px; letter-spacing: 1px;
+  }
+
+  /* Mahjong Tiles (fixed design-space px) */
+  .tile {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(180deg, #ffffff 0%, #f5efe0 100%);
+    border: 1px solid #d2c6ae;
+    border-bottom: 4px solid #b5a68a;
+    border-right: 1px solid #c5b89e;
+    border-radius: 6px;
+    padding: 2px;
+    position: relative;
+    transition: transform 0.1s, box-shadow 0.1s;
+    flex-shrink: 0;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.38);
+    overflow: hidden;
+  }
+  .tile img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block; }
+  .tile.xs { width: 24px; height: 33px; border-bottom-width: 2px; border-radius: 4px; padding: 1px; }
+  .tile.sm { width: var(--sm-w); height: 48.5px; border-bottom-width: 2.5px; border-radius: 5px; padding: 1.5px; }
+  .tile.md { width: 51px; height: 68px; border-bottom-width: 5px; border-radius: 6px; padding: 2px; }
+  .tile.win-md { width: 38px; height: 52px; border-bottom-width: 3px; border-radius: 5px; padding: 1.5px; }
+  .tile.lg { width: var(--lg-w); height: 87px; border-bottom-width: 5px; border-radius: 7px; padding: 2.5px; }
+  .tile.red5 {
+    border-color: #f43f5e;
+    box-shadow: 0 2px 8px rgba(244, 63, 94, 0.45);
+  }
+  .tile.dora {
+    background: linear-gradient(180deg, #fffdf0 0%, #fef0c7 100%);
+    box-shadow: inset 0 0 0 2px #eab308, 0 0 12px rgba(234, 179, 8, 0.72);
+  }
+  .tile.tsumogiri { background: #b4bebc; border-color: #9ba5a3; border-bottom-color: #848e8c; }
+  .tile.tsumogiri img { filter: brightness(0.76) saturate(0.74); }
+  .tile.same-hi {
+    outline: 2px solid var(--cyan);
+    outline-offset: -1px;
+    z-index: 6;
+  }
+  .tile.riichi-tile {
+    transform: rotate(90deg);
+    margin: 0 8px;
+    border-color: #ef4444;
+  }
+  .tile.latest { outline: 2px solid var(--cyan); z-index: 2; }
+  .tile.called-away {
+    background: rgba(245, 239, 224, 0.28);
+    border-color: rgba(210, 198, 174, 0.32);
+    border-bottom-color: rgba(181, 166, 138, 0.32);
+    box-shadow: none;
+  }
+  .tile.called-away img { opacity: 0.30; }
+
+  /* Pattern E (素面双菱暗印) + 5 Switchable Colors (红/绿/黄/蓝/黑) */
+  .tile.back {
+    border-radius: 5px;
+    padding: 0;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.34), inset 0 -2px 3px rgba(0,0,0,0.28), 0 2.5px 0 #e2e8f0, 0 4px 7px rgba(0,0,0,0.42);
+    background: linear-gradient(155deg, #c82323 0%, #961414 58%, #6c0b0b 100%);
+    border: 1px solid #e06d53;
+    border-bottom: 1px solid #e06d53;
+  }
+  .tile.back::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(135deg, rgba(255,255,255,0.20) 0%, transparent 48%, rgba(0,0,0,0.12) 100%);
+  }
+  .tile.back::after {
+    content: ""; position: absolute; width: 54%; height: 42%; pointer-events: none;
+    background-repeat: no-repeat; background-position: center; background-size: contain;
+    opacity: 0.34;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpolygon points='20,3 37,20 20,37 3,20' fill='none' stroke='%23fff8dc' stroke-width='2.4'/%3E%3Cpolygon points='20,10 30,20 20,30 10,20' fill='%23fff8dc' opacity='0.55'/%3E%3C/svg%3E");
+  }
+  body[data-tile-back="green"] .tile.back {
+    background: linear-gradient(155deg, #278a63 0%, #176144 58%, #0e402c 100%);
+    border-color: #46b588;
+  }
+  body[data-tile-back="amber"] .tile.back {
+    background: linear-gradient(155deg, #f5bd33 0%, #d88d0a 58%, #b36b00 100%);
+    border-color: #fcd34d;
+  }
+  body[data-tile-back="blue"] .tile.back {
+    background: linear-gradient(155deg, #2e77c2 0%, #1c508f 58%, #123462 100%);
+    border-color: #63b3ed;
+  }
+  body[data-tile-back="black"] .tile.back {
+    background: linear-gradient(155deg, #2d313a 0%, #191c22 58%, #0d0f13 100%);
+    border-color: rgba(245,197,66,0.55);
+  }
+  .tile.opp-back-h { width: var(--opp-w); height: 47.5px; }
+  .tile.opp-back-v { width: 47px; height: 30px; }
+
+  /* Human Hand Zone */
+  .bottom-zone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    padding-top: 2px;
+    width: 100%;
+    max-width: 100%;
+    position: relative;
+    z-index: 4;
+  }
+  .bottom-zone.pz-bottom .hand-wrap {
+    margin-top: 14px;
+  }
+  .status-strip {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center;
+    font-size: 13px;
+  }
+  .tenpai-pill {
+    background: rgba(245, 197, 66, 0.2);
+    border: 1px solid var(--gold);
+    color: var(--gold);
+    padding: 2px 10px; border-radius: 99px; font-weight: 700;
+  }
+  .furiten-pill {
+    background: rgba(229, 72, 77, 0.25);
+    border: 1px solid var(--red);
+    color: #fca5a5;
+    padding: 2px 8px; border-radius: 99px; font-weight: 700;
+  }
+  .action-bar {
+    position: absolute;
+    bottom: 126px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100% - 16px);
+    display: flex; flex-wrap: wrap; gap: 6px 8px; justify-content: center; align-items: center;
+    z-index: 8;
+  }
+  .action-bar.has-actions {
+    background: rgba(6, 22, 17, 0.86);
+    border: 1px solid rgba(245, 197, 66, 0.34);
+    border-radius: 12px;
+    padding: 6px 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(4px);
+  }
+  .action-bar:empty { display: none; }
+  .act-btn {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 12px 5px 6px; font-size: 13px; font-weight: 700; border-radius: 8px;
+    background: linear-gradient(180deg, rgba(16, 42, 33, 0.94), rgba(9, 26, 20, 0.96));
+    border: 1px solid rgba(245, 197, 66, 0.28); color: #f1f5f9;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+    flex-shrink: 0; transition: transform 0.12s, border-color 0.15s, box-shadow 0.15s;
+  }
+  .act-btn:hover { transform: translateY(-1px); background: linear-gradient(180deg, rgba(22, 56, 44, 0.96), rgba(12, 34, 26, 0.98)); }
+  .act-btn.win { border-color: rgba(253, 224, 71, 0.78); color: #fffbeb; animation: pulse 1.4s infinite; }
+  .act-btn.riichi { border-color: rgba(248, 113, 113, 0.65); }
+  .act-btn.call { border-color: rgba(56, 189, 248, 0.48); }
+  .act-btn.pass { border-color: rgba(148, 163, 184, 0.28); color: #94a3b8; }
+  .act-btn .pz-btn-let {
+    font-size: 11px; font-weight: 800; color: var(--gold);
+    background: rgba(245, 197, 66, 0.16); padding: 1px 5px; border-radius: 4px;
+  }
+
+  /* Unified Japanese seal badge (和/立/碰/吃/杠/过) matching 魂天道场 emblem */
+  .act-seal {
+    width: 24px; height: 24px; border-radius: 5px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 900; font-family: "KaiTi", "STKaiti", "Songti SC", serif;
+    border: 1.2px solid transparent; line-height: 1;
+  }
+  .act-seal.lg { width: 34px; height: 46px; font-size: 18px; border-radius: 6px; }
+  .act-seal.win { background: linear-gradient(145deg, #d97706, #92400e); border-color: #fde68a; color: #fffbeb; }
+  .act-seal.riichi { background: rgba(185, 28, 28, 0.90); border-color: #fca5a5; color: #fff5f5; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.16); }
+  .act-seal.call { background: rgba(15, 76, 129, 0.90); border-color: #7dd3fc; color: #e0f2fe; }
+  .act-seal.pass { background: rgba(51, 65, 85, 0.78); border-color: #94a3b8; color: #cbd5e1; }
+
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(245, 197, 66, 0.45); }
+    50% { box-shadow: 0 0 14px 3px rgba(245, 197, 66, 0.7); }
+  }
+
+  .hand-wrap {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: nowrap;
+    justify-content: center;
+    width: 100%;
+    max-width: 100%;
+  }
+  .hand-wrap::before { content: ""; flex: 1 1 0; min-width: 0; }
+  .hand-tiles {
+    display: flex;
+    align-items: flex-end;
+    gap: 2.5px;
+    flex-shrink: 0;
+  }
+  .tile.lg.playable { cursor: pointer; }
+  .tile.lg.playable:hover {
+    transform: translateY(-10px);
+    box-shadow: 0 8px 16px rgba(0,0,0,0.45), 0 0 0 2px var(--gold);
+  }
+  .tile.lg.disabled { opacity: 0.42; cursor: not-allowed; }
+  .tile.lg.drawn-gap { margin-left: 12px; }
+  .tile.lg.hint-pick {
+    box-shadow: 0 0 0 3px var(--cyan), 0 0 14px rgba(56, 189, 248, 0.85);
+    transform: translateY(-6px);
+  }
+
+  .melds-wrap { display: flex; gap: 8px; flex-wrap: nowrap; align-items: flex-end; flex-shrink: 0; }
+  .hand-wrap .melds-wrap { flex: 1 1 0; min-width: max-content; justify-content: flex-end; }
+  .hand-wrap .melds-wrap .meld-group:first-child { margin-left: 20px; }
+  .meld-group {
+    display: inline-flex; gap: 1.5px; align-items: flex-end; flex-shrink: 0;
+  }
