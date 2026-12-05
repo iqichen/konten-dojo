@@ -465,8 +465,8 @@ def analyze_puzzle_options(
     # Use progressive 2-stage chunks when on_partial is provided so UI renders in ~0.8s!
     chunk_cap = model.hw_profile["rollout_chunk_cap"]
     if chunk_cap <= 0:
-        if on_partial is not None and n_rollouts > 20:
-            chunk_ranges = [(0, 16), (16, n_rollouts)]
+        if on_partial is not None and n_rollouts > 24:
+            chunk_ranges = [(0, 20), (20, n_rollouts)]
         else:
             chunk_ranges = [(0, n_rollouts)]
     else:

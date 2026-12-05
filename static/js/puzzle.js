@@ -577,12 +577,14 @@ function renderPuzzle() {
             evTxt = `<span title="满贯软封顶折算后的局收支基准">收支 <b style="color:${evColor};">${evSign}${an.robust_ev}</b></span>`;
           } else {
             const diff = an.robust_ev - ai1Ev;
-            if (Math.abs(diff) < 500) {
-              evTxt = `<span title="与 AI 一选的局收支差距在 ±500 点以内（40 盘推演误差带内）">较一选 <b style="color:#cbd5e1;">&lt;±500</b></span>`;
+            const nRoll = an.n_rollouts || 40;
+            const evBand = nRoll >= 70 ? 350 : 500;
+            if (Math.abs(diff) < evBand) {
+              evTxt = `<span title="与 AI 一选的局收支差距在 ±${evBand} 点以内（${nRoll} 盘推演误差带内）">较一选 <b style="color:#cbd5e1;">&lt;±${evBand}</b></span>`;
             } else {
               const dSign = diff > 0 ? "+" : "";
               const dColor = diff > 0 ? "#4ade80" : "#f87171";
-              evTxt = `<span title="相对 AI 一选的局收支差（超过 ±500 点误差带）">较一选 <b style="color:${dColor};">${dSign}${diff}</b></span>`;
+              evTxt = `<span title="相对 AI 一选的局收支差（超过 ±${evBand} 点误差带）">较一选 <b style="color:${dColor};">${dSign}${diff}</b></span>`;
             }
           }
         }

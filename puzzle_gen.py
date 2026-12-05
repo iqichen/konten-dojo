@@ -35,7 +35,8 @@ class PuzzleBank:
 
     POOL_CAP = 40
     ANALYSIS_CACHE_LIMIT = 20
-    ROLLOUTS_BY_CHOICES = {0: 40, 2: 50, 4: 40}
+    ROLLOUTS_BY_CHOICES_CPU = {0: 40, 2: 50, 4: 40}
+    ROLLOUTS_BY_CHOICES_GPU = {0: 80, 2: 100, 4: 80}
     SCENARIO_KEYS = ("all", "efficiency", "call", "riichi", "defense", "all_last")
     SCENARIO_CN = {
         "all": "综合随机",
@@ -47,9 +48,9 @@ class PuzzleBank:
     }
     LEGACY_STAGE_MAP = {"early": "efficiency", "mid": "all", "late": "defense"}
 
-    @classmethod
-    def _rollouts_for_choices(cls, n: int) -> int:
-        return cls.ROLLOUTS_BY_CHOICES.get(n, 40)
+    def _rollouts_for_choices(self, n: int) -> int:
+        tbl = self.ROLLOUTS_BY_CHOICES_GPU if getattr(self.model, "is_cuda", False) else self.ROLLOUTS_BY_CHOICES_CPU
+        return tbl.get(n, 80 if getattr(self.model, "is_cuda", False) else 40)
 
     def __init__(self):
         self.lock = threading.Lock()
