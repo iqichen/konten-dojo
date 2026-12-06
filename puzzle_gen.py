@@ -41,6 +41,8 @@ class PuzzleBank:
     ANALYSIS_CACHE_LIMIT = 20
     ROLLOUTS_BY_CHOICES_CPU = {0: 40, 2: 50, 4: 40}
     ROLLOUTS_BY_CHOICES_GPU = {0: 80, 2: 100, 4: 80}
+    DEEP_ROLLOUTS_CPU = 200
+    DEEP_ROLLOUTS_GPU = 500
     SCENARIO_KEYS = ("all", "efficiency", "call", "riichi", "defense", "all_last")
     SCENARIO_CN = {
         "all": "综合随机",
@@ -55,6 +57,9 @@ class PuzzleBank:
     def _rollouts_for_choices(self, n: int) -> int:
         tbl = self.ROLLOUTS_BY_CHOICES_GPU if getattr(self.model, "is_cuda", False) else self.ROLLOUTS_BY_CHOICES_CPU
         return tbl.get(n, 80 if getattr(self.model, "is_cuda", False) else 40)
+
+    def deep_rollouts_target(self) -> int:
+        return self.DEEP_ROLLOUTS_GPU if getattr(self.model, "is_cuda", False) else self.DEEP_ROLLOUTS_CPU
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -74,6 +79,8 @@ class PuzzleBank:
         self._next_ready: Dict[Tuple[str, int], List[dict]] = {}
         self._analyses: Dict[str, Dict[str, Any]] = {}
         self._analysis_order: List[str] = []
+        self._job_metas: Dict[str, dict] = {}
+        self._job_meta_order: List[str] = []
 
     def start_worker(self):
         if self._worker_started:
@@ -101,6 +108,15 @@ class PuzzleBank:
                 old_id = self._analysis_order.pop(0)
                 self._analyses.pop(old_id, None)
 
+    def _store_job_meta(self, puzzle_id: str, job_meta: dict):
+        with self.lock:
+            self._job_metas[puzzle_id] = job_meta
+            if puzzle_id not in self._job_meta_order:
+                self._job_meta_order.append(puzzle_id)
+            while len(self._job_meta_order) > self.ANALYSIS_CACHE_LIMIT:
+                old_id = self._job_meta_order.pop(0)
+                self._job_metas.pop(old_id, None)
+
     def get_analysis(self, puzzle_id: str) -> Dict[str, Any]:
         with self.lock:
             rec = self._analyses.get(puzzle_id)
@@ -127,6 +143,7 @@ class PuzzleBank:
             n_rollouts=n_rollouts,
             cancel_check=cancel_check,
             on_partial=partial_wrap,
+            force_all_options=bool(job_meta.get("force_all_options", False)),
         )
         if res is None:
             return None
@@ -754,6 +771,7 @@ class PuzzleBank:
             "_imported": imported,
             "mode": "free" if is_free else "single",
             "n_rollouts": n_rollouts,
+            "deep_rollouts": self.deep_rollouts_target(),
             "stage": stage,
             "stage_cn": stage_cn,
             "turn": turn,
@@ -780,6 +798,7 @@ class PuzzleBank:
             "ranked": ranked,
             "n_rollouts": n_rollouts,
         }
+        self._store_job_meta(puzzle_id, job_meta)
         return pz_obj, job_meta
 
     def _build_one_puzzle(
@@ -929,6 +948,94 @@ class PuzzleBank:
             imported=True,
         )
         return self._enqueue_analysis(pz_obj, job_meta, background=background)
+
+    def cancel_active_analysis(self) -> dict:
+        """Immediately cancel any in-flight puzzle/deep rollout analysis."""
+        with self._worker_cv:
+            self._active_gen += 1
+            self._pending_jobs = []
+            self._worker_cv.notify_all()
+        return {"ok": True}
+
+    def start_deep_analysis(
+        self,
+        puzzle_id: Optional[str] = None,
+        replay: Optional[dict] = None,
+        ranked: Optional[List[dict]] = None,
+        n_rollouts: Optional[int] = None,
+    ) -> dict:
+        """Start a high-precision deep rollout (default 500 GPU / 200 CPU) for an active or imported puzzle."""
+        self.start_worker()
+        target_n = int(n_rollouts) if n_rollouts else self.deep_rollouts_target()
+        target_n = max(50, min(1000, target_n))
+
+        base_meta = None
+        if puzzle_id:
+            with self.lock:
+                base_meta = self._job_metas.get(puzzle_id)
+
+        if base_meta is not None:
+            env_snap = base_meta["env_snap"]
+            kyoku_events = base_meta["kyoku_events"]
+            pov_seat = base_meta["pov_seat"]
+            board = base_meta["board"]
+            opts_to_run = list(base_meta["ranked"])
+        elif replay and replay.get("seed") is not None:
+            pov_seat = int(replay.get("pov_seat", 0)) % 4
+            env, obs_map, states, kyoku_start = replay_env_to_steps(
+                int(replay["seed"]),
+                str(replay.get("game_mode") or "4p-red-half"),
+                list(replay.get("steps") or []),
+                encode_seat=pov_seat,
+                init_state=replay.get("init_state"),
+            )
+            if env.done() or pov_seat not in obs_map:
+                raise ValueError("该局面无法还原到可操作回合，无法启动深度推演")
+            env_snap = env.clone()
+            kyoku_events = list(env.mjai_log[kyoku_start:])
+            board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_events), pov_seat)
+            if ranked:
+                opts_to_run = [dict(o) for o in ranked]
+            else:
+                res = self.model.evaluate_state(states[pov_seat], pov_seat, "konten")
+                all_cands = res.get("candidates") or res["top"]
+                opts_to_run = [
+                    {
+                        "action_idx": i,
+                        "mjai_type": c.get("mjai_type"),
+                        "pai": c.get("pai"),
+                        "consumed": c.get("consumed", []),
+                        "label": c.get("label", ""),
+                        "q": c.get("q", 0.0),
+                        "q_diff": round(all_cands[0]["q"] - c["q"], 3),
+                    }
+                    for i, c in enumerate(all_cands[:4])
+                ]
+        else:
+            raise ValueError("缺少题目缓存或读档信息，无法启动深度推演")
+
+        analysis_id = f"deep_{uuid.uuid4().hex[:10]}"
+        job_meta = {
+            "puzzle_id": analysis_id,
+            "env_snap": env_snap,
+            "kyoku_events": kyoku_events,
+            "pov_seat": pov_seat,
+            "board": board,
+            "ranked": opts_to_run,
+            "n_rollouts": target_n,
+            "force_all_options": True,
+        }
+        self._store_analysis(analysis_id, "computing", None, progress=(0, target_n))
+        with self._worker_cv:
+            self._active_gen += 1
+            job_meta["gen"] = self._active_gen
+            self._pending_jobs = [job_meta]
+            self._worker_cv.notify()
+        return {
+            "analysis_id": analysis_id,
+            "n_rollouts": target_n,
+            "status": "computing",
+        }
 
     def get_puzzle(self, stage: str = "all", num_choices: int = 4) -> dict:
         stage = self._normalize_stage(stage)

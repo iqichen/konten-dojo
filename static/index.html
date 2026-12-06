@@ -57,11 +57,10 @@
         </div>
       </div>
 
-      <!-- Mode-specific Row 2 Controls -->
-      <div id="subPuzzle" class="dock-row-2">
-        <label class="dock-field">
-          <span>场景</span>
-          <select id="pzScenarioSel" class="dock-select" onchange="setPuzzleStage(this.value)">
+      <!-- Mode-specific Row 2 Controls (Top = Config & Status) -->
+      <div id="subPuzzle" class="dock-toolbar">
+        <div class="tb-group">
+          <select id="pzScenarioSel" class="dock-select tb-sel" title="训练场景" onchange="setPuzzleStage(this.value)">
             <option value="all" selected>综合随机</option>
             <option value="efficiency">牌效何切</option>
             <option value="call">鸣牌判断</option>
@@ -69,38 +68,46 @@
             <option value="defense">立直攻防</option>
             <option value="all_last">南四决胜</option>
           </select>
-        </label>
-        <label class="dock-field">
-          <span>题型</span>
-          <select id="pzChoiceSel" class="dock-select" onchange="setPuzzleChoices(parseInt(this.value, 10))">
-            <option value="4" selected>4 选 1</option>
-            <option value="2">2 选 1</option>
+          <select id="pzChoiceSel" class="dock-select tb-sel" title="作答题型" onchange="setPuzzleChoices(parseInt(this.value, 10))">
+            <option value="4" selected>4选1</option>
+            <option value="2">2选1</option>
             <option value="0">自由切</option>
           </select>
-        </label>
+        </div>
+        <button id="pzStatsPill" class="pz-stats-pill" onclick="togglePuzzleStatsPop()" title="点击展开五维段位详情"></button>
       </div>
 
-      <div id="subPlay" class="dock-row-2" style="display:none;">
-        <button id="playCfgBtn" class="dock-select dock-cfg-btn" onclick="togglePlayCfgPop()">
+      <div id="subPlay" class="dock-toolbar" style="display:none;">
+        <button id="playCfgBtn" class="dock-select dock-cfg-btn tb-sel" onclick="togglePlayCfgPop()">
           <span id="playCfgLabel">半庄 · 雀圣×3</span><span>▾</span>
         </button>
-        <button class="primary dock-new-btn" onclick="startNewGame()">开新局</button>
+        <button id="playStatsPill" class="pz-stats-pill" onclick="togglePlayStatsPop()" title="点击展开本场实时段位详情"></button>
       </div>
 
-      <div id="subPaipu" class="dock-row-2" style="display:none;">
-        <label class="dock-field">
-          <span>分类</span>
-          <select id="plFilterSel" class="dock-select" onchange="setPaipuLibFilter(this.value)">
-            <option value="all">全部</option>
-            <option value="majsoul">雀魂</option>
-            <option value="puzzle">何切</option>
-            <option value="play">实战</option>
-          </select>
-        </label>
-        <div class="dock-paipu-io">
-          <button class="dock-ghost-btn" onclick="exportCurrentJson()" title="导出当前局面 JSON 文件">导出</button>
-          <button class="dock-ghost-btn" onclick="triggerImportJson()" title="从电脑导入 JSON 文件">导入</button>
+      <div id="subPaipu" class="dock-toolbar" style="display:none;">
+        <select id="plFilterSel" class="dock-select tb-sel" title="牌谱分类" onchange="setPaipuLibFilter(this.value)">
+          <option value="all">全部</option>
+          <option value="majsoul">雀魂</option>
+          <option value="tenhou">天凤</option>
+          <option value="puzzle">何切</option>
+          <option value="play">全局</option>
+        </select>
+        <input id="plUrlInput" class="pl-url-input tb-url" type="text" placeholder="粘贴天凤 / 雀魂牌谱链接，回车复盘…" onkeydown="if(event.key==='Enter') importPaipuFromUrl()" />
+        <button id="plUrlBtn" class="pl-url-btn tb-btn" onclick="importPaipuFromUrl()">复盘</button>
+      </div>
+
+      <!-- Puzzle Stats Dropdown Popover -->
+      <div id="pzStatsPop" class="play-cfg-pop pz-stats-pop">
+        <div id="pzStageStats"></div>
+      </div>
+
+      <!-- Live Play Stats Dropdown Popover -->
+      <div id="playStatsPop" class="play-cfg-pop pz-stats-pop">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11.5px;color:#8fb8aa;">
+          <span>本场实时段位</span>
+          <span id="liveRankBadge" style="color:#f5c542;font-weight:700;"></span>
         </div>
+        <div id="liveEvalPanel" style="color:#89aba0;">出牌后将实时反馈 Mortal 操作分与妙手率。</div>
       </div>
 
       <!-- Play Settings Dropdown Popover -->
@@ -121,10 +128,6 @@
 
     <!-- Dock Body: Puzzle -->
     <div class="dock-body" id="puzzleSideBody">
-      <div class="side-card pz-stats-card">
-        <div id="pzStageStats"></div>
-      </div>
-
       <div class="side-card" style="flex:1;min-height:0;display:flex;flex-direction:column;">
         <h3>
           <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
@@ -135,10 +138,20 @@
         </h3>
         <div id="msQueueBar" class="ms-queue-bar" style="display:none;"></div>
         <div class="pz-step-pill" id="pzStepPill" style="margin-bottom:8px;"></div>
-        <div class="pz-options" id="pzOptions"></div>
-        <div id="pzAnswerPanel" style="color:#89aba0;line-height:1.5;overflow-y:auto;flex:1;padding-right:2px;">
-          点击右侧选项卡片或手牌上方标签作答。<br>
-          <small style="color:#6d9487;">快捷键：1–4 / A–D 作答，空格或回车下一题</small>
+        <div class="pz-scroll-wrap">
+          <div class="pz-options" id="pzOptions"></div>
+          <div id="pzAnswerPanel" style="color:#89aba0;line-height:1.5;">
+            点击右侧选项卡片或手牌上方标签作答。<br>
+            <small style="color:#6d9487;">快捷键：1–4 / A–D 作答，空格或回车下一题</small>
+          </div>
+          <div class="dock-fab" id="fabPuzzle">
+            <button class="fab-ghost" id="prevPzBtn" onclick="prevPuzzle()" disabled title="回到上一题">←</button>
+            <button class="fab-ghost" onclick="saveCurrentToLibrary()" title="保存本题到本地牌谱">存局</button>
+            <button class="fab-ghost" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="进入全局接管本局面手打">接管</button>
+            <span class="fab-sep"></span>
+            <button class="pz-deep-btn fab-deep" id="pzDeepBtn" style="display:none;" onclick="triggerDeepRollout()" title="运行高精度平行宇宙推演"></button>
+            <button class="primary fab-primary" id="genPuzzleBtn" onclick="loadPuzzle()">下一题 →</button>
+          </div>
         </div>
       </div>
     </div>
@@ -146,16 +159,6 @@
     <!-- Dock Body: Play -->
     <div class="dock-body" id="playSideBody" style="display:none;overflow-y:auto;">
       <div id="msPlayBar" class="ms-play-bar" style="display:none;"></div>
-
-      <div class="side-card collapsible" id="cardEval">
-        <h3 class="card-toggle" onclick="togglePlayPanel('eval')">
-          <span style="white-space:nowrap;">实时段位</span>
-          <span class="toggle-meta" style="white-space:nowrap;flex-shrink:0;"><span id="liveRankBadge" style="color:#f5c542;font-weight:600;"></span><span class="chev" id="chevEval">▾</span></span>
-        </h3>
-        <div class="card-body" id="liveEvalPanel" style="color:#89aba0;">
-          出牌后将实时反馈 Mortal 操作分与妙手率。
-        </div>
-      </div>
 
       <div class="side-card collapsible" id="cardUkeire">
         <h3 class="card-toggle" onclick="togglePlayPanel('ukeire')">
@@ -176,29 +179,25 @@
           展开后自动拉取本巡 Mortal Top-5 推荐与 Q 值。
         </div>
       </div>
+
+      <div class="dock-fab" id="fabPlay" style="display:none;">
+        <button class="fab-ghost" id="undoPlayBtn" onclick="undoPlayMove()" disabled title="回到本局上一步">悔棋</button>
+        <button class="fab-ghost" onclick="saveCurrentToLibrary()" title="保存当前局面到本地牌谱">存局</button>
+        <span class="fab-sep"></span>
+        <button class="fab-amber" onclick="convertPlayToPuzzle()" title="转为当前局面何切并启动推演">转何切</button>
+        <button class="primary fab-primary" onclick="startNewGame()" title="开始一局新的实战对局">开新局</button>
+      </div>
     </div>
 
     <!-- Dock Body: Paipu Manager -->
-    <div class="dock-body" id="paipuSideBody" style="display:none;">
-      <div class="pl-url-bar">
-        <input id="plUrlInput" class="pl-url-input" type="text" placeholder="粘贴天凤 / 雀魂牌谱链接，回车复盘…" onkeydown="if(event.key==='Enter') importPaipuFromUrl()" />
-        <button id="plUrlBtn" class="pl-url-btn" onclick="importPaipuFromUrl()">复盘</button>
-      </div>
+    <div class="dock-body" id="paipuSideBody" style="display:none;overflow-y:auto;">
       <div class="pl-list" id="paipuLibList"></div>
-    </div>
-
-    <!-- Pinned Bottom Action Bars -->
-    <div class="dock-footer" id="footPuzzle">
-      <button class="dock-ghost-btn" id="prevPzBtn" onclick="prevPuzzle()" disabled title="回到上一题" style="padding:6px 10px;">←</button>
-      <button class="dock-ghost-btn" onclick="saveCurrentToLibrary()" title="保存本题到本地牌谱">存局</button>
-      <button class="dock-ghost-btn" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="进入全局接管本局面手打">接管</button>
-      <button class="primary dock-next-btn" id="genPuzzleBtn" onclick="loadPuzzle()">下一题 →</button>
-    </div>
-
-    <div class="dock-footer" id="footPlay" style="display:none;">
-      <button class="dock-ghost-btn" id="undoPlayBtn" onclick="undoPlayMove()" disabled style="flex:1;" title="回到本局上一步">悔棋</button>
-      <button class="dock-ghost-btn" onclick="saveCurrentToLibrary()" style="flex:1;" title="保存当前局面到本地牌谱">存局</button>
-      <button class="dock-amber-btn" onclick="convertPlayToPuzzle()" style="flex:1;" title="转为当前局面何切并启动推演">转何切</button>
+      <div class="dock-fab" id="fabPaipu" style="display:none;">
+        <button class="fab-ghost" onclick="exportCurrentJson()" title="导出当前局面 JSON 文件">导出</button>
+        <button class="fab-ghost" onclick="triggerImportJson()" title="从电脑导入 JSON 文件">导入</button>
+        <span class="fab-sep"></span>
+        <button class="fab-clean" id="plCleanBtn" onclick="togglePaipuCleanMode()" title="进入清理模式删除不需要的牌谱">清理</button>
+      </div>
     </div>
   </div>
 </div>

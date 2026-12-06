@@ -1,6 +1,25 @@
+const DOCK_POPOVERS = [
+  { pop: "playCfgPop", btn: "playCfgBtn" },
+  { pop: "pzStatsPop", btn: "pzStatsPill" },
+  { pop: "playStatsPop", btn: "playStatsPill" },
+];
+
+function closeAllDockPopovers(exceptId = null) {
+  for (const item of DOCK_POPOVERS) {
+    if (item.pop === exceptId) continue;
+    const el = document.getElementById(item.pop);
+    if (el) el.classList.remove("show");
+  }
+}
+
+function toggleDockPopover(popId) {
+  closeAllDockPopovers(popId);
+  const el = document.getElementById(popId);
+  if (el) el.classList.toggle("show");
+}
+
 function _applyDockModeUi(dockMode) {
-  const pop = document.getElementById("playCfgPop");
-  if (pop) pop.classList.remove("show");
+  closeAllDockPopovers();
 
   const seg = document.getElementById("modeSeg");
   if (seg) {
@@ -19,16 +38,21 @@ function _applyDockModeUi(dockMode) {
     document.getElementById("pzTableWrap").style.display = isPz ? "flex" : "none";
     document.getElementById("playTableWrap").style.display = isPl ? "flex" : "none";
   }
-  document.getElementById("subPuzzle").style.display = isPz ? "grid" : "none";
-  document.getElementById("subPlay").style.display = isPl ? "grid" : "none";
-  document.getElementById("subPaipu").style.display = isPp ? "grid" : "none";
+  document.getElementById("subPuzzle").style.display = isPz ? "flex" : "none";
+  document.getElementById("subPlay").style.display = isPl ? "flex" : "none";
+  document.getElementById("subPaipu").style.display = isPp ? "flex" : "none";
 
   document.getElementById("puzzleSideBody").style.display = isPz ? "flex" : "none";
   document.getElementById("playSideBody").style.display = isPl ? "flex" : "none";
   document.getElementById("paipuSideBody").style.display = isPp ? "flex" : "none";
 
-  document.getElementById("footPuzzle").style.display = isPz ? "flex" : "none";
-  document.getElementById("footPlay").style.display = isPl ? "flex" : "none";
+  const fabPz = document.getElementById("fabPuzzle");
+  if (fabPz) fabPz.style.display = isPz ? "inline-flex" : "none";
+  const fabPl = document.getElementById("fabPlay");
+  if (fabPl) fabPl.style.display = isPl ? "inline-flex" : "none";
+  const fabPp = document.getElementById("fabPaipu");
+  if (fabPp) fabPp.style.display = isPp ? "inline-flex" : "none";
+  if (!isPp && typeof setPaipuCleanMode === "function") setPaipuCleanMode(false);
 }
 
 function onMainModeChange(val) {
@@ -41,8 +65,7 @@ function onMainModeChange(val) {
 }
 
 function togglePlayCfgPop() {
-  const pop = document.getElementById("playCfgPop");
-  if (pop) pop.classList.toggle("show");
+  toggleDockPopover("playCfgPop");
 }
 
 function updatePlayCfgSummary() {
@@ -71,6 +94,9 @@ async function convertPlayToPuzzle() {
 }
 
 function switchTab(tab) {
+  if (activeTab === "puzzle" && tab !== "puzzle" && typeof stopDeepRolloutPoll === "function") {
+    stopDeepRolloutPoll(true);
+  }
   activeTab = tab;
   _applyDockModeUi(tab);
   if (tab === "puzzle") {
@@ -392,6 +418,7 @@ async function applyImportedJson(data, targetTab = null) {
   if (activeTab !== "puzzle") switchTab("puzzle");
   syncCurrentPuzzleHistory();
   stopPuzzlePoll();
+  if (typeof stopDeepRolloutPoll === "function") stopDeepRolloutPoll(true);
   if (Array.isArray(data.mortal_options) && data.mortal_options.length > 0) {
     const board = _boardFromImportedJson(data);
     const rawOpts = data.mortal_options;
@@ -636,6 +663,7 @@ async function loadMajsoulMistakeItem(idx) {
   if (!msJob || !msJob.items || idx < 0 || idx >= msJob.items.length || pzLoading) return;
   msJobIdx = idx;
   stopPuzzlePoll();
+  if (typeof stopDeepRolloutPoll === "function") stopDeepRolloutPoll(true);
   pzLoading = true;
   resetPuzzlePicks();
   renderMajsoulQueueBar();
@@ -761,10 +789,12 @@ async function initMajsoulImportFromUrl() {
 }
 
 document.addEventListener("click", (e) => {
-  const pop = document.getElementById("playCfgPop");
-  const btn = document.getElementById("playCfgBtn");
-  if (pop && pop.classList.contains("show") && !pop.contains(e.target) && (!btn || !btn.contains(e.target))) {
-    pop.classList.remove("show");
+  for (const item of DOCK_POPOVERS) {
+    const pop = document.getElementById(item.pop);
+    const btn = document.getElementById(item.btn);
+    if (pop && pop.classList.contains("show") && !pop.contains(e.target) && (!btn || !btn.contains(e.target))) {
+      pop.classList.remove("show");
+    }
   }
 });
 

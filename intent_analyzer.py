@@ -427,6 +427,7 @@ def analyze_puzzle_options(
     n_rollouts: int = 50,
     cancel_check: Optional[Callable[[], bool]] = None,
     on_partial: Optional[Callable[[Dict[int, Dict[str, Any]], int, int], None]] = None,
+    force_all_options: bool = False,
 ) -> Optional[Dict[int, Dict[str, Any]]]:
     """Run batched Mortal-S42 Monte Carlo rollouts with Common Random Numbers for each option.
 
@@ -465,7 +466,10 @@ def analyze_puzzle_options(
     # Use progressive 2-stage chunks when on_partial is provided so UI renders in ~0.8s!
     chunk_cap = model.hw_profile["rollout_chunk_cap"]
     if chunk_cap <= 0:
-        if on_partial is not None and n_rollouts > 24:
+        if on_partial is not None and n_rollouts > 120:
+            step_r = 100
+            chunk_ranges = [(s, min(n_rollouts, s + step_r)) for s in range(0, n_rollouts, step_r)]
+        elif on_partial is not None and n_rollouts > 24:
             chunk_ranges = [(0, 20), (20, n_rollouts)]
         else:
             chunk_ranges = [(0, n_rollouts)]
@@ -474,10 +478,11 @@ def analyze_puzzle_options(
         chunk_ranges = [(s, min(n_rollouts, s + cs)) for s in range(0, n_rollouts, cs)]
     max_ticks = 95
 
-    # Clearly inferior options (q_diff >= 2.0, never top 2) only need the first chunk (~16 rollouts)
+    # Clearly inferior options (q_diff >= 2.0, never top 2) only need the first chunk (~16 rollouts),
+    # unless force_all_options is enabled (explicit deep rollout).
     deep_opt_idxs = set()
     for oi, opt in enumerate(ranked_options):
-        if oi < 2 or float(opt.get("q_diff", 0.0) or 0.0) < 2.0:
+        if force_all_options or oi < 2 or float(opt.get("q_diff", 0.0) or 0.0) < 2.0:
             deep_opt_idxs.add(opt["action_idx"])
 
     for chunk_idx, (start_r, end_r) in enumerate(chunk_ranges):

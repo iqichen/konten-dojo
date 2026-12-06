@@ -74,6 +74,20 @@ async function refreshPaipuLibrary() {
   }
 }
 
+let paipuCleanMode = false;
+
+function setPaipuCleanMode(flag) {
+  const next = !!flag;
+  if (paipuCleanMode === next) return;
+  paipuCleanMode = next;
+  renderPaipuLibrary();
+}
+
+function togglePaipuCleanMode() {
+  paipuCleanMode = !paipuCleanMode;
+  renderPaipuLibrary();
+}
+
 function setPaipuLibFilter(cat) {
   paipuLibFilter = cat;
   const sel = document.getElementById("plFilterSel");
@@ -167,38 +181,74 @@ async function openSavedMajsoulEntry(entryId, mode, povSeat = null, itemIndex = 
   }
 }
 
+function _isTenhouEntry(e) {
+  return e.category === "majsoul" && (e.source === "tenhou" || String(e.room || "").startsWith("天凤"));
+}
+
+function _shortDate(timeStr) {
+  const s = String(timeStr || "").trim();
+  const m = s.match(/(\d{2}-\d{2})/);
+  return m ? m[1] : s;
+}
+
+function _shortKyokuTitle(title) {
+  return String(title || "")
+    .replace(/局/g, "")
+    .replace(/\s*[·•]\s*第/g, " ")
+    .replace(/第(\d+巡)/g, "$1")
+    .trim();
+}
+
 function renderPaipuLibrary() {
   const listEl = document.getElementById("paipuLibList");
   if (!listEl) return;
 
+  const cleanBtn = document.getElementById("plCleanBtn");
+  if (cleanBtn) {
+    cleanBtn.className = "fab-clean" + (paipuCleanMode ? " active" : "");
+    cleanBtn.textContent = paipuCleanMode ? "完成" : "清理";
+    cleanBtn.title = paipuCleanMode ? "退出清理模式" : "进入清理模式删除不需要的牌谱";
+  }
+
   const cntAll = paipuLibEntries.length;
-  const cntMs = paipuLibEntries.filter(e => e.category === "majsoul").length;
+  const cntMs = paipuLibEntries.filter(e => e.category === "majsoul" && !_isTenhouEntry(e)).length;
+  const cntTh = paipuLibEntries.filter(e => _isTenhouEntry(e)).length;
   const cntPz = paipuLibEntries.filter(e => e.category === "puzzle").length;
   const cntPl = paipuLibEntries.filter(e => e.category === "play").length;
 
   const sel = document.getElementById("plFilterSel");
-  if (sel && sel.options.length === 4) {
+  if (sel && sel.options.length === 5) {
     sel.options[0].text = `全部 (${cntAll})`;
-    sel.options[1].text = `雀魂/天凤 (${cntMs})`;
-    sel.options[2].text = `何切 (${cntPz})`;
-    sel.options[3].text = `全局 (${cntPl})`;
+    sel.options[1].text = `雀魂 (${cntMs})`;
+    sel.options[2].text = `天凤 (${cntTh})`;
+    sel.options[3].text = `何切 (${cntPz})`;
+    sel.options[4].text = `全局 (${cntPl})`;
   }
 
   const shown = paipuLibFilter === "all"
     ? paipuLibEntries
-    : paipuLibEntries.filter(e => e.category === paipuLibFilter);
+    : paipuLibFilter === "tenhou"
+      ? paipuLibEntries.filter(e => _isTenhouEntry(e))
+      : paipuLibFilter === "majsoul"
+        ? paipuLibEntries.filter(e => e.category === "majsoul" && !_isTenhouEntry(e))
+        : paipuLibEntries.filter(e => e.category === paipuLibFilter);
 
   if (!shown.length) {
     listEl.innerHTML = `<div class="pl-empty">
       暂无此类牌谱。<br>
-      · 点击底部 <b>存局</b> 可保存当前何切或全局进度<br>
-      · 雀魂复盘历史牌谱时会自动归档至此<br>
+      · 点击右下角 <b>存局</b> 可保存当前何切或全局进度<br>
+      · 雀魂 / 天凤复盘牌谱时会自动归档至此<br>
       · 支持直接拖入 JSON 文件导入
     </div>`;
     return;
   }
 
   listEl.innerHTML = shown.map(e => {
+    const dtStr = _shortDate(e.time_str);
+    const delBtn = paipuCleanMode
+      ? `<button class="pl-del-x" onclick="deletePaipuEntry('${e.id}')" title="删除该牌谱">×</button>`
+      : "";
+
     if (e.category === "majsoul") {
       const isOpen = paipuLibExpandedId === e.id;
       const seats = e.seats || [];
@@ -224,19 +274,18 @@ function renderPaipuLibrary() {
           : `<div style="font-size:11px;color:#7fa699;padding:4px 2px;">该视角本场无恶手</div>`;
         badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${rows}</div>`;
       }
-      const isTenhou = e.source === "tenhou" || String(e.room || "").startsWith("天凤");
-      return `<div class="pl-item">
-        <div class="pl-item-top">
+      const isTenhou = _isTenhouEntry(e);
+      const fullTip = `${e.room || (isTenhou ? "天凤" : "雀魂")} · ${e.rank}位 ${e.score} · 操作 ${e.overall_play} · 恶手 ${e.bad_count} · ${e.time_str || ""}`;
+      return `<div class="pl-item pl-item-row${paipuCleanMode ? " clean-mode" : ""}">
+        <div class="pl-row-main">
           <span class="pl-badge ${isTenhou ? "th" : "ms"}">${isTenhou ? "天凤" : "雀魂"}</span>
-          <span class="pl-item-title">${e.room || (isTenhou ? "天凤" : "雀魂")} · ${e.rank}位 ${e.score}</span>
-          <span class="pl-item-time">${e.time_str || ""}</span>
-        </div>
-        <div class="pl-item-sub">
-          <span>操作 <b style="color:#fde68a;">${e.overall_play}</b> · 恶手 ${e.bad_count}</span>
+          <span class="pl-row-info" title="${fullTip}">
+            ${dtStr ? `<span class="pl-row-date">${dtStr}</span><span class="pl-row-dot">·</span>` : ""}<b>${e.rank}位 ${e.score}</b><span class="pl-row-dot">·</span><b style="color:#fde68a;">${e.overall_play}分</b>
+          </span>
           <span class="pl-item-btns">
             ${sObj.bad_count > 0 ? `<button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','mistakes',${sObj.seat})">错题(${sObj.bad_count})</button>` : ""}
-            <button class="pl-mini-btn" onclick="togglePaipuExpand('${e.id}')">${isOpen ? "收起 ▴" : "详情 ▾"}</button>
-            <button class="pl-mini-btn danger" onclick="deletePaipuEntry('${e.id}')" title="删除">删</button>
+            <button class="pl-mini-btn" onclick="togglePaipuExpand('${e.id}')">${isOpen ? "收起▴" : "详情▾"}</button>
+            ${delBtn}
           </span>
         </div>
         ${badsHtml}
@@ -244,21 +293,22 @@ function renderPaipuLibrary() {
     }
 
     const isPz = e.category === "puzzle";
-    return `<div class="pl-item">
-      <div class="pl-item-top">
+    const shortT = _shortKyokuTitle(e.title || e.filename);
+    const subTxt = String(e.subtitle || "").trim();
+    const fullTip = `${e.title || e.filename}${subTxt ? " · " + subTxt : ""} · ${e.time_str || ""}`;
+    return `<div class="pl-item pl-item-row${paipuCleanMode ? " clean-mode" : ""}">
+      <div class="pl-row-main">
         <span class="pl-badge ${isPz ? "pz" : "pl"}">${isPz ? "何切" : "全局"}</span>
-        <span class="pl-item-title">${e.title || e.filename}</span>
-        <span class="pl-item-time">${e.time_str || ""}</span>
-      </div>
-      <div class="pl-item-sub">
-        <span>${e.subtitle || ""}</span>
+        <span class="pl-row-info" title="${fullTip}">
+          ${dtStr ? `<span class="pl-row-date">${dtStr}</span><span class="pl-row-dot">·</span>` : ""}<b>${shortT}</b>${subTxt ? `<span class="pl-row-dot">·</span><span class="pl-row-sub">${subTxt}</span>` : ""}
+        </span>
         <span class="pl-item-btns">
           ${isPz
             ? `<button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">重做</button>
                <button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">接管</button>`
             : `<button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">续局</button>
                <button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">何切</button>`}
-          <button class="pl-mini-btn danger" onclick="deletePaipuEntry('${e.id}')" title="删除">删</button>
+          ${delBtn}
         </span>
       </div>
     </div>`;

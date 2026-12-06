@@ -55,7 +55,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.5"
+APP_VERSION = "3.6"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -880,6 +880,13 @@ class ImportPaipuUrlReq(BaseModel):
     url: str
 
 
+class DeepAnalysisReq(BaseModel):
+    puzzle_id: Optional[str] = None
+    replay: Optional[dict] = None
+    ranked: Optional[List[dict]] = None
+    n_rollouts: Optional[int] = None
+
+
 _import_lock = threading.Lock()
 _paipu_cache: "OrderedDict[str, dict]" = OrderedDict()
 _import_jobs: "OrderedDict[str, dict]" = OrderedDict()
@@ -928,7 +935,9 @@ def favicon():
 
 @app.get("/api/state")
 def api_state():
-    return get_session().get_ui_state()
+    st = get_session().get_ui_state()
+    st["deep_rollouts"] = PuzzleBank.DEEP_ROLLOUTS_GPU if getattr(MortalModel.get(), "is_cuda", False) else PuzzleBank.DEEP_ROLLOUTS_CPU
+    return st
 
 
 @app.post("/api/new_game")
@@ -976,6 +985,24 @@ def api_puzzle(req: PuzzleReq):
 @app.get("/api/puzzle_analysis/{puzzle_id}")
 def api_puzzle_analysis(puzzle_id: str):
     return get_puzzle_bank().get_analysis(puzzle_id)
+
+
+@app.post("/api/puzzle_deep_analysis")
+def api_puzzle_deep_analysis(req: DeepAnalysisReq):
+    try:
+        return get_puzzle_bank().start_deep_analysis(
+            puzzle_id=req.puzzle_id,
+            replay=req.replay,
+            ranked=req.ranked,
+            n_rollouts=req.n_rollouts,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/puzzle_cancel_analysis")
+def api_puzzle_cancel_analysis():
+    return get_puzzle_bank().cancel_active_analysis()
 
 
 @app.post("/api/import_game")

@@ -137,10 +137,138 @@ function setPuzzleChoices(n) {
 
 let pzPollTimer = null;
 
+let pzDeepJobId = null;
+let pzDeepTargetN = 0;
+let pzDeepPollTimer = null;
+
+function getDeepRolloutTarget() {
+  return (pzData && pzData.deep_rollouts) || window.SERVER_DEEP_ROLLOUTS || 500;
+}
+
 function stopPuzzlePoll() {
   if (pzPollTimer !== null) {
     clearTimeout(pzPollTimer);
     pzPollTimer = null;
+  }
+}
+
+function stopDeepRolloutPoll(cancelServer = false) {
+  if (pzDeepPollTimer !== null) {
+    clearTimeout(pzDeepPollTimer);
+    pzDeepPollTimer = null;
+  }
+  const hadJob = pzDeepJobId !== null;
+  pzDeepJobId = null;
+  pzDeepTargetN = 0;
+  if (pzData && (pzData.deep_status === "computing" || pzData.deep_status === "partial")) {
+    pzData.deep_status = null;
+    pzData.deep_progress = null;
+  }
+  if (cancelServer && hadJob) {
+    fetch("/api/puzzle_cancel_analysis", { method: "POST" }).catch(() => {});
+  }
+}
+
+function pollDeepAnalysis(analysisId, targetPz, attempt = 0) {
+  if (pzDeepPollTimer !== null) {
+    clearTimeout(pzDeepPollTimer);
+    pzDeepPollTimer = null;
+  }
+  if (!analysisId || pzDeepJobId !== analysisId || pzData !== targetPz || attempt > 1200) {
+    return;
+  }
+  pzDeepPollTimer = setTimeout(async () => {
+    pzDeepPollTimer = null;
+    if (pzDeepJobId !== analysisId || pzData !== targetPz) return;
+    try {
+      const res = await fetch(`/api/puzzle_analysis/${encodeURIComponent(analysisId)}`);
+      if (!res.ok) return;
+      const d = await res.json();
+      if (pzDeepJobId !== analysisId || pzData !== targetPz) return;
+      if (d.status === "ready" && d.data) {
+        targetPz.analysis = d.data;
+        targetPz.analysis_status = "ready";
+        targetPz.analysis_progress = null;
+        targetPz.n_rollouts = pzDeepTargetN || targetPz.n_rollouts;
+        targetPz.deep_status = "ready";
+        targetPz.deep_progress = null;
+        pzDeepJobId = null;
+        if (pzRevealed) renderPuzzle();
+        return;
+      }
+      if (d.status === "partial" && d.data) {
+        targetPz.analysis = d.data;
+        targetPz.deep_status = "partial";
+        targetPz.deep_progress = d.progress || null;
+        if (pzRevealed) renderPuzzle();
+      } else if (d.status === "computing" && d.progress) {
+        targetPz.deep_progress = d.progress;
+        if (pzRevealed) renderPuzzle();
+      }
+      if (d.status === "error" || d.status === "not_found") {
+        targetPz.deep_status = null;
+        targetPz.deep_progress = null;
+        pzDeepJobId = null;
+        if (pzRevealed) renderPuzzle();
+        return;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    pollDeepAnalysis(analysisId, targetPz, attempt + 1);
+  }, 450);
+}
+
+async function triggerDeepRollout() {
+  if (!pzData || !pzRevealed) return;
+  if (pzDeepJobId !== null) {
+    stopDeepRolloutPoll(true);
+    renderPuzzle();
+    return;
+  }
+  const canDeep = !!(pzData.puzzle_id || (pzData.replay && pzData.replay.seed !== undefined));
+  if (!canDeep) {
+    if (typeof showToast === "function") showToast("当前题目缺少读档信息，无法运行深度精算");
+    return;
+  }
+  stopPuzzlePoll();
+  const targetPz = pzData;
+  const targetN = getDeepRolloutTarget();
+  targetPz.deep_status = "computing";
+  targetPz.deep_progress = [0, targetN];
+  renderPuzzle();
+  try {
+    const res = await fetch("/api/puzzle_deep_analysis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        puzzle_id: targetPz.puzzle_id || null,
+        replay: targetPz.replay || null,
+        ranked: targetPz.ranked || null,
+        n_rollouts: targetN,
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "启动深度精算失败");
+    }
+    const d = await res.json();
+    if (pzData !== targetPz) {
+      fetch("/api/puzzle_cancel_analysis", { method: "POST" }).catch(() => {});
+      return;
+    }
+    pzDeepJobId = d.analysis_id;
+    pzDeepTargetN = d.n_rollouts || targetN;
+    targetPz.deep_progress = [0, pzDeepTargetN];
+    renderPuzzle();
+    pollDeepAnalysis(pzDeepJobId, targetPz);
+  } catch (e) {
+    console.error(e);
+    targetPz.deep_status = null;
+    targetPz.deep_progress = null;
+    pzDeepJobId = null;
+    if (typeof showToast === "function") showToast(e.message || "深度精算启动失败");
+    if (pzData === targetPz) renderPuzzle();
   }
 }
 
@@ -211,6 +339,7 @@ function pushPuzzleToHistory() {
 function restorePuzzleFromHistory(idx) {
   if (idx < 0 || idx >= pzHistory.length) return;
   stopPuzzlePoll();
+  stopDeepRolloutPoll(true);
   pzHistIdx = idx;
   const entry = pzHistory[idx];
   pzData = entry.data;
@@ -245,6 +374,7 @@ async function loadPuzzle(forceNew = false) {
     return;
   }
   stopPuzzlePoll();
+  stopDeepRolloutPoll(true);
   pzLoading = true;
   resetPuzzlePicks();
   const btn = document.getElementById("genPuzzleBtn");
@@ -290,12 +420,23 @@ function computePuzzleQLoss(bestOpt, worstOpt) {
   return Math.min(2.2, Math.max(0, bestQ - bestOpt.q));
 }
 
+function togglePuzzleStatsPop() {
+  toggleDockPopover("pzStatsPop");
+}
+
 function renderPuzzleStats() {
   const hist = (pzStats.history || []).filter(r => typeof r.qLoss === "number");
   const badCnt = hist.reduce((s, r) => s + (verdictFromQLoss(r.qLoss) === "bad" ? 1 : 0), 0);
   const rankCnt = getRankEligibleHistory().length;
   const rank = computePredictedRank();
   const isWarmup = pzNumChoices === 2;
+  const recent10 = hist.slice(-10).map(r => verdictFromQLoss(r.qLoss));
+
+  renderRecentPipsPill("pzStatsPill", recent10, (ok, len) =>
+    rank
+      ? `${rank.title} (${rank.score}分) · 近10题妙手 ${ok}/${len} · 点击查看详情`
+      : `近10题妙手 ${ok}/${len} · 点击查看战绩详情`
+  );
 
   const stageLine = (k, shortName) => {
     const o = pzStats.byStage[k] || { t: 0, c: 0 };
@@ -303,28 +444,32 @@ function renderPuzzleStats() {
     return `<div class="stage-line"><span>${shortName}</span><span><b>${p}</b><small>${o.c}/${o.t}</small></span></div>`;
   };
 
-  document.getElementById("pzStageStats").innerHTML = renderRankCardHtml({
-    heroTitle: "段位评定",
-    count: rankCnt,
-    minUnlock: RANK_MIN_PUZZLES,
-    unit: "题",
-    score: rank ? rank.score : null,
-    metaLeftUnlocked: isWarmup ? "2选1不计入段位" : (rank && rank.winSize >= RANK_WINDOW_SIZE ? `近 ${rank.winSize} 题` : `近 ${rank ? rank.winSize : 0} 题`),
-    metaLeftLocked: isWarmup ? "2选1不计入段位" : "4选1 / 自由切 计入",
-    showReset: true,
-    hitCount: pzStats.correct,
-    hitTotal: pzStats.total,
-    badCount: badCnt,
-    badTotal: hist.length,
-    rightRowsHtml:
-      stageLine("efficiency", "牌效")
-      + stageLine("call", "鸣牌")
-      + stageLine("riichi", "立直")
-      + stageLine("defense", "攻防")
-      + stageLine("all_last", "南四"),
-    recent10: hist.slice(-10).map(r => verdictFromQLoss(r.qLoss)),
-    formLbl: "近10题",
-  });
+  const statsEl = document.getElementById("pzStageStats");
+  if (statsEl) {
+    statsEl.innerHTML = renderRankCardHtml({
+      heroTitle: "段位评定",
+      count: rankCnt,
+      minUnlock: RANK_MIN_PUZZLES,
+      unit: "题",
+      score: rank ? rank.score : null,
+      metaLeftUnlocked: isWarmup ? "2选1不计入段位" : (rank && rank.winSize >= RANK_WINDOW_SIZE ? `近 ${rank.winSize} 题` : `近 ${rank ? rank.winSize : 0} 题`),
+      metaLeftLocked: isWarmup ? "2选1不计入段位" : "4选1 / 自由切 计入",
+      showReset: true,
+      hitCount: pzStats.correct,
+      hitTotal: pzStats.total,
+      badCount: badCnt,
+      badTotal: hist.length,
+      rightRowsHtml:
+        stageLine("efficiency", "牌效")
+        + stageLine("call", "鸣牌")
+        + stageLine("riichi", "立直")
+        + stageLine("defense", "攻防")
+        + stageLine("all_last", "南四"),
+      recent10,
+      formLbl: "近10题",
+      hideForm: true,
+    });
+  }
 }
 
 function getPickedOptionObj() {
@@ -475,10 +620,12 @@ function renderPuzzle() {
   // Answer panel & bottom-right verdict pill
   const ansEl = document.getElementById("pzAnswerPanel");
   const hintLbl = document.getElementById("pzIntentHint");
+  const deepBtn = document.getElementById("pzDeepBtn");
   const verdictEl = document.getElementById("pzVerdictPill");
   const expectedRollouts = pzData.n_rollouts || (pzData.num_choices === 2 ? 50 : 40);
   if (!pzRevealed) {
     if (hintLbl) hintLbl.textContent = "";
+    if (deepBtn) deepBtn.style.display = "none";
     if (verdictEl) { verdictEl.className = "verdict-pill"; verdictEl.textContent = ""; }
     if (freeMode) {
       ansEl.innerHTML = `<div style="color:#9cc2b4;line-height:1.65;padding:6px 2px;">
@@ -502,9 +649,32 @@ function renderPuzzle() {
       verdictEl.className = "verdict-pill " + (v === "ok" ? "ok" : (v === "mid" ? "partial" : "no"));
       verdictEl.textContent = v === "ok" ? "妙手" : (v === "mid" ? "本手" : "恶手");
     }
+    const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || expectedRollouts) : expectedRollouts;
+    const deepTarget = getDeepRolloutTarget();
+    const isDeepRunning = pzData.deep_status === "computing" || pzData.deep_status === "partial";
+    const canDeep = !!(pzData.puzzle_id || (pzData.replay && pzData.replay.seed !== undefined));
     if (hintLbl) {
-      const sampleN = analysisMap ? (Object.values(analysisMap)[0]?.n_rollouts || expectedRollouts) : expectedRollouts;
-      hintLbl.textContent = analysisMap ? `Mortal ${sampleN}盘推演` : (pzData.analysis_status === "computing" ? `${expectedRollouts}盘推演中...` : "");
+      if (isDeepRunning) {
+        const dp = pzData.deep_progress;
+        hintLbl.textContent = (Array.isArray(dp) && dp.length === 2) ? `精算 ${dp[0]}/${dp[1]}盘` : `精算中…`;
+      } else {
+        hintLbl.textContent = analysisMap ? `Mortal ${sampleN}盘推演` : (pzData.analysis_status === "computing" ? `${expectedRollouts}盘推演中...` : "");
+      }
+    }
+    if (deepBtn) {
+      if (isDeepRunning) {
+        deepBtn.style.display = "inline-flex";
+        deepBtn.className = "pz-deep-btn fab-deep running";
+        deepBtn.textContent = "取消精算";
+        deepBtn.title = "中止当前深度推演";
+      } else if (canDeep && sampleN < deepTarget) {
+        deepBtn.style.display = "inline-flex";
+        deepBtn.className = "pz-deep-btn fab-deep";
+        deepBtn.textContent = `${deepTarget}盘精算`;
+        deepBtn.title = `运行 ${deepTarget} 盘全选项平行宇宙推演，收窄局收支误差带`;
+      } else {
+        deepBtn.style.display = "none";
+      }
     }
     let html = "";
     if (pzData._imported && pzData.imported_prev_choice) {
@@ -564,7 +734,7 @@ function renderPuzzle() {
           } else {
             const diff = an.robust_ev - ai1Ev;
             const nRoll = an.n_rollouts || 40;
-            const evBand = 500;
+            const evBand = nRoll >= 300 ? 200 : (nRoll >= 150 ? 350 : 500);
             if (Math.abs(diff) < evBand) {
               evTxt = `<span title="与 AI 一选的局收支差距在 ±${evBand} 点以内（${nRoll} 盘推演误差带内）">较一选 <b style="color:#cbd5e1;">&lt;±${evBand}</b></span>`;
             } else {
@@ -613,7 +783,11 @@ function renderPuzzle() {
       </div>`;
     }).join("");
 
-    if (!analysisMap && pzData.analysis_status === "computing") {
+    if (isDeepRunning) {
+      const dp = pzData.deep_progress;
+      const prTxt = (Array.isArray(dp) && dp.length === 2) ? `${dp[0]}/${dp[1]} 盘` : `${deepTarget} 盘`;
+      html += `<div class="intent-loading">深度精算中（${prTxt}），可随时切题或取消…</div>`;
+    } else if (!analysisMap && pzData.analysis_status === "computing") {
       html += `<div class="intent-loading">Mortal 推演中…</div>`;
     } else if (pzData.analysis_status === "partial") {
       const pr = pzData.analysis_progress;

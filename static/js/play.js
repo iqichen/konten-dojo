@@ -1,10 +1,21 @@
+function togglePlayStatsPop() {
+  toggleDockPopover("playStatsPop");
+}
+
 function renderLiveEvalPanel() {
   const el = document.getElementById("liveEvalPanel");
   const rkEl = document.getElementById("liveRankBadge");
   const le = gState && gState.live_eval;
+  const recent10 = (le && le.recent_10) ? le.recent_10 : [];
+
+  renderRecentPipsPill("playStatsPill", recent10, (ok, len) => {
+    const rkTxt = le && le.current_rank ? `第 ${le.current_rank} 位 · ` : "";
+    return `${rkTxt}近10手妙手 ${ok}/${len} · 点击查看实时段位详情`;
+  });
+
   if (!le) {
     if (rkEl) rkEl.textContent = "";
-    el.innerHTML = `<span style="color:#89aba0;">出牌后将实时反馈 Mortal 操作分与妙手率。</span>`;
+    if (el) el.innerHTML = `<span style="color:#89aba0;">出牌后将实时反馈 Mortal 操作分与妙手率。</span>`;
     return;
   }
   if (rkEl) rkEl.textContent = `当前第 ${le.current_rank} 位`;
@@ -13,32 +24,35 @@ function renderLiveEvalPanel() {
   const st = le.human_stats || {};
   const rps = le.round_play_score !== null && le.round_play_score !== undefined ? le.round_play_score : "—";
 
-  el.innerHTML = renderRankCardHtml({
-    heroTitle: "实战段位",
-    count: mDec,
-    minUnlock: RANK_MIN_PUZZLES,
-    unit: "手",
-    score: le.match_play_score,
-    metaLeftUnlocked: `本场 ${mDec} 手`,
-    metaLeftLocked: "满 10 手解锁",
-    showReset: false,
-    hitCount: le.match_hits || 0,
-    hitTotal: mDec,
-    badCount: le.match_bad || 0,
-    badTotal: mDec,
-    rightRowsHtml: `
-      <div class="stage-line"><span>本局</span><span><b>${rps}</b></span></div>
-      <div class="stage-line"><span>和·铳</span><span><b>${st.wins || 0}</b><small>/${st.deal_ins || 0}</small></span></div>
-      <div class="stage-line"><span>立·副</span><span><b>${st.riichis || 0}</b><small>/${st.calls || 0}</small></span></div>`,
-    recent10: le.recent_10 || [],
-    formLbl: "近10手",
-  });
+  if (el) {
+    el.innerHTML = renderRankCardHtml({
+      heroTitle: "实战段位",
+      count: mDec,
+      minUnlock: RANK_MIN_PUZZLES,
+      unit: "手",
+      score: le.match_play_score,
+      metaLeftUnlocked: `本场 ${mDec} 手`,
+      metaLeftLocked: "满 10 手解锁",
+      showReset: false,
+      hitCount: le.match_hits || 0,
+      hitTotal: mDec,
+      badCount: le.match_bad || 0,
+      badTotal: mDec,
+      rightRowsHtml: `
+        <div class="stage-line"><span>本局</span><span><b>${rps}</b></span></div>
+        <div class="stage-line"><span>和·铳</span><span><b>${st.wins || 0}</b><small>/${st.deal_ins || 0}</small></span></div>
+        <div class="stage-line"><span>立·副</span><span><b>${st.riichis || 0}</b><small>/${st.calls || 0}</small></span></div>`,
+      recent10,
+      formLbl: "近10手",
+      hideForm: true,
+    });
+  }
 }
 
 function togglePlayPanel(key) {
   playPanels[key] = !playPanels[key];
-  const cardMap = { ukeire: "cardUkeire", eval: "cardEval", hint: "cardHint" };
-  const chevMap = { ukeire: "chevUkeire", eval: "chevEval", hint: "chevHint" };
+  const cardMap = { ukeire: "cardUkeire", hint: "cardHint" };
+  const chevMap = { ukeire: "chevUkeire", hint: "chevHint" };
   const isOpen = playPanels[key];
   const card = document.getElementById(cardMap[key]);
   if (card) card.classList.toggle("collapsed", !isOpen);
@@ -47,8 +61,6 @@ function togglePlayPanel(key) {
 
   if (key === "ukeire") {
     if (isOpen) renderUkeirePanel();
-  } else if (key === "eval") {
-    if (isOpen) renderLiveEvalPanel();
   } else if (key === "hint") {
     if (isOpen) {
       if (
@@ -378,6 +390,9 @@ async function fetchState() {
   clearBotTimer();
   const res = await fetch("/api/state");
   gState = await res.json();
+  if (gState && gState.deep_rollouts) {
+    window.SERVER_DEEP_ROLLOUTS = gState.deep_rollouts;
+  }
   if (gState && gState.app_version) {
     const vStr = "v" + gState.app_version;
     const bv = document.getElementById("brandVer");

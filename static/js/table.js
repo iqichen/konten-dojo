@@ -314,13 +314,34 @@ function verdictFromQLoss(qLoss) {
   return qLoss >= Q_BAD_MIN ? "bad" : "mid";
 }
 
+function renderRecentPipsPill(pillId, recent10, buildTitle) {
+  const pillEl = document.getElementById(pillId);
+  if (!pillEl) return;
+  const list = Array.isArray(recent10) ? recent10 : [];
+  let pipsHtml = "";
+  let okCnt = 0;
+  for (let i = 0; i < 10; i++) {
+    if (i < list.length) {
+      const v = list[i];
+      if (v === "ok") okCnt++;
+      pipsHtml += `<i class="pz-pip ${v}"></i>`;
+    } else {
+      pipsHtml += `<i class="pz-pip"></i>`;
+    }
+  }
+  if (typeof buildTitle === "function") {
+    pillEl.title = buildTitle(okCnt, list.length);
+  }
+  pillEl.innerHTML = `<span class="pz-pips">${pipsHtml}</span><span class="pz-sb-chev">▾</span>`;
+}
+
 function renderRankCardHtml({
   heroTitle,
   count, minUnlock, unit, score, metaLeftUnlocked, metaLeftLocked, showReset,
   hitCount, hitTotal,
   badCount, badTotal,
   rightRowsHtml,
-  recent10, formLbl,
+  recent10, formLbl, hideForm = false,
 }) {
   const unlocked = count >= minUnlock && score !== null && score !== undefined;
   const resetBtn = showReset
@@ -390,11 +411,11 @@ function renderRankCardHtml({
       </div>
       <div class="stage-col">${rightRowsHtml}</div>
     </div>
-    <div class="form-strip">
+    ${hideForm ? "" : `<div class="form-strip">
       <span class="form-lbl">${formLbl}</span>
       <span class="form-bars">${segsHtml}</span>
       <span class="form-stat">${r10Stat}</span>
-    </div>`;
+    </div>`}`;
 }
 
 
