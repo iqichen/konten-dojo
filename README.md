@@ -26,7 +26,7 @@
   ```powershell
   git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install -r requirements.txt; ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
-  *(代码默认走国内镜像 `ghfast.top`、权重默认走 `hf-mirror.com`；海外或已开代理可直接去掉 `https://ghfast.top/` 并把权重域名换为 `huggingface.co`。)*
+  *(代码默认走国内镜像 `ghfast.top`、权重默认走 `hf-mirror.com`；海外或已开代理可直接去掉 `https://ghfast.top/` 并把权重域名换为 `huggingface.co`。如一键命令中途报错，建议改按 [**保姆级图文教程**](docs/GUIDE.md) 逐条运行，更容易定位具体卡在哪一步。)*
 
 ### 2. 启动与自动更新
 - 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 自动检查更新（断网 5 秒跳过，不阻塞启动）并打开 `http://127.0.0.1:8765`。
