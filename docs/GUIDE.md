@@ -45,15 +45,12 @@ git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd kont
 python -m venv .venv
 ```
 
-**③ 安装基础组件（约 1-2 分钟）**
-```powershell
-./.venv/Scripts/python.exe -m pip install -r requirements.txt
-```
-*(若国内直连 GitHub 导致 `riichi>=0.1.1` 找不到，请改用这两条走国内镜像秒装：)*
+**③ 安装基础组件（约 1 分钟，默认全程走国内镜像 + 清华源）**
 ```powershell
 ./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl
 ./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
+*(若你安装的是 Python 3.11，把第一条里的 `cp312` 改为 `cp311` 即可；海外或已开代理也可直接运行 `./.venv/Scripts/python.exe -m pip install -r requirements.txt`。)*
 
 **④（仅 NVIDIA 独立显卡用户运行，无独显 / AMD 显卡请直接跳过此步！）安装显卡 10× 加速**
 > 体积约 2GB，下载需要几分钟，耐心等待进度条走完即可。

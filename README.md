@@ -15,18 +15,18 @@
 - **Git**：前往 [git-scm.com](https://git-scm.com/downloads/win) 默认安装，或运行 `winget install Git.Git`。
 - *安装完成后关闭并重新打开 PowerShell，再执行下方一键部署命令。*
 
-### 1. 一键部署（Windows PowerShell，默认走国内镜像，无需 Rust 编译器）
+### 1. 一键部署（Windows PowerShell，全程国内镜像，无需梯子与 Rust 编译器）
 
 - **CPU 版（无独显 / AMD 显卡通用）**
   ```powershell
-  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install -r requirements.txt; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
 
 - **GPU 版（NVIDIA 独显 10× 加速；RTX 50 系可将 `cu128` 换为 `cu130`）**
   ```powershell
-  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install -r requirements.txt; ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple; ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
-  *(代码默认走国内镜像 `ghfast.top`、权重默认走 `hf-mirror.com`；海外或已开代理可直接去掉 `https://ghfast.top/` 并把权重域名换为 `huggingface.co`。如一键命令中途报错，建议改按 [**保姆级图文教程**](docs/GUIDE.md) 逐条运行，更容易定位具体卡在哪一步。)*
+  *(默认全程走国内镜像：`ghfast.top` + 清华源 + `hf-mirror.com`；若使用 Python 3.11 请把命令中的 `cp312` 改为 `cp311`。如一键命令中途报错，建议改按 [**保姆级图文教程**](docs/GUIDE.md) 逐条运行，更容易定位具体卡在哪一步。)*
 
 ### 2. 启动与自动更新
 - 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 自动检查更新（断网 5 秒跳过，不阻塞启动）并打开 `http://127.0.0.1:8765`。
