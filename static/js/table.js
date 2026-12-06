@@ -207,6 +207,17 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
     return isSide ? `<div class="meld-col">${tilesHtml}</div>` : `<div class="meld-group">${tilesHtml}</div>`;
   };
 
+  // Compute live 1..4 ranks (higher score first; ties broken by seat wind order 东<南<西<北)
+  const windOrd = { "东": 0, "南": 1, "西": 2, "北": 3 };
+  const rankOrder = [0, 1, 2, 3].sort((a, b) => {
+    const ds = (board.scores[b] || 0) - (board.scores[a] || 0);
+    if (ds !== 0) return ds;
+    return (windOrd[board.seat_winds[a]] ?? a) - (windOrd[board.seat_winds[b]] ?? b);
+  });
+  const seatRanks = [1, 1, 1, 1];
+  rankOrder.forEach((seatIdx, rIdx) => { seatRanks[seatIdx] = rIdx + 1; });
+  const selfScore = Number(board.scores[0] || 0);
+
   for (let s = 0; s < 4; s++) {
     const isOya = s === board.oya;
     const isRiichi = !!board.riichi_declared[s];
@@ -223,15 +234,17 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       const rTag = isRiichi ? `<span class="riichi-tag">立直</span>` : "";
       document.getElementById(id("seatInfo") + "0").innerHTML = `<div class="seat-bar">
         <span class="wind-badge ${isOya ? 'oya' : ''}">${board.seat_winds[0]}</span>
-        <span>${board.names[0]}</span>
+        <span>${seatRanks[0]}位</span>
         <span class="score-val">${board.scores[0]}</span>
         ${rTag}
       </div>`;
     } else {
-      const cnt = board.opp_hand_counts[s];
+      const diff = selfScore - Number(board.scores[s] || 0);
+      const diffTxt = diff > 0 ? `+${diff.toLocaleString("en-US")}` : (diff < 0 ? diff.toLocaleString("en-US") : "±0");
+      const diffCol = diff > 0 ? "#86efac" : (diff < 0 ? "#fca5a5" : "#9ec4b6");
       const chipCls = "seat-chip" + (isRiichi ? " riichi-on" : "") + (board.last_actor === s ? " active-turn" : "");
-      const rTxt = isRiichi ? " · 立直" : "";
-      document.getElementById(id("seatInfo") + s).innerHTML = `<div class="${chipCls}">${board.names[s]}${rTxt} · ${cnt}枚</div>`;
+      const rTxt = isRiichi ? ` <span style="color:#fde68a;font-weight:700;">· 立直</span>` : "";
+      document.getElementById(id("seatInfo") + s).innerHTML = `<div class="${chipCls}" title="${board.names[s]} · ${board.scores[s]}点"><span>${seatRanks[s]}位</span> <span style="color:${diffCol};font-weight:700;">${diffTxt}</span>${rTxt}</div>`;
     }
 
     // Melds
