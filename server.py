@@ -51,7 +51,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.3.3"
+APP_VERSION = "3.4"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -1224,6 +1224,10 @@ if __name__ == "__main__":
             pass
 
     logging.getLogger("uvicorn.access").addFilter(_QuietPollFilter())
+    print("=" * 62, flush=True)
+    print(f"  魂天道场 v{APP_VERSION}  |  作者：B站UP主 忆灬曾经的过去", flush=True)
+    print("  开源地址：https://github.com/iqichen/konten-dojo", flush=True)
+    print("=" * 62, flush=True)
     # Warm up Mortal weights BEFORE binding port and opening browser
     print(f"魂天道场 v{APP_VERSION} · 正在加载 Mortal-S42 (v4) 模型权重，请稍候...", flush=True)
     m = MortalModel.get()
