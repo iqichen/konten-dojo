@@ -3,6 +3,7 @@ from collections import OrderedDict
 import logging
 import os
 import random
+import re
 import socket
 import sys
 import threading
@@ -13,7 +14,7 @@ from typing import Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import riichienv
@@ -769,10 +770,13 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def _private_network_access_header(request: Request, call_next):
+async def _response_headers_middleware(request: Request, call_next):
     response = await call_next(request)
     if request.headers.get("access-control-request-private-network"):
         response.headers["Access-Control-Allow-Private-Network"] = "true"
+    p = request.url.path
+    if p == "/" or p.startswith("/static/js/") or p.startswith("/static/css/"):
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
@@ -885,7 +889,16 @@ def _get_cached_paipu(paipu_id: Optional[str], content_b64: Optional[str]) -> tu
 
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    with open(os.path.join(STATIC_DIR, "index.html"), "r", encoding="utf-8") as f:
+        html = f.read()
+    html = re.sub(r"\?v=[^\"']+", f"?v={APP_VERSION}", html)
+    html = re.sub(
+        r'(<span id="brandVer"[^>]*>)v[^<]+(</span>)',
+        rf"\g<1>v{APP_VERSION}\g<2>",
+        html,
+        count=1,
+    )
+    return HTMLResponse(content=html, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/favicon.ico")
