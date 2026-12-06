@@ -2,7 +2,7 @@
 
 本地日麻决策训练、1v3 人机对弈与雀魂赛后复盘工作台（基于 Mortal-S42）。
 
-> 零基础安装指引：[**B站保姆级视频教程**](https://www.bilibili.com/video/BV1L1Cuz1EJL/) ｜ [**保姆级图文教程（从安装 Python 开始）**](docs/GUIDE.md)
+> 零基础安装指引：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/) ｜ [**保姆级图文教程（从安装 Python 开始）**](docs/GUIDE.md)
 
 > **v3.4 更新摘要**：集中修复多处核心稳定性与兼容性问题——修复何切前 3 巡牌河异常与一炮双响/三响误判；油猴脚本 `v2.3` + 后端 CORS/PNA 双通道彻底根治 Edge 篡改猴断连与牌谱捕获异常；纯 CPU 复盘自动暂停后台预热防超时；拆分独立 `auto_update.py` 修复启动脚本解析报错，并完善零基础教程防坑指引。
 
