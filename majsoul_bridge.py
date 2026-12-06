@@ -114,6 +114,100 @@ def _find_action_idx_for_ev(obs, ev: dict) -> Optional[Tuple[int, Any]]:
     return None
 
 
+def _mjai_to_tid(pai: str, used: set) -> int:
+    suit_base = {"m": 0, "p": 36, "s": 72}
+    z_map = {"E": 108, "S": 112, "W": 116, "N": 120, "P": 124, "F": 128, "C": 132}
+    if pai in z_map:
+        base = z_map[pai]
+        for off in range(4):
+            if (base + off) not in used:
+                used.add(base + off)
+                return base + off
+        raise ValueError(f"字牌数量超限: {pai}")
+    if pai.endswith("r"):
+        tid = suit_base[pai[1]] + 16
+        if tid not in used:
+            used.add(tid)
+            return tid
+        pai = pai[:2]
+    num, suit = int(pai[0]), pai[1]
+    base = suit_base[suit] + (num - 1) * 4
+    start_off = 1 if (num == 5 and suit in "mps") else 0
+    for off in range(start_off, 4):
+        if (base + off) not in used:
+            used.add(base + off)
+            return base + off
+    for off in range(4):
+        if (base + off) not in used:
+            used.add(base + off)
+            return base + off
+    raise ValueError(f"数牌数量超限: {pai}")
+
+
+def _synthesize_wall_from_events(rd: dict) -> List[int]:
+    """Synthesize a valid 136-tile riichienv wall from Tenhou/MJAI round events (when raw paishan is absent)."""
+    evs = rd.get("events") or []
+    if not evs or evs[0].get("type") != "start_kyoku":
+        raise ValueError("该牌谱缺少开局事件，无法还原盘面")
+    sk = evs[0]
+    oya = int(rd.get("oya", 0))
+    tehais = sk.get("tehais") or [[], [], [], []]
+    wall: List[Optional[int]] = [None] * 136
+    used: set = set()
+
+    # Deal order: 3 rounds x 4 tiles (0..47) + 1 round x 1 tile (48..51)
+    for rel in range(4):
+        seat = (oya + rel) % 4
+        hand = list(tehais[seat])
+        if len(hand) < 13:
+            raise ValueError(f"座位 {seat} 起手牌不足 13 张")
+        slots = [r * 16 + rel * 4 + j for r in range(3) for j in range(4)] + [48 + rel]
+        for slot, pai in zip(slots, hand[:13]):
+            wall[slot] = _mjai_to_tid(pai, used)
+
+    # Dora indicators: wall[131], wall[129], wall[127], wall[125], wall[123]
+    dora_slots = [131, 129, 127, 125, 123]
+    dora_idx = 0
+    dm0 = sk.get("dora_marker")
+    if dm0:
+        wall[dora_slots[dora_idx]] = _mjai_to_tid(dm0, used)
+        dora_idx += 1
+
+    draw_cursor = 52
+    rinshan_cursor = 135
+    after_kan = False
+    for ev in evs[1:]:
+        et = ev.get("type")
+        if et == "dora" and dora_idx < len(dora_slots):
+            dm = ev.get("dora_marker")
+            if dm:
+                wall[dora_slots[dora_idx]] = _mjai_to_tid(dm, used)
+                dora_idx += 1
+        elif et in ("ankan", "kakan", "daiminkan"):
+            after_kan = True
+        elif et == "tsumo":
+            pai = ev.get("pai")
+            if pai and pai != "?":
+                if after_kan and rinshan_cursor >= 132:
+                    wall[rinshan_cursor] = _mjai_to_tid(pai, used)
+                    rinshan_cursor -= 1
+                    after_kan = False
+                elif draw_cursor < 122:
+                    wall[draw_cursor] = _mjai_to_tid(pai, used)
+                    draw_cursor += 1
+                    after_kan = False
+
+    rem = [t for t in range(136) if t not in used]
+    rng = random.Random(int(rd.get("idx", 0)) * 1009 + 42)
+    rng.shuffle(rem)
+    ri = 0
+    for i in range(136):
+        if wall[i] is None:
+            wall[i] = rem[ri]
+            ri += 1
+    return wall  # type: ignore[return-value]
+
+
 def build_majsoul_replay_spec(
     game_or_bytes: Any,
     round_idx: int,
@@ -141,10 +235,10 @@ def build_majsoul_replay_spec(
         raise ValueError(f"未找到指定小局 (round_idx={round_idx})")
 
     ps_str = rd.get("paishan") or ""
-    if not ps_str:
-        raise ValueError("该牌谱缺少明文牌山 (paishan)，无法精确还原盘面")
-
-    wall = paishan_to_wall_ids(ps_str)
+    if ps_str:
+        wall = paishan_to_wall_ids(ps_str)
+    else:
+        wall = _synthesize_wall_from_events(rd)
     oya = int(rd.get("oya", 0))
     round_wind = int(rd.get("round_wind", 0))
     scores = [int(x) for x in rd.get("scores_start", [25000, 25000, 25000, 25000])]

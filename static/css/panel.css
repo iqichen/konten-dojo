@@ -559,6 +559,40 @@
   .pl-mini-btn.green { border-color: rgba(52,211,153,0.42); color: #a7f3d0; background: rgba(22,101,52,0.28); }
   .pl-mini-btn.green:hover { background: rgba(22,101,52,0.55); }
   .pl-mini-btn.danger:hover { border-color: rgba(248,113,113,0.6); color: #fecaca; background: rgba(153,27,27,0.35); }
+  .pl-url-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .pl-url-input {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid #275748;
+    background: #091d17;
+    color: #eef5f2;
+    font-size: 12px;
+    outline: none;
+  }
+  .pl-url-input::placeholder { color: #679184; }
+  .pl-url-input:focus { border-color: #f5c542; }
+  .pl-url-btn {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid rgba(245,197,66,0.55);
+    background: rgba(245,197,66,0.16);
+    color: #fde68a;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .pl-url-btn:hover:not(:disabled) { background: rgba(245,197,66,0.28); }
+  .pl-url-btn:disabled { opacity: 0.55; cursor: wait; }
   .pl-list {
     flex: 1;
     min-height: 0;
@@ -599,6 +633,7 @@
     flex-shrink: 0;
   }
   .pl-badge.ms { background: rgba(56,189,248,0.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.38); }
+  .pl-badge.th { background: rgba(167,139,250,0.18); color: #c4b5fd; border: 1px solid rgba(167,139,250,0.38); }
   .pl-badge.pz { background: rgba(245,197,66,0.18); color: #fde68a; border: 1px solid rgba(245,197,66,0.38); }
   .pl-badge.pl { background: rgba(52,211,153,0.18); color: #6ee7b7; border: 1px solid rgba(52,211,153,0.38); }
   .pl-item-title {

@@ -3,6 +3,64 @@ let paipuLibFilter = "all";
 let paipuLibEntries = [];
 let paipuLibExpandedId = null;
 let paipuLibSeatByEntry = {};
+let paipuPendingRefreshOnFocus = false;
+
+window.addEventListener("focus", () => {
+  if (paipuPendingRefreshOnFocus) {
+    paipuPendingRefreshOnFocus = false;
+    refreshPaipuLibrary();
+  }
+});
+
+async function importPaipuFromUrl() {
+  const input = document.getElementById("plUrlInput");
+  const btn = document.getElementById("plUrlBtn");
+  const raw = (input ? input.value : "").trim();
+  if (!raw) {
+    showToast("请先粘贴天凤或雀魂牌谱链接");
+    return;
+  }
+
+  // 1) Majsoul replay URL -> open in new tab so Tampermonkey passively captures & archives it
+  if (/maj-soul|mahjongsoul/i.test(raw) && /paipu=/i.test(raw)) {
+    const targetUrl = /^https?:\/\//i.test(raw) ? raw : ("https://" + raw);
+    paipuPendingRefreshOnFocus = true;
+    window.open(targetUrl, "_blank", "noopener");
+    if (input) input.value = "";
+    showToast("已打开雀魂回放，加载后油猴将自动算分并归档至此");
+    return;
+  }
+
+  // 2) Tenhou replay URL or raw log ID -> fetch & review directly on backend
+  const isTenhou = /tenhou\.net/i.test(raw) || /\d{10}gm-[0-9a-f]{4}-[0-9a-f]{4,}-[0-9a-f]{8}/i.test(raw);
+  if (!isTenhou) {
+    showToast("请粘贴天凤（tenhou.net）或雀魂牌谱链接");
+    return;
+  }
+
+  if (btn) { btn.disabled = true; btn.textContent = "解析中..."; }
+  try {
+    const res = await fetch("/api/paipu/import_url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: raw }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+    if (input) input.value = "";
+    await refreshPaipuLibrary();
+    if (d.entry && d.entry.id) {
+      paipuLibExpandedId = d.entry.id;
+      renderPaipuLibrary();
+    }
+    showToast(`天凤复盘完成：操作分 ${d.entry?.overall_play ?? "-"} · 恶手 ${d.entry?.bad_count ?? 0}`);
+  } catch (e) {
+    console.error("importPaipuFromUrl failed:", e);
+    showToast(e.message || "拉取天凤牌谱失败");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "复盘"; }
+  }
+}
 
 async function refreshPaipuLibrary() {
   try {
@@ -121,7 +179,7 @@ function renderPaipuLibrary() {
   const sel = document.getElementById("plFilterSel");
   if (sel && sel.options.length === 4) {
     sel.options[0].text = `全部 (${cntAll})`;
-    sel.options[1].text = `雀魂 (${cntMs})`;
+    sel.options[1].text = `雀魂/天凤 (${cntMs})`;
     sel.options[2].text = `何切 (${cntPz})`;
     sel.options[3].text = `全局 (${cntPl})`;
   }
@@ -166,10 +224,11 @@ function renderPaipuLibrary() {
           : `<div style="font-size:11px;color:#7fa699;padding:4px 2px;">该视角本场无恶手</div>`;
         badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${rows}</div>`;
       }
+      const isTenhou = e.source === "tenhou" || String(e.room || "").startsWith("天凤");
       return `<div class="pl-item">
         <div class="pl-item-top">
-          <span class="pl-badge ms">雀魂</span>
-          <span class="pl-item-title">${e.room || "雀魂"} · ${e.rank}位 ${e.score}</span>
+          <span class="pl-badge ${isTenhou ? "th" : "ms"}">${isTenhou ? "天凤" : "雀魂"}</span>
+          <span class="pl-item-title">${e.room || (isTenhou ? "天凤" : "雀魂")} · ${e.rank}位 ${e.score}</span>
           <span class="pl-item-time">${e.time_str || ""}</span>
         </div>
         <div class="pl-item-sub">

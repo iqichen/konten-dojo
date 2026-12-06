@@ -61,11 +61,12 @@ def _save_index_unlocked(entries: List[dict]):
     os.replace(tmp, INDEX_PATH)
 
 
-def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "") -> dict:
-    """Auto-archive a reviewed Majsoul replay into `replays/majsoul/` (deduplicated by uuid)."""
+def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "", source: str = "majsoul") -> dict:
+    """Auto-archive a reviewed Majsoul or Tenhou replay into `replays/majsoul/` (deduplicated by uuid)."""
     _ensure_dirs()
+    is_xml = raw_bytes.lstrip()[:1] == b"<"
     try:
-        parsed = json.loads(raw_bytes.decode("utf-8"))
+        parsed = {} if is_xml else json.loads(raw_bytes.decode("utf-8"))
     except Exception:
         parsed = {}
     ms_uuid = str(source_uuid or parsed.get("uuid") or "").strip()
@@ -75,11 +76,13 @@ def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "") -
     seats = review_res.get("seats") or []
     pov_data = next((s for s in seats if int(s.get("seat", -1)) == pov_seat), seats[0] if seats else {})
 
-    room = str(review_res.get("room") or "雀魂").strip()
+    src = "tenhou" if (source == "tenhou" or is_xml or str(review_res.get("room") or "").startswith("天凤")) else "majsoul"
+    room = str(review_res.get("room") or ("天凤" if src == "tenhou" else "雀魂")).strip()
     rank = int(pov_data.get("rank", 1))
     play_sc = int(pov_data.get("overall_play", 0))
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    fname = f"{ts}_{_safe_name(room, 10)}_{rank}位_操作{play_sc}_{short_id}.json"
+    ext = ".mjlog" if is_xml else ".json"
+    fname = f"{ts}_{_safe_name(room, 10)}_{rank}位_操作{play_sc}_{short_id}{ext}"
     rel_path = f"majsoul/{fname}"
 
     # Extract compact per-seat bad_moves summary for instant right-sidebar accordion!
@@ -129,6 +132,7 @@ def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "") -
         entry = {
             "id": entry_id,
             "category": "majsoul",
+            "source": src,
             "ms_uuid": ms_uuid,
             "filename": fname,
             "rel_path": rel_path,

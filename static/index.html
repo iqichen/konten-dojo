@@ -180,6 +180,10 @@
 
     <!-- Dock Body: Paipu Manager -->
     <div class="dock-body" id="paipuSideBody" style="display:none;">
+      <div class="pl-url-bar">
+        <input id="plUrlInput" class="pl-url-input" type="text" placeholder="粘贴天凤 / 雀魂牌谱链接，回车复盘…" onkeydown="if(event.key==='Enter') importPaipuFromUrl()" />
+        <button id="plUrlBtn" class="pl-url-btn" onclick="importPaipuFromUrl()">复盘</button>
+      </div>
       <div class="pl-list" id="paipuLibList"></div>
     </div>
 

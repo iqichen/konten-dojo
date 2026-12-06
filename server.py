@@ -1,5 +1,6 @@
 import base64
 from collections import OrderedDict
+import gzip
 import logging
 import os
 import random
@@ -8,6 +9,8 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
+import urllib.request
 import uuid
 import webbrowser
 from typing import Dict, List, Optional
@@ -52,7 +55,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.4.6"
+APP_VERSION = "3.5"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -873,6 +876,10 @@ class OpenSavedMajsoulReq(BaseModel):
     wall_mode: str = "original"
 
 
+class ImportPaipuUrlReq(BaseModel):
+    url: str
+
+
 _import_lock = threading.Lock()
 _paipu_cache: "OrderedDict[str, dict]" = OrderedDict()
 _import_jobs: "OrderedDict[str, dict]" = OrderedDict()
@@ -1054,6 +1061,66 @@ def api_paipu_delete(entry_id: str):
     if not ok:
         raise HTTPException(status_code=404, detail="未找到该牌谱记录")
     return {"ok": True}
+
+
+@app.post("/api/paipu/import_url")
+def api_paipu_import_url(req: ImportPaipuUrlReq):
+    raw_url = (req.url or "").strip()
+    if not raw_url:
+        raise HTTPException(status_code=400, detail="请粘贴天凤或雀魂牌谱链接")
+
+    # Extract Tenhou log ID & optional tw=seat from URL or raw log ID
+    log_id = None
+    tw_seat: Optional[int] = None
+    if "tenhou.net" in raw_url.lower():
+        parsed = urllib.parse.urlparse(raw_url if "://" in raw_url else "https://" + raw_url)
+        qs = urllib.parse.parse_qs(parsed.query)
+        if "log" in qs and qs["log"]:
+            log_id = qs["log"][0].strip()
+        if "tw" in qs and qs["tw"]:
+            try:
+                tw_seat = int(qs["tw"][0]) % 4
+            except ValueError:
+                tw_seat = None
+    else:
+        m = re.search(r"(\d{10}gm-[0-9a-f]{4}-[0-9a-f]{4,}-[0-9a-f]{8})", raw_url, re.I)
+        if m:
+            log_id = m.group(1)
+
+    if not log_id:
+        raise HTTPException(status_code=400, detail="未识别到有效的天凤牌谱链接（示例：https://tenhou.net/0/?log=...）")
+
+    fetch_url = f"https://tenhou.net/0/log/?{urllib.parse.quote(log_id)}"
+    try:
+        http_req = urllib.request.Request(
+            fetch_url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) KontenDojo",
+                "Accept-Encoding": "gzip",
+            },
+        )
+        with urllib.request.urlopen(http_req, timeout=15) as resp:
+            raw_bytes = resp.read()
+        if raw_bytes[:2] == b"\x1f\x8b":
+            raw_bytes = gzip.decompress(raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"拉取天凤牌谱失败（请检查网络/代理）：{exc}")
+
+    if not raw_bytes or b"<mjloggm" not in raw_bytes[:256]:
+        raise HTTPException(status_code=400, detail="天凤返回内容不是有效的 .mjlog 牌谱（可能链接已失效或为三麻）")
+
+    try:
+        game = load_paipu_bytes(raw_bytes, filename=f"{log_id}.mjlog")
+        if tw_seat is not None:
+            game["pov_seat"] = tw_seat
+        with get_puzzle_bank().pause_background():
+            res = evaluate_all_seats(game, MortalModel.get())
+        if tw_seat is not None:
+            res["pov_seat"] = tw_seat
+        entry = paipu_store.archive_majsoul(raw_bytes, res, source_uuid=log_id, source="tenhou")
+        return {"ok": True, "entry": entry}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"天凤牌谱复盘失败：{exc}")
 
 
 @app.post("/api/paipu/open_majsoul")
