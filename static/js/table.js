@@ -142,25 +142,65 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
   }
   document.getElementById(id("doraBox")).innerHTML = doraHtml;
 
-  // Helper: render meld with authentic called-tile position (上家/对家/下家) & ankan hidden ends
+  // Helper: render meld with authentic called-tile position (上家/对家/下家), kakan stacked pair & ankan hidden ends
   const renderMeld = (m, seat) => {
     const isSide = (seat === 1 || seat === 3);
     const isAnkan = m.type === "ankan";
+    const isKakan = m.type === "kakan";
     const rawTiles = m.tiles || [];
     let cIdx = (typeof m.called_idx === "number") ? m.called_idx : -1;
     if (!isAnkan && cIdx < 0 && m.called) {
       cIdx = m.type === "chi" ? 0 : rawTiles.indexOf(m.called);
     }
-    const items = rawTiles.map((t, idx) => ({ t, isCalled: !isAnkan && idx === cIdx, isEnd: idx === 0 || idx === rawTiles.length - 1 }));
+    if (isKakan && cIdx < 0) cIdx = 0;
+
+    let items;
+    if (isKakan && rawTiles.length === 4) {
+      const addIdx = (typeof m.added_idx === "number" && m.added_idx >= 0 && m.added_idx < 4 && m.added_idx !== cIdx)
+        ? m.added_idx
+        : (cIdx + 1 < 4 ? cIdx + 1 : 0);
+      const addedTile = rawTiles[addIdx];
+      items = [];
+      for (let idx = 0; idx < rawTiles.length; idx++) {
+        if (idx === addIdx) continue;
+        items.push({
+          t: rawTiles[idx],
+          isCalled: idx === cIdx,
+          addedTile: idx === cIdx ? addedTile : null,
+          isEnd: false,
+        });
+      }
+    } else {
+      items = rawTiles.map((t, idx) => ({
+        t,
+        isCalled: !isAnkan && idx === cIdx,
+        addedTile: null,
+        isEnd: idx === 0 || idx === rawTiles.length - 1,
+      }));
+    }
+
     // For seat 1 (下家, right) and seat 2 (对家, top), reverse display order so the called tile sits on the side facing its source player
     if (seat === 1 || seat === 2) items.reverse();
-    const tilesHtml = items.map(({ t, isCalled, isEnd }) => {
+    const tilesHtml = items.map(({ t, isCalled, addedTile, isEnd }) => {
       if (isAnkan && isEnd) {
         return `<div class="tile ${isSide ? 'meld-v' : 'meld-h'} back"></div>`;
       }
       if (isSide) {
+        if (addedTile) {
+          const baseHtml = tileHtmlForBoard(t, dt, "meld-v called-upright");
+          const addHtml = tileHtmlForBoard(addedTile, dt, "meld-v called-upright");
+          // Protrude added tile toward the table center (left for seat 1 right-side, right for seat 3 left-side)
+          return `<div class="kakan-stack-v">${seat === 1 ? addHtml + baseHtml : baseHtml + addHtml}</div>`;
+        }
         const cls = isCalled ? "meld-v called-upright" : (seat === 3 ? "meld-v left-rot" : "meld-v");
         return tileHtmlForBoard(t, dt, cls);
+      }
+      if (addedTile) {
+        const sizeCls = seat === 0 ? "sm" : "meld-h";
+        const baseHtml = tileHtmlForBoard(t, dt, sizeCls, "called-side");
+        const addHtml = tileHtmlForBoard(addedTile, dt, sizeCls, "called-side");
+        // Stack added tile above for bottom seat 0, below (toward center) for top seat 2
+        return `<div class="kakan-stack-h">${seat === 0 ? addHtml + baseHtml : baseHtml + addHtml}</div>`;
       }
       return tileHtmlForBoard(t, dt, seat === 0 ? "sm" : "meld-h", isCalled ? "called-side" : "");
     }).join("");

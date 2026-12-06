@@ -324,7 +324,13 @@ function _boardFromImportedJson(data) {
     oya: oyaIdx >= 0 ? oyaIdx : 0,
     riichi_declared: ps.map(p => !!p.riichi),
     opp_hand_counts: ps.map(p => p.hand_count !== undefined ? p.hand_count : 13),
-    melds: ps.map(p => (p.melds || []).map(m => ({ type: m.type, tiles: m.tiles || [], called: m.called || null }))),
+    melds: ps.map(p => (p.melds || []).map(m => ({
+      type: m.type,
+      tiles: m.tiles || [],
+      called: m.called || null,
+      called_idx: (typeof m.called_idx === "number") ? m.called_idx : undefined,
+      added_idx: (typeof m.added_idx === "number") ? m.added_idx : undefined,
+    }))),
     discards: ps.map(p => _parseRiverCompact(p.discards)),
     human_hand: hand,
     has_drawn_gap: hasDrawn,
@@ -346,7 +352,7 @@ async function loadReplayIntoPlay(replayObj, toastMsg) {
   gState = await res.json();
   switchTab("play");
   await afterStateUpdate();
-  showToast(toastMsg || `🀄 已进入实战：${gState.round_label}（可亲手继续打完）`);
+  showToast(toastMsg || `已进入实战：${gState.round_label}（可亲手继续打完）`);
 }
 
 async function takeOverPuzzleInPlay() {
@@ -355,11 +361,120 @@ async function takeOverPuzzleInPlay() {
     return;
   }
   try {
-    await loadReplayIntoPlay(pzData.replay, `🀄 已接管本局实战：${pzData.board.round_label} 第 ${pzData.turn} 巡`);
+    await loadReplayIntoPlay(pzData.replay, `已接管本局实战：${pzData.board.round_label} 第 ${pzData.turn} 巡`);
   } catch (e) {
     console.error(e);
     alert("切入实战失败：" + (e.message || e));
   }
+}
+
+async function applyImportedJson(data, targetTab = null) {
+  if (!data || typeof data !== "object") throw new Error("无效的牌局 JSON 数据");
+
+  const resolvedTab = targetTab || (
+    activeTab === "play"
+      ? "play"
+      : (activeTab === "puzzle"
+          ? "puzzle"
+          : (Array.isArray(data.mortal_options) && data.mortal_options.length > 0 ? "puzzle" : "play"))
+  );
+
+  if (resolvedTab === "play") {
+    if (data.replay && data.replay.seed !== undefined) {
+      await loadReplayIntoPlay(data.replay);
+      return;
+    }
+    alert("该牌局文件缺少读档种子，无法在「全局」中接管打牌（可切到「何切」导入复刻）。");
+    return;
+  }
+
+  // Target tab is "puzzle" (何切)
+  if (activeTab !== "puzzle") switchTab("puzzle");
+  syncCurrentPuzzleHistory();
+  stopPuzzlePoll();
+  if (Array.isArray(data.mortal_options) && data.mortal_options.length > 0) {
+    const board = _boardFromImportedJson(data);
+    const rawOpts = data.mortal_options;
+    const letters = ["A", "B", "C", "D", "E", "F"];
+    const isBW = data.mode === "best_worst" || rawOpts.length === 6;
+    const restoredAnalysis = {};
+    let hasRestoredAnalysis = false;
+    const maxQ = Math.max(...rawOpts.map(o => o.q));
+    const minQ = Math.min(...rawOpts.map(o => o.q));
+    const ranked = rawOpts.map((o, idx) => {
+      if (o.intent) {
+        restoredAnalysis[String(idx)] = { action_idx: idx, ...o.intent };
+        hasRestoredAnalysis = true;
+      }
+      return {
+        rank: idx + 1,
+        action_idx: idx,
+        letter: o.letter || letters[idx] || String(idx + 1),
+        label: o.label || "",
+        pai: o.pai || null,
+        mjai_type: o.mjai_type || (o.pai ? "dahai" : "none"),
+        q: o.q,
+        rel_prob: o.rel_prob,
+        raw_prob: o.raw_prob,
+        q_diff: o.q_diff,
+        is_best: (maxQ - o.q) <= Q_BEST_MAX,
+        is_worst: isBW && (o.q - minQ) <= Q_BEST_MAX,
+        shanten: o.shanten !== undefined ? o.shanten : (o.intent ? o.intent.shanten : undefined),
+        ukeire: o.ukeire !== undefined ? o.ukeire : (o.intent ? o.intent.ukeire : undefined),
+      };
+    });
+    const options = ranked.slice().sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
+    const stageKey = data.stage_key || (String(data.stage || "").includes("序") || String(data.stage || "").includes("前") ? "early" : (String(data.stage || "").includes("终") || String(data.stage || "").includes("后") ? "late" : "mid"));
+
+    pzData = {
+      _imported: true,
+      mode: isBW ? "best_worst" : "single",
+      imported_prev_choice: data.user_choice || null,
+      puzzle_id: null,
+      stage: stageKey,
+      stage_cn: data.stage || "复刻题",
+      turn: (data.round && data.round.turn) || 0,
+      num_choices: options.length,
+      shanten: (data.self && data.self.shanten !== undefined) ? data.self.shanten : 0,
+      waits: (data.self && data.self.waits) || [],
+      at_furiten: !!(data.self && data.self.at_furiten),
+      board,
+      hidden_hands: data.hidden_hands || null,
+      replay: data.replay || null,
+      options,
+      ranked,
+      model_tag: data.model || modelTagStr,
+      analysis_status: hasRestoredAnalysis ? "ready" : "none",
+      analysis: hasRestoredAnalysis ? restoredAnalysis : null,
+    };
+    resetPuzzlePicks();
+    pushPuzzleToHistory();
+    renderPuzzle();
+    showToast(`已导入何切：${board.round_label} 第 ${pzData.turn} 巡`);
+    return;
+  }
+
+  // No mortal_options yet (e.g. exported from 全局) -> convert via /api/import_as_puzzle + rollout!
+  if (data.replay && data.replay.seed !== undefined) {
+    showToast("正在转为当前局面何切并启动推演…");
+    const res = await fetch("/api/import_as_puzzle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...data.replay, max_choices: pzNumChoices }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    pzData = await res.json();
+    resetPuzzlePicks();
+    pushPuzzleToHistory();
+    renderPuzzle();
+    if (pzData.puzzle_id && pzData.analysis_status === "computing") {
+      pollPuzzleAnalysis(pzData.puzzle_id);
+    }
+    showToast(`已转何切：${pzData.board.round_label} 第 ${pzData.turn} 巡`);
+    return;
+  }
+
+  alert("无法识别的文件格式，请选择本网页导出的牌局文件。");
 }
 
 async function importJsonFile(file) {
@@ -369,103 +484,7 @@ async function importJsonFile(file) {
     let data = null;
     try { data = JSON.parse(text); } catch (_) {}
     if (!data) throw new Error("文件不是有效的 JSON 格式");
-
-    // Import target follows the currently active tab so BOTH tabs interoperate seamlessly!
-    if (activeTab === "play") {
-      if (data.replay && data.replay.seed !== undefined) {
-        await loadReplayIntoPlay(data.replay);
-        return;
-      }
-      alert("该牌局文件缺少读档种子，无法在「实战练习」中接管打牌（可切到「一念之间」导入复刻）。");
-      return;
-    }
-
-    // Active tab is "puzzle" (一念之间)
-    syncCurrentPuzzleHistory();
-    stopPuzzlePoll();
-    if (Array.isArray(data.mortal_options) && data.mortal_options.length > 0) {
-      const board = _boardFromImportedJson(data);
-      const rawOpts = data.mortal_options;
-      const letters = ["A", "B", "C", "D", "E", "F"];
-      const isBW = data.mode === "best_worst" || rawOpts.length === 6;
-      const restoredAnalysis = {};
-      let hasRestoredAnalysis = false;
-      const maxQ = Math.max(...rawOpts.map(o => o.q));
-      const minQ = Math.min(...rawOpts.map(o => o.q));
-      const ranked = rawOpts.map((o, idx) => {
-        if (o.intent) {
-          restoredAnalysis[String(idx)] = { action_idx: idx, ...o.intent };
-          hasRestoredAnalysis = true;
-        }
-        return {
-          rank: idx + 1,
-          action_idx: idx,
-          letter: o.letter || letters[idx] || String(idx + 1),
-          label: o.label || "",
-          pai: o.pai || null,
-          mjai_type: o.mjai_type || (o.pai ? "dahai" : "none"),
-          q: o.q,
-          rel_prob: o.rel_prob,
-          raw_prob: o.raw_prob,
-          q_diff: o.q_diff,
-          is_best: (maxQ - o.q) <= Q_BEST_MAX,
-          is_worst: isBW && (o.q - minQ) <= Q_BEST_MAX,
-          shanten: o.shanten !== undefined ? o.shanten : (o.intent ? o.intent.shanten : undefined),
-          ukeire: o.ukeire !== undefined ? o.ukeire : (o.intent ? o.intent.ukeire : undefined),
-        };
-      });
-      const options = ranked.slice().sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
-      const stageKey = data.stage_key || (String(data.stage || "").includes("序") || String(data.stage || "").includes("前") ? "early" : (String(data.stage || "").includes("终") || String(data.stage || "").includes("后") ? "late" : "mid"));
-
-      pzData = {
-        _imported: true,
-        mode: isBW ? "best_worst" : "single",
-        imported_prev_choice: data.user_choice || null,
-        puzzle_id: null,
-        stage: stageKey,
-        stage_cn: data.stage || "复刻题",
-        turn: (data.round && data.round.turn) || 0,
-        num_choices: options.length,
-        shanten: (data.self && data.self.shanten !== undefined) ? data.self.shanten : 0,
-        waits: (data.self && data.self.waits) || [],
-        at_furiten: !!(data.self && data.self.at_furiten),
-        board,
-        hidden_hands: data.hidden_hands || null,
-        replay: data.replay || null,
-        options,
-        ranked,
-        model_tag: data.model || modelTagStr,
-        analysis_status: hasRestoredAnalysis ? "ready" : "none",
-        analysis: hasRestoredAnalysis ? restoredAnalysis : null,
-      };
-      resetPuzzlePicks();
-      pushPuzzleToHistory();
-      renderPuzzle();
-      showToast(`已导入何切：${board.round_label} 第 ${pzData.turn} 巡`);
-      return;
-    }
-
-    // No mortal_options yet (e.g. exported from 实战练习) -> convert via /api/import_as_puzzle + rollout!
-    if (data.replay && data.replay.seed !== undefined) {
-      showToast("正在转为当前局面何切并启动推演…");
-      const res = await fetch("/api/import_as_puzzle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data.replay, max_choices: pzNumChoices }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      pzData = await res.json();
-      resetPuzzlePicks();
-      pushPuzzleToHistory();
-      renderPuzzle();
-      if (pzData.puzzle_id && pzData.analysis_status === "computing") {
-        pollPuzzleAnalysis(pzData.puzzle_id);
-      }
-      showToast(`已转何切：${pzData.board.round_label} 第 ${pzData.turn} 巡`);
-      return;
-    }
-
-    alert("无法识别的文件格式，请选择本网页导出的牌局文件。");
+    await applyImportedJson(data);
   } catch (e) {
     console.error(e);
     alert("导入牌局失败：" + (e.message || e));

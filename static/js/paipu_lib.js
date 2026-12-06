@@ -74,8 +74,9 @@ async function openSavedDojoEntry(entryId, targetTab) {
     const res = await fetch(`/api/paipu/file/${encodeURIComponent(entryId)}`);
     if (!res.ok) throw new Error(await res.text());
     const { payload } = await res.json();
-    switchTab(targetTab === "play" ? "play" : "puzzle");
-    await applyImportedJson(payload);
+    const tgt = targetTab === "play" ? "play" : "puzzle";
+    switchTab(tgt);
+    await applyImportedJson(payload, tgt);
   } catch (e) {
     console.error(e);
     showToast("打开牌谱失败：" + (e.message || e));

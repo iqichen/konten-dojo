@@ -235,6 +235,8 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
                     new_tiles = list(m["tiles"])
                     new_tiles.insert(cidx + 1, pai)
                     m["tiles"] = new_tiles
+                    m["called_idx"] = cidx
+                    m["added_idx"] = cidx + 1
                     updated = True
                     break
             if not updated:

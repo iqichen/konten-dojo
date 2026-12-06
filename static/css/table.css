@@ -586,3 +586,12 @@
   .meld-group {
     display: inline-flex; gap: 1.5px; align-items: flex-end; flex-shrink: 0;
   }
+  .opp-top-wrap .meld-group {
+    align-items: flex-start;
+  }
+  .kakan-stack-h {
+    display: inline-flex; flex-direction: column; gap: 1px; align-items: center; flex-shrink: 0;
+  }
+  .kakan-stack-v {
+    display: inline-flex; flex-direction: row; gap: 1px; align-items: center; flex-shrink: 0;
+  }
