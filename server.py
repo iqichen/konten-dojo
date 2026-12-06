@@ -52,7 +52,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.4.3"
+APP_VERSION = "3.4.4"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -382,6 +382,7 @@ class GameSession:
             total_deltas = [0, 0, 0, 0]
             ura_markers = []
             if hora_evs:
+                human_dealt_in = False
                 for he in hora_evs:
                     actor = he["actor"]
                     target = he["target"]
@@ -396,7 +397,7 @@ class GameSession:
                         if is_tsumo:
                             self.human_stats["tsumos"] += 1
                     elif target == self.human_seat and not is_tsumo:
-                        self.human_stats["deal_ins"] += 1
+                        human_dealt_in = True
                     win_hand = list(snap["hands"][actor])
                     win_tile = snap["last_tile"]
                     if is_tsumo and win_tile and win_tile in win_hand:
@@ -413,6 +414,8 @@ class GameSession:
                         "win_tile": win_tile,
                         "melds": snap["melds"][actor],
                     })
+                if human_dealt_in:
+                    self.human_stats["deal_ins"] += 1
             elif ryu_ev:
                 total_deltas = list(ryu_ev.get("deltas", [0, 0, 0, 0]))
 

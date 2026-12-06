@@ -620,6 +620,7 @@ def analyze_puzzle_options(
                 new_evs = env.mjai_log[g["init_log_len"]:]
                 pov_riichi = g["init_riichi"]
                 pov_called = g["init_calls"] > 0
+                pov_dealt_in = False
 
                 for ev in new_evs:
                     et = ev.get("type")
@@ -655,13 +656,15 @@ def analyze_puzzle_options(
                                         pre_round_wind,
                                         raw_pts,
                                     )
-                                    for yid in yakus:
+                                    for yid in set(yakus):
                                         if yid in YAKU_CN:
                                             st["yaku_cnt"][yid] += 1
                             st["win_pts_list"].append(bare_pts)
                         elif target == pov_seat and actor != pov_seat:
-                            st["deal_ins"] += 1
+                            pov_dealt_in = True
 
+                if pov_dealt_in:
+                    st["deal_ins"] += 1
                 st["n"] += 1
                 st["round_deltas"].append(int(env.scores()[pov_seat]) - g["init_score"])
                 if pov_riichi and not g["init_riichi"]:
