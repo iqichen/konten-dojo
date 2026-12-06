@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.4
+// @version      2.5
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -25,7 +25,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.4';
+  const VERSION = '2.5';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -1319,6 +1319,31 @@
         }
         .refresh-btn:hover { background: #dc2626; }
 
+        .url-bar {
+          display: none; align-items: center; gap: 6px;
+          padding: 7px 10px;
+          background: rgba(7, 22, 17, 0.92);
+          border-bottom: 1px solid rgba(245, 197, 66, 0.14);
+          flex-shrink: 0;
+        }
+        .shell.expanded .url-bar { display: flex; }
+        .url-input {
+          flex: 1; min-width: 0; height: 27px; padding: 0 8px;
+          border-radius: 6px; border: 1px solid #275748;
+          background: #061510; color: #eef5f2; font-size: 11.5px; outline: none;
+        }
+        .url-input::placeholder { color: #5f877a; }
+        .url-input:focus { border-color: #f5c542; }
+        .url-btn {
+          height: 27px; padding: 0 10px; border-radius: 6px;
+          border: 1px solid rgba(245, 197, 66, 0.52);
+          background: rgba(245, 197, 66, 0.15);
+          color: #fde68a; font-size: 11.5px; font-weight: 700;
+          cursor: pointer; white-space: nowrap; flex-shrink: 0;
+        }
+        .url-btn:hover:not(:disabled) { background: rgba(245, 197, 66, 0.28); }
+        .url-btn:disabled { opacity: 0.55; cursor: wait; }
+
         .toast {
           font-size: 12px; font-weight: 600; color: #86efac;
           padding: 0 12px; max-height: 0; overflow: hidden; transition: all 0.15s; flex-shrink: 0;
@@ -1479,6 +1504,10 @@
             <span>请先启动本地「启动魂天道场.bat」</span>
             <button class="refresh-btn" id="qh-refresh-btn">刷新</button>
           </div>
+          <div class="url-bar" id="qh-url-bar">
+            <input class="url-input" id="qh-url-input" type="text" placeholder="粘贴天凤 / 雀魂牌谱链接，回车复盘…" />
+            <button class="url-btn" id="qh-url-btn">复盘</button>
+          </div>
           <div class="toast" id="qh-toast"></div>
           <div class="body" id="qh-replay-list"></div>
         </div>
@@ -1506,6 +1535,8 @@
       miniBadge: $('qh-mini-badge'),
       offlineBar: $('qh-offline-bar'),
       refreshBtn: $('qh-refresh-btn'),
+      urlInput: $('qh-url-input'),
+      urlBtn: $('qh-url-btn'),
       toast: $('qh-toast'),
       replayList: $('qh-replay-list'),
     };
@@ -1554,6 +1585,72 @@
 
     uiRefs.toggle.addEventListener('click', toggleExpand);
     uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
+    const importUrlFromPanel = async () => {
+      const inp = uiRefs.urlInput;
+      const btn = uiRefs.urlBtn;
+      const raw = (inp ? inp.value : '').trim();
+      if (!raw) {
+        showToast('请先粘贴天凤或雀魂牌谱链接', true);
+        return;
+      }
+      if (/maj-soul|mahjongsoul/i.test(raw) && /paipu=/i.test(raw)) {
+        const targetUrl = /^https?:\/\//i.test(raw) ? raw : ('https://' + raw);
+        window.open(targetUrl, '_blank');
+        if (inp) inp.value = '';
+        showToast('已在新标签页打开雀魂回放，加载后将自动算分');
+        return;
+      }
+      const isTenhou = /tenhou\.net/i.test(raw) || /\d{10}gm-[0-9a-f]{4}-[0-9a-f]{4,}-[0-9a-f]{8}/i.test(raw);
+      if (!isTenhou) {
+        showToast('请粘贴天凤（tenhou.net）或雀魂牌谱链接', true);
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = '解析中...'; }
+      showToast('正在拉取天凤牌谱并调用本地 Mortal 算分…');
+      try {
+        const res = await gmPostJson(`${DOJO_URL}/api/paipu/import_url`, { url: raw }, 300000);
+        if (!res || !res.review) throw new Error('本地服务未返回复盘结果');
+        const rv = res.review;
+        const ent = res.entry || {};
+        const repId = ent.ms_uuid || ent.id || `tenhou_${Date.now()}`;
+        const seats = Array.isArray(rv.seats) ? rv.seats : [];
+        const synRep = {
+          uuid: repId,
+          isExternal: true,
+          source: 'tenhou',
+          roomName: rv.room || '天凤',
+          head: {
+            startTime: Math.floor(Date.now() / 1000),
+            players: seats.map((s) => ({
+              seat: s.seat,
+              nickname: s.name || `席位${s.seat + 1}`,
+              accountId: 0,
+            })),
+            result: seats.map((s) => ({ seat: s.seat, partPoint1: s.score })),
+          },
+          rounds: Array.from({ length: Number(rv.total_rounds || (seats[0] && seats[0].rounds ? seats[0].rounds.length : 0)) }),
+        };
+        state.dojoOffline = false;
+        state.replays.set(repId, synRep);
+        state.aiScores.set(repId, { loading: false, error: null, data: rv });
+        state.expandedUuids.clear();
+        state.expandedUuids.add(repId);
+        if (inp) inp.value = '';
+        renderUi();
+        showToast('天凤牌谱四家 Mortal-S42 评分完成');
+      } catch (e) {
+        if (e && e.isOffline) state.dojoOffline = true;
+        renderUi();
+        showToast((e && e.message) || '天凤牌谱复盘失败', true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '复盘'; }
+      }
+    };
+    uiRefs.urlBtn.addEventListener('click', importUrlFromPanel);
+    uiRefs.urlInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') importUrlFromPanel();
+    });
     uiRefs.drawerClose.addEventListener('click', () => {
       state.activeReviewUuid = null;
       state.activeReviewSeat = null;

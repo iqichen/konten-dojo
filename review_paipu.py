@@ -989,9 +989,9 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
     }
 
 
-def evaluate_all_seats(raw_bytes: bytes, model: Optional[MortalModel] = None) -> dict:
-    """Evaluate all 4 seats of a Majsoul/Tenhou paipu for the Tampermonkey companion overlay."""
-    game = load_paipu_bytes(raw_bytes)
+def evaluate_all_seats(raw_or_game, model: Optional[MortalModel] = None) -> dict:
+    """Evaluate all 4 seats of a Majsoul/Tenhou paipu for the Tampermonkey companion & Dojo URL import."""
+    game = raw_or_game if isinstance(raw_or_game, dict) else load_paipu_bytes(raw_or_game)
     if model is None:
         model = MortalModel.get()
     seats_out = []

@@ -1010,20 +1010,37 @@ def api_import_as_puzzle(req: ImportGameReq):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _review_and_archive_paipu(
+    raw_bytes: bytes,
+    *,
+    source_uuid: str = "",
+    source: str = "majsoul",
+    pov_override: Optional[int] = None,
+) -> tuple[dict, Optional[dict]]:
+    """Unified review + cache + archive pipeline shared by Tampermonkey upload and URL import."""
+    game = load_paipu_bytes(raw_bytes)
+    if pov_override is not None:
+        game["pov_seat"] = int(pov_override) % 4
+    pid = _cache_paipu_game(game)
+    with get_puzzle_bank().pause_background():
+        res = evaluate_all_seats(game, model=MortalModel.get())
+    if pov_override is not None:
+        res["pov_seat"] = int(pov_override) % 4
+    res["paipu_id"] = pid
+    entry = None
+    try:
+        entry = paipu_store.archive_majsoul(raw_bytes, res, source_uuid=source_uuid, source=source)
+        res["archived_id"] = entry["id"]
+    except Exception as arch_exc:
+        print(f"[牌谱归档] 自动归档跳过: {arch_exc}", flush=True)
+    return res, entry
+
+
 @app.post("/api/review_all_seats")
 def api_review_all_seats(req: ReviewPaipuReq):
     try:
         raw_bytes = base64.b64decode(req.content_b64)
-        game = load_paipu_bytes(raw_bytes)
-        pid = _cache_paipu_game(game)
-        with get_puzzle_bank().pause_background():
-            res = evaluate_all_seats(raw_bytes, model=MortalModel.get())
-        res["paipu_id"] = pid
-        try:
-            archived = paipu_store.archive_majsoul(raw_bytes, res)
-            res["archived_id"] = archived["id"]
-        except Exception as arch_exc:
-            print(f"[牌谱归档] 自动归档跳过: {arch_exc}", flush=True)
+        res, _ = _review_and_archive_paipu(raw_bytes, source="majsoul")
         return res
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1110,15 +1127,13 @@ def api_paipu_import_url(req: ImportPaipuUrlReq):
         raise HTTPException(status_code=400, detail="天凤返回内容不是有效的 .mjlog 牌谱（可能链接已失效或为三麻）")
 
     try:
-        game = load_paipu_bytes(raw_bytes, filename=f"{log_id}.mjlog")
-        if tw_seat is not None:
-            game["pov_seat"] = tw_seat
-        with get_puzzle_bank().pause_background():
-            res = evaluate_all_seats(game, MortalModel.get())
-        if tw_seat is not None:
-            res["pov_seat"] = tw_seat
-        entry = paipu_store.archive_majsoul(raw_bytes, res, source_uuid=log_id, source="tenhou")
-        return {"ok": True, "entry": entry}
+        res, entry = _review_and_archive_paipu(
+            raw_bytes,
+            source_uuid=log_id,
+            source="tenhou",
+            pov_override=tw_seat,
+        )
+        return {"ok": True, "entry": entry, "review": res}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"天凤牌谱复盘失败：{exc}")
 
