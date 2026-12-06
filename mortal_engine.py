@@ -593,12 +593,15 @@ class MortalModel:
             self.dqn.to(self.device)
 
         if self.is_cuda:
+            dummy_obs = np.zeros((1, OBS_CHANNELS, OBS_WIDTH), dtype=np.float32)
+            dummy_mask = np.ones((1, ACTION_SPACE), dtype=np.bool_)
+            self._forward_q_cpu(dummy_obs, dummy_mask)
             if os.environ.get("MORTAL_NO_CUDAGRAPH", "").strip() != "1":
-                self._init_cuda_graphs()
-            else:
-                dummy_obs = np.zeros((1, OBS_CHANNELS, OBS_WIDTH), dtype=np.float32)
-                dummy_mask = np.ones((1, ACTION_SPACE), dtype=np.bool_)
-                self._forward_q_cpu(dummy_obs, dummy_mask)
+                threading.Thread(
+                    target=self._init_cuda_graphs,
+                    daemon=True,
+                    name="mortal-cudagraph-init",
+                ).start()
 
         print(f"[Mortal-S42] 模型已就绪 -> {self.device_label} (Rust v4 并行编码: {self._enc_workers} 线程)", flush=True)
 
@@ -611,46 +614,53 @@ class MortalModel:
         return self.dqn(self.brain(obs_t), mask_t)
 
     def _init_cuda_graphs(self):
-        """Capture fixed-batch CUDA Graphs with cuDNN autotuned kernels (~8,500 pos/s on BF16)."""
-        prev_bench = torch.backends.cudnn.benchmark
+        """Capture fixed-batch CUDA Graphs in the background (~8,500 pos/s on BF16) without blocking startup."""
+        built: Dict[int, Dict[str, Any]] = {}
         try:
-            torch.backends.cudnn.benchmark = True
             s = torch.cuda.Stream(device=self.device)
-            s.wait_stream(torch.cuda.current_stream(self.device))
-            with torch.inference_mode():
-                for cap in self._CUDA_GRAPH_BUCKETS:
-                    static_obs = torch.zeros((cap, OBS_CHANNELS, OBS_WIDTH), dtype=torch.float32, device=self.device)
-                    static_mask = torch.ones((cap, ACTION_SPACE), dtype=torch.bool, device=self.device)
-                    host_obs = torch.zeros((cap, OBS_CHANNELS, OBS_WIDTH), dtype=torch.float32, pin_memory=True)
-                    host_mask = torch.ones((cap, ACTION_SPACE), dtype=torch.bool, pin_memory=True)
+            for cap in self._CUDA_GRAPH_BUCKETS:
+                with self._infer_lock, torch.inference_mode():
+                    prev_bench = torch.backends.cudnn.benchmark
+                    try:
+                        torch.backends.cudnn.benchmark = True
+                        s.wait_stream(torch.cuda.current_stream(self.device))
+                        static_obs = torch.zeros((cap, OBS_CHANNELS, OBS_WIDTH), dtype=torch.float32, device=self.device)
+                        static_mask = torch.ones((cap, ACTION_SPACE), dtype=torch.bool, device=self.device)
+                        host_obs = torch.zeros((cap, OBS_CHANNELS, OBS_WIDTH), dtype=torch.float32, pin_memory=True)
+                        host_mask = torch.ones((cap, ACTION_SPACE), dtype=torch.bool, pin_memory=True)
 
-                    with torch.cuda.stream(s):
-                        for _ in range(2):
-                            _ = self._forward_module(static_obs, static_mask)
-                    torch.cuda.current_stream(self.device).wait_stream(s)
+                        with torch.cuda.stream(s):
+                            for _ in range(2):
+                                _ = self._forward_module(static_obs, static_mask)
+                        torch.cuda.current_stream(self.device).wait_stream(s)
 
-                    g = torch.cuda.CUDAGraph()
-                    with torch.cuda.graph(g):
-                        static_q = self._forward_module(static_obs, static_mask)
+                        g = torch.cuda.CUDAGraph()
+                        with torch.cuda.graph(g):
+                            static_q = self._forward_module(static_obs, static_mask)
 
-                    self._cuda_graphs[cap] = {
-                        "graph": g,
-                        "obs": static_obs,
-                        "mask": static_mask,
-                        "q": static_q,
-                        "host_obs": host_obs,
-                        "host_mask": host_mask,
-                        "host_obs_np": host_obs.numpy(),
-                        "host_mask_np": host_mask.numpy(),
-                    }
-            torch.cuda.synchronize(self.device)
-            self._graph_amp = self.use_amp
-            self.device_label = self.device_label.replace(")", " · CUDAGraph)")
+                        built[cap] = {
+                            "graph": g,
+                            "obs": static_obs,
+                            "mask": static_mask,
+                            "q": static_q,
+                            "host_obs": host_obs,
+                            "host_mask": host_mask,
+                            "host_obs_np": host_obs.numpy(),
+                            "host_mask_np": host_mask.numpy(),
+                        }
+                        torch.cuda.synchronize(self.device)
+                    finally:
+                        torch.backends.cudnn.benchmark = prev_bench
+            with self._infer_lock:
+                self._cuda_graphs = built
+                self._graph_amp = self.use_amp
+                if "CUDAGraph" not in self.device_label:
+                    self.device_label = self.device_label.replace(")", " · CUDAGraph)")
+            print("[Mortal-S42] CUDA Graph 后台加速已就绪", flush=True)
         except Exception as exc:
-            self._cuda_graphs.clear()
+            with self._infer_lock:
+                self._cuda_graphs.clear()
             print(f"[Mortal-S42] CUDA Graph 初始化降级为普通 CUDA: {exc}", flush=True)
-        finally:
-            torch.backends.cudnn.benchmark = prev_bench
 
     def _can_use_graphs(self) -> bool:
         return bool(self.is_cuda and self._cuda_graphs and self.use_amp == self._graph_amp)
