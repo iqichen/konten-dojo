@@ -535,7 +535,7 @@ document.addEventListener("keydown", (e) => {
   const k = e.key.toUpperCase();
   if (!pzRevealed) {
     if (isFreePuzzle()) return;
-    const map = { "1": "A", "2": "B", "3": "C", "4": "D", "A": "A", "B": "B", "C": "C", "D": "D" };
+    const map = { "1": "A", "2": "B", "3": "C", "4": "D", "5": "E", "6": "F", "A": "A", "B": "B", "C": "C", "D": "D", "E": "E", "F": "F" };
     if (map[k]) {
       e.preventDefault();
       answerPuzzle(map[k]);

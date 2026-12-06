@@ -401,11 +401,58 @@ def akaize_if_5(s: str) -> str:
     return (s + "r") if s in ("5m", "5p", "5s") else s
 
 
+def mjai_to_label(mj: dict, fallback_idx: int = 45) -> str:
+    """Format a concrete MJAI action dict into a clear Chinese label with exact tile name(s)."""
+    t = mj.get("type")
+    if t == "dahai":
+        p = mj.get("pai", "")
+        return f"切 {TILE_CN.get(p, p)} ({p})"
+    if t == "reach":
+        p = mj.get("pai")
+        return f"立直·切 {TILE_CN.get(p, p)} ({p})" if p else "立直"
+    if t == "chi":
+        p = mj.get("pai", "")
+        cons = mj.get("consumed", [])
+        c_str = "".join(cons)
+        return f"吃 {TILE_CN.get(p, p)} ({c_str})" if c_str else f"吃 {TILE_CN.get(p, p)}"
+    if t == "pon":
+        p = mj.get("pai", "")
+        return f"碰 {TILE_CN.get(p, p)} ({p})" if p else "碰"
+    if t == "daiminkan":
+        p = mj.get("pai", "")
+        return f"大明杠 {TILE_CN.get(p, p)} ({p})" if p else "大明杠"
+    if t == "ankan":
+        cons = mj.get("consumed", [])
+        p = cons[0] if cons else ""
+        return f"暗杠 {TILE_CN.get(p, p)} ({p})" if p else "暗杠"
+    if t == "kakan":
+        p = mj.get("pai", "")
+        return f"加杠 {TILE_CN.get(p, p)} ({p})" if p else "加杠"
+    if t == "hora":
+        return "自摸" if mj.get("actor") == mj.get("target") else "荣和"
+    if t == "ryukyoku":
+        return "九种九牌"
+    if t == "none":
+        return "跳过"
+    if 0 <= fallback_idx <= 36:
+        p = TILE_NAMES_37[fallback_idx]
+        return f"切 {TILE_CN.get(p, p)} ({p})"
+    return "跳过"
+
+
 def action_idx_to_label(idx: int, state) -> str:
     if 0 <= idx <= 36:
         return f"切 {TILE_CN.get(TILE_NAMES_37[idx], TILE_NAMES_37[idx])} ({TILE_NAMES_37[idx]})"
     if idx == 37:
         return "立直"
+    if idx in (38, 39, 40, 41, 42):
+        try:
+            if state is not None:
+                mj = action_idx_to_mjai(idx, state, 0, None, None)
+                if mj.get("type") != "none":
+                    return mjai_to_label(mj, idx)
+        except Exception:
+            pass
     if idx == 38:
         return "吃 (低位)"
     if idx == 39:
@@ -417,9 +464,9 @@ def action_idx_to_label(idx: int, state) -> str:
     if idx == 42:
         return "杠"
     if idx == 43:
-        return "和了 (胡!)"
+        return "和牌"
     if idx == 44:
-        return "九种九牌流局"
+        return "九种九牌"
     return "跳过"
 
 
@@ -789,10 +836,11 @@ class MortalModel:
         cands = []
         for idx in range(ACTION_SPACE):
             if mask_row[idx]:
+                mj = action_idx_to_mjai(idx, state, actor, kan_tile_idx, mask_row)
                 cands.append({
                     "idx": idx,
-                    "label": action_idx_to_label(idx, state),
-                    "mjai": action_idx_to_mjai(idx, state, actor, kan_tile_idx, mask_row),
+                    "label": mjai_to_label(mj, idx),
+                    "mjai": mj,
                     "q": round(float(q_list[idx]), 3),
                     "prob": round(float(prob_list[idx]) * 100, 1),
                 })

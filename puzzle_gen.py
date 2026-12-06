@@ -670,6 +670,35 @@ class PuzzleBank:
         is_free = (num_choices == 0)
         top_k = 4 if is_free else num_choices
         cands = all_cands[: max(2, min(len(all_cands), top_k))]
+        if not is_free and top_k >= 4:
+            # Keep the 4 core choices intact AND attach any extra legal self-turn special actions
+            # (立直·切 X / 暗杠 / 加杠 / 自摸) outside the 4 discard slots (up to 6 total options)
+            has_discard = any(c["mjai"].get("type") == "dahai" for c in all_cands)
+            if has_discard:
+                chosen_idxs = {c["idx"] for c in cands}
+                extra_special: List[dict] = []
+                # Up to 2 best missing Riichi discards + any missing ankan/kakan/hora
+                reach_added = 0
+                for c in all_cands:
+                    if c["idx"] in chosen_idxs:
+                        continue
+                    mt = c["mjai"].get("type")
+                    if mt == "reach":
+                        if reach_added < 2:
+                            extra_special.append(c)
+                            chosen_idxs.add(c["idx"])
+                            reach_added += 1
+                    elif mt in ("ankan", "kakan", "hora"):
+                        extra_special.append(c)
+                        chosen_idxs.add(c["idx"])
+                    if len(cands) + len(extra_special) >= 6:
+                        break
+                if extra_special:
+                    cands = cands + extra_special
+        elif stage == "riichi" and not any(c["mjai"].get("type") == "reach" for c in cands):
+            best_reach = next((c for c in all_cands if c["mjai"].get("type") == "reach"), None)
+            if best_reach is not None and len(cands) >= 2:
+                cands = cands[:-1] + [best_reach]
         rel_probs = self._calc_rel_probs(cands)
         max_q = max(c["q"] for c in all_cands)
         n_rollouts = self._rollouts_for_choices(num_choices)
@@ -678,7 +707,9 @@ class PuzzleBank:
         def _build_opt(c: dict, rank_idx: int, rel_p: float) -> dict:
             m = c["mjai"]
             mtype = m.get("type")
-            pai = m.get("pai") if mtype in ("dahai", "reach", "pon", "chi", "daiminkan", "kakan") else None
+            pai = m.get("pai") if mtype in ("dahai", "reach", "pon", "chi", "daiminkan", "kakan") else (
+                m.get("consumed", [None])[0] if mtype == "ankan" else None
+            )
             uke = compute_discard_ukeire(board, pai, visible=vis_counts) if (mtype in ("dahai", "reach") and pai) else {}
             return {
                 "rank": rank_idx + 1,
@@ -711,7 +742,7 @@ class PuzzleBank:
             return (1, non_discard_order.get(opt["mjai_type"], 8), opt.get("label", ""))
 
         ordered = sorted(ranked, key=_opt_order_key)
-        letters = ["A", "B", "C", "D"]
+        letters = ["A", "B", "C", "D", "E", "F"]
         for i, opt in enumerate(ordered):
             opt["letter"] = letters[i] if i < len(letters) else str(i + 1)
 

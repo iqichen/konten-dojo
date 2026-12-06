@@ -455,10 +455,12 @@ function renderPuzzle() {
     const cls = "pz-card" + (sm ? ` act-${sm.cls}` : "");
     const visual = isDiscard
       ? (opt.pai ? tileHtmlForBoard(opt.pai, dt, "sm") : "")
-      : (opt.mjai_type === "reach" && opt.pai
+      : (opt.pai && ["reach", "pon", "chi", "ankan", "kakan", "daiminkan"].includes(opt.mjai_type)
           ? `<span class="act-seal ${sm.cls}">${sm.ch}</span>${tileHtmlForBoard(opt.pai, dt, "sm")}`
           : `<span class="act-seal lg ${sm.cls}">${sm.ch}</span>`);
-    const shortTitle = (isDiscard || opt.mjai_type === "reach") ? opt.label.replace(/\s*\([^)]*\)$/, "") : opt.label;
+    const shortTitle = (isDiscard || opt.mjai_type === "reach" || opt.mjai_type === "pon" || opt.mjai_type === "ankan" || opt.mjai_type === "kakan" || opt.mjai_type === "daiminkan")
+      ? opt.label.replace(/\s*\([^)]*\)$/, "")
+      : opt.label;
     const subLine = `<div class="pz-card-sub">快捷键 ${idx + 1} / ${opt.letter}</div>`;
     return `<div class="${cls}" onclick="answerPuzzle('${opt.letter}')">
       <span class="pz-letter">${opt.letter}</span>
