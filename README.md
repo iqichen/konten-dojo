@@ -1,4 +1,4 @@
-# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v3.4.1`
+# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v3.4.2`
 
 本地日麻决策训练、1v3 人机对弈与雀魂赛后复盘工作台（基于 Mortal-S42）。
 
@@ -15,18 +15,18 @@
 - **Git**：前往 [git-scm.com](https://git-scm.com/downloads/win) 默认安装，或运行 `winget install Git.Git`。
 - *安装完成后关闭并重新打开 PowerShell，再执行下方一键部署命令。*
 
-### 1. 一键部署（Windows PowerShell，无需 Rust 编译器）
+### 1. 一键部署（Windows PowerShell，默认走国内镜像，无需 Rust 编译器）
 
 - **CPU 版（无独显 / AMD 显卡通用）**
   ```powershell
-  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/pip.exe install -r requirements.txt; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install -r requirements.txt; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
 
 - **GPU 版（NVIDIA 独显 10× 加速；RTX 50 系可将 `cu128` 换为 `cu130`）**
   ```powershell
-  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/pip.exe install -r requirements.txt; ./.venv/Scripts/pip.exe install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install -r requirements.txt; ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
-  *(权重默认走国内镜像 `hf-mirror.com`，如需原站可将域名换为 `huggingface.co`。)*
+  *(代码默认走国内镜像 `ghfast.top`、权重默认走 `hf-mirror.com`；海外或已开代理可直接去掉 `https://ghfast.top/` 并把权重域名换为 `huggingface.co`。)*
 
 ### 2. 启动与自动更新
 - 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 自动检查更新（断网 5 秒跳过，不阻塞启动）并打开 `http://127.0.0.1:8765`。
@@ -70,6 +70,7 @@
 
 ## 版本更新记录
 
+- **v3.4.2**：统一何切推演「较一选」误差带显示为 `±500`（GPU / CPU 展示标准完全一致）；安装命令默认切至国内镜像 `ghfast.top` 并将 `pip.exe` 替换为 `python.exe -m pip` 以绕过 Win11 智能应用控制拦截。
 - **v3.4.1**：修复副露加杠显示成大明杠的问题（按标准日麻样式将加杠第 4 张牌叠放于原横置鸣牌之上）；修复牌谱库读取已存全局/何切牌谱及全局「转何切」时报 `applyImportedJson is not defined` 的问题。
 - **v3.4**：集中修复核心稳定性与跨浏览器兼容性——修复何切抽题前 3 巡提前读取 `at_turn` 导致的牌河异常、修复牌谱复盘一炮双响 / 三响后位和牌者误判「跳过」及被荣和/碰杠截断的吃碰误判；油猴脚本 `v2.3` 修复 Edge 跨 realm `ArrayBuffer/Blob` 捕获失效并显式声明 `@connect 127.0.0.1 / localhost`，配合后端 CORS 与 `Access-Control-Allow-Private-Network` 实现 `GM_xmlhttpRequest` 失败自动回退页面 `fetch` 直连；纯 CPU 复盘时自动暂停后台何切预热并将算分超时放宽至 300 秒；将自动更新拆出为独立 `auto_update.py`（10 分钟冷却 + 3 秒超时）并将 GPU CUDA Graph 预编译移至后台线程显著加快启动，修复 `启动魂天道场.bat` 字符解析与乱码，并补全 `docs/GUIDE.md` 终端打开与篡改猴安装防坑步骤。
 - **v3.3**：全面代码梳理与专业竞技风统一（新增 `docs/STYLE_GUIDE.md`；Web 端与油猴脚本 `v2.1` 全去彩色 Emoji，统一「何切 / 全局 / 牌谱」词表；拆出 `static/js/app.js` 并清理 155 行旧顶栏死样式）。

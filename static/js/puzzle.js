@@ -560,7 +560,7 @@ function renderPuzzle() {
           } else {
             const diff = an.robust_ev - ai1Ev;
             const nRoll = an.n_rollouts || 40;
-            const evBand = nRoll >= 70 ? 350 : 500;
+            const evBand = 500;
             if (Math.abs(diff) < evBand) {
               evTxt = `<span title="与 AI 一选的局收支差距在 ±${evBand} 点以内（${nRoll} 盘推演误差带内）">较一选 <b style="color:#cbd5e1;">&lt;±${evBand}</b></span>`;
             } else {
