@@ -2,6 +2,8 @@
 
 > 就算你从来没写过代码、没装过 Python，跟着下面 **5 步** 一步步点鼠标、复制粘贴，大概 **5-10 分钟** 就能跑起来！  
 > 也可以直接跟着看视频操作：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/)
+>
+> **UP主推荐**：如已安装本地 AI 工具（如 Codex / Claude Code / DeepSeek Harness / Antigravity 等），直接把本仓库地址交给本地 AI 自动完成部署与排错最省心。
 
 ---
 
