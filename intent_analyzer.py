@@ -440,7 +440,7 @@ def analyze_puzzle_options(
     static_info: Dict[int, dict] = {}
     for opt in ranked_options:
         aidx = opt["action_idx"]
-        if opt.get("mjai_type") == "dahai" and opt.get("pai"):
+        if opt.get("mjai_type") in ("dahai", "reach") and opt.get("pai"):
             static_info[aidx] = compute_discard_ukeire(board, opt["pai"])
         else:
             static_info[aidx] = {}
@@ -507,6 +507,15 @@ def analyze_puzzle_options(
                 defer_seats = {p for p, ob in obs_map.items() if p != pov_seat and len(ob.legal_actions()) > 1}
                 g_states = _build_states_from_serialized(world_ev_strs, defer_last_seats=defer_seats or None)
                 forced_mjai = _opt_to_mjai(opt, g_states[pov_seat], pov_seat)
+                forced_mjai_2 = None
+                if opt.get("mjai_type") == "reach" and opt.get("pai"):
+                    rpai = opt["pai"]
+                    forced_mjai_2 = {
+                        "type": "dahai",
+                        "actor": pov_seat,
+                        "pai": rpai,
+                        "tsumogiri": (g_states[pov_seat].last_self_tsumo() == rpai),
+                    }
                 out_g.append({
                     "opt_idx": opt["action_idx"],
                     "env": g_env,
@@ -515,6 +524,7 @@ def analyze_puzzle_options(
                     "init_log_len": world_log_len,
                     "init_round_key": world_round_key,
                     "forced_mjai": forced_mjai,
+                    "forced_mjai_2": forced_mjai_2,
                     "done": False,
                     "init_score": world_init_score,
                     "init_calls": world_init_calls,
@@ -546,6 +556,12 @@ def analyze_puzzle_options(
 
                     if tick == 0 and p == pov_seat and g["forced_mjai"] is not None:
                         step_actions[gi][p] = match_mjai_to_legal(obs, g["forced_mjai"])
+                        continue
+                    if tick == 1 and p == pov_seat and g.get("forced_mjai_2") is not None:
+                        if evs:
+                            g["states"][p].update_events(evs, encode_last=False)
+                        step_actions[gi][p] = match_mjai_to_legal(obs, g["forced_mjai_2"])
+                        g["forced_mjai_2"] = None
                         continue
 
                     legal = obs.legal_actions()

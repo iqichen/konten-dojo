@@ -1,4 +1,4 @@
-# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v3.4.2`
+# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v3.4.3`
 
 本地日麻决策训练、1v3 人机对弈与雀魂赛后复盘工作台（基于 Mortal-S42）。
 
@@ -70,6 +70,7 @@
 
 ## 版本更新记录
 
+- **v3.4.3**：何切与全局「Mortal 建议」全面统一将立直展开为具体的 **`立直·切 X`** 独立选项（含多张可立直切牌各自的精确 Q 值、听牌进张数与两步蒙特卡洛推演对比）；同步在服务端加入 JS/CSS `no-cache` 与版本号自动注入，彻底杜绝更新后浏览器缓存旧前端的问题。
 - **v3.4.2**：统一何切推演「较一选」误差带显示为 `±500`（GPU / CPU 展示标准完全一致）；安装命令默认切至国内镜像 `ghfast.top` 并将 `pip.exe` 替换为 `python.exe -m pip` 以绕过 Win11 智能应用控制拦截。
 - **v3.4.1**：修复副露加杠显示成大明杠的问题（按标准日麻样式将加杠第 4 张牌叠放于原横置鸣牌之上）；修复牌谱库读取已存全局/何切牌谱及全局「转何切」时报 `applyImportedJson is not defined` 的问题。
 - **v3.4**：集中修复核心稳定性与跨浏览器兼容性——修复何切抽题前 3 巡提前读取 `at_turn` 导致的牌河异常、修复牌谱复盘一炮双响 / 三响后位和牌者误判「跳过」及被荣和/碰杠截断的吃碰误判；油猴脚本 `v2.3` 修复 Edge 跨 realm `ArrayBuffer/Blob` 捕获失效并显式声明 `@connect 127.0.0.1 / localhost`，配合后端 CORS 与 `Access-Control-Allow-Private-Network` 实现 `GM_xmlhttpRequest` 失败自动回退页面 `fetch` 直连；纯 CPU 复盘时自动暂停后台何切预热并将算分超时放宽至 300 秒；将自动更新拆出为独立 `auto_update.py`（10 分钟冷却 + 3 秒超时）并将 GPU CUDA Graph 预编译移至后台线程显著加快启动，修复 `启动魂天道场.bat` 字符解析与乱码，并补全 `docs/GUIDE.md` 终端打开与篡改猴安装防坑步骤。

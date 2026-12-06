@@ -1,3 +1,4 @@
+import json
 import math
 import random
 import threading
@@ -22,8 +23,11 @@ from mortal_engine import (
     DISP_TEMP,
     MortalModel,
     Q_BEST_MAX,
+    TILE_CN,
     V4PlayerState,
     match_idx_to_legal,
+    riichienv_action_to_mortal_idx,
+    tile136_to_mjai,
 )
 
 
@@ -569,6 +573,82 @@ class PuzzleBank:
         cands.sort()
         return self.pool[stage].pop(cands[0][2])
 
+    def _expand_riichi_candidates(
+        self,
+        all_cands: List[dict],
+        env_snap: riichienv.RiichiEnv,
+        kyoku_events: List[dict],
+        pov_seat: int,
+    ) -> List[dict]:
+        """Expand the single MJAI 'reach' action into concrete '立直·切 X' options with exact Step-2 Q-values."""
+        reach_cand = next((c for c in all_cands if c.get("mjai", {}).get("type") == "reach"), None)
+        if reach_cand is None:
+            return all_cands
+        try:
+            tmp_env = env_snap.clone()
+            obs0 = tmp_env.get_observations().get(pov_seat)
+            if obs0 is None:
+                return all_cands
+            riichi_act = next(
+                (a for a in obs0.legal_actions() if a.action_type == riichienv.ActionType.RIICHI),
+                None,
+            )
+            if riichi_act is None:
+                return all_cands
+            obs_after = tmp_env.step({pov_seat: riichi_act}).get(pov_seat)
+            if obs_after is None:
+                return all_cands
+            legal_discs = [
+                a for a in obs_after.legal_actions() if a.action_type == riichienv.ActionType.DISCARD
+            ]
+            if not legal_discs:
+                return all_cands
+
+            expanded_reach: List[dict] = []
+            if len(legal_discs) == 1:
+                act = legal_discs[0]
+                pai = tile136_to_mjai(act.tile)
+                d_idx = riichienv_action_to_mortal_idx(act)
+                expanded_reach.append({
+                    **reach_cand,
+                    "idx": 100 + int(d_idx),
+                    "label": f"立直·切 {TILE_CN.get(pai, pai)} ({pai})",
+                    "mjai": {"type": "reach", "actor": pov_seat, "pai": pai},
+                })
+            else:
+                st_r = V4PlayerState(pov_seat, quick_eval=False)
+                base_strs = [e if isinstance(e, str) else json.dumps(e) for e in kyoku_events]
+                step2_evs = list(obs_after.new_events())
+                st_r.update_events(base_strs + step2_evs, encode_last=True)
+                res2 = self.model.evaluate_state(st_r, pov_seat)
+                disc_cands = [
+                    c2 for c2 in res2.get("candidates", [])
+                    if c2.get("mjai", {}).get("type") == "dahai" and c2.get("mjai", {}).get("pai")
+                ]
+                if not disc_cands:
+                    return all_cands
+                max_q2 = max(float(c2["q"]) for c2 in disc_cands)
+                q_reach = float(reach_cand["q"])
+                p_reach = float(reach_cand.get("prob", 0.0))
+                for c2 in disc_cands:
+                    pai = c2["mjai"]["pai"]
+                    d_idx = int(c2["idx"])
+                    q_val = round(q_reach - (max_q2 - float(c2["q"])), 3)
+                    p_val = round(p_reach * float(c2.get("prob", 0.0)) / 100.0, 1)
+                    expanded_reach.append({
+                        "idx": 100 + d_idx,
+                        "label": f"立直·切 {TILE_CN.get(pai, pai)} ({pai})",
+                        "q": q_val,
+                        "prob": p_val,
+                        "mjai": {"type": "reach", "actor": pov_seat, "pai": pai},
+                    })
+
+            out = [c for c in all_cands if c is not reach_cand] + expanded_reach
+            out.sort(key=lambda c: -float(c["q"]))
+            return out
+        except Exception:
+            return all_cands
+
     def _finalize_puzzle_obj(
         self,
         *,
@@ -586,6 +666,7 @@ class PuzzleBank:
         replay_info: dict,
         imported: bool = False,
     ) -> Tuple[dict, dict]:
+        all_cands = self._expand_riichi_candidates(all_cands, env_snap, kyoku_events, pov_seat)
         is_free = (num_choices == 0)
         top_k = 4 if is_free else num_choices
         cands = all_cands[: max(2, min(len(all_cands), top_k))]
@@ -597,8 +678,8 @@ class PuzzleBank:
         def _build_opt(c: dict, rank_idx: int, rel_p: float) -> dict:
             m = c["mjai"]
             mtype = m.get("type")
-            pai = m.get("pai") if mtype in ("dahai", "pon", "chi", "daiminkan", "kakan") else None
-            uke = compute_discard_ukeire(board, pai, visible=vis_counts) if (mtype == "dahai" and pai) else {}
+            pai = m.get("pai") if mtype in ("dahai", "reach", "pon", "chi", "daiminkan", "kakan") else None
+            uke = compute_discard_ukeire(board, pai, visible=vis_counts) if (mtype in ("dahai", "reach") and pai) else {}
             return {
                 "rank": rank_idx + 1,
                 "action_idx": c["idx"],

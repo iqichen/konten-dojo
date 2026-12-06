@@ -52,7 +52,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.4.2"
+APP_VERSION = "3.4.3"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -576,11 +576,21 @@ class GameSession:
                 }
                 return self.last_hint
             res = self.model.evaluate_state(self.states[h], h, "konten")
+            cands = res.get("candidates") or res["top"]
+            if any(c.get("mjai", {}).get("type") == "reach" for c in cands):
+                kyoku_slice = self.env.mjai_log[self.kyoku_start_idx :]
+                expanded = get_puzzle_bank()._expand_riichi_candidates(cands, self.env, kyoku_slice, h)
+                top = [
+                    {"idx": c["idx"], "label": c["label"], "q": c["q"], "prob": c["prob"]}
+                    for c in expanded[:5]
+                ]
+            else:
+                top = res["top"]
             self.last_hint = {
                 "available": True,
                 "model_tag": self.model.tag,
                 "shanten": cur_sh,
-                "top": res["top"],
+                "top": top,
             }
             return self.last_hint
 
