@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.7.1
+// @version      2.8
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -25,12 +25,36 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.7.1';
+  const VERSION = '2.8';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
   const STORAGE_ACC_KEY = 'kd_self_account_id';
   const STORAGE_NICK_KEY = 'kd_self_nickname';
+  const STORAGE_GHOST_KEY = 'kd_ghost_mode';
+  const STORAGE_POS_KEY = 'kd_panel_pos';
+
+  function loadGhostMode() {
+    try { return localStorage.getItem(STORAGE_GHOST_KEY) === '1'; } catch { return false; }
+  }
+  function saveGhostMode(on) {
+    try { localStorage.setItem(STORAGE_GHOST_KEY, on ? '1' : '0'); } catch {}
+  }
+  function loadPanelPos() {
+    try {
+      const raw = localStorage.getItem(STORAGE_POS_KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (obj && Number.isFinite(obj.right) && Number.isFinite(obj.top)) return obj;
+    } catch {}
+    return null;
+  }
+  function savePanelPos(right, top) {
+    try { localStorage.setItem(STORAGE_POS_KEY, JSON.stringify({ right: Math.round(right), top: Math.round(top) })); } catch {}
+  }
+  function clearPanelPos() {
+    try { localStorage.removeItem(STORAGE_POS_KEY); } catch {}
+  }
 
   function loadStoredSelf() {
     try {
@@ -1050,7 +1074,7 @@
           opacity: 0; pointer-events: none; transition: opacity 0.2s;
         }
         .hide-hint.show { opacity: 1; }
-        .shell, .drawer {
+        .shell {
           position: relative;
           display: flex; flex-direction: column;
           background: linear-gradient(160deg, rgba(10, 28, 22, 0.96), rgba(8, 17, 24, 0.97));
@@ -1059,6 +1083,7 @@
           border-radius: 12px; box-shadow: 0 12px 36px rgba(0,0,0,0.58);
           backdrop-filter: blur(12px); font-size: 13px;
           overflow: hidden;
+          transition: opacity 0.16s ease;
         }
         .shell.collapsed {
           width: 38px !important; height: 38px !important; min-width: 0; min-height: 0;
@@ -1070,10 +1095,45 @@
           box-shadow: 0 8px 24px rgba(0,0,0,0.65), 0 0 0 1px rgba(245, 197, 66, 0.55);
         }
         .shell.expanded {
-          width: 436px; height: 418px;
-          min-width: 380px; min-height: 220px; max-width: 92vw; max-height: 92vh;
+          width: 424px; height: 418px;
+          min-width: 372px; min-height: 220px; max-width: 92vw; max-height: 92vh;
         }
-        .shell.collapsed .rz { display: none; }
+        .shell.expanded.in-review {
+          height: min(620px, 84vh);
+        }
+        .shell.expanded.ghost-mode {
+          opacity: 0.22;
+        }
+        .shell.expanded.ghost-mode:hover,
+        .shell.expanded.ghost-mode:focus-within {
+          opacity: 1;
+        }
+        .shell.collapsed .rz,
+        .shell.collapsed .drawer { display: none !important; }
+        .shell.in-review .url-bar,
+        .shell.in-review .body { display: none !important; }
+        .hdr-btn.ghost-toggle {
+          background: rgba(255, 255, 255, 0.06);
+          border-color: rgba(148, 163, 184, 0.28);
+          color: #9fb8af;
+        }
+        .hdr-btn.ghost-toggle:hover { color: #eef5f2; border-color: rgba(245, 197, 66, 0.5); }
+        .hdr-btn.ghost-toggle.active {
+          background: rgba(245, 197, 66, 0.2);
+          border-color: rgba(245, 197, 66, 0.65);
+          color: #fde68a;
+        }
+        .hdr-btn.back-btn {
+          background: rgba(30, 52, 44, 0.85);
+          border-color: rgba(148, 163, 184, 0.35);
+          color: #e2f2ec;
+          padding: 2px 8px;
+        }
+        .hdr-btn.back-btn:hover {
+          background: rgba(42, 74, 62, 0.95);
+          border-color: #f5c542;
+          color: #fde68a;
+        }
         .shell.collapsed .hdr {
           width: 100%; height: 100%; padding: 0; gap: 0;
           justify-content: center; border-radius: 10px;
@@ -1100,9 +1160,10 @@
 
         .drawer {
           display: none;
-          width: 448px; height: auto;
-          min-width: 340px; min-height: 160px;
-          max-width: 90vw; max-height: 82vh;
+          flex: 1 1 auto;
+          min-height: 0;
+          flex-direction: column;
+          overflow: hidden;
         }
         .drawer.open { display: flex; }
 
@@ -1157,7 +1218,7 @@
         .d-tab-rk { font-size: 10px; opacity: 0.72; flex-shrink: 0; }
         .d-tab-nm { overflow: hidden; text-overflow: ellipsis; }
         .drawer-body {
-          flex: 0 1 auto; overflow-y: auto; overflow-x: hidden;
+          flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
           padding: 8px 10px 10px; background: rgba(5, 14, 11, 0.42);
         }
         .drawer-state {
@@ -1471,31 +1532,14 @@
         .btn:disabled { opacity: 0.45; cursor: not-allowed; }
       </style>
 
-      <div class="hide-hint" id="qh-hide-hint">已隐藏魂天道场 · 按 Alt+M 或点击油猴菜单恢复</div>
+      <div class="hide-hint" id="qh-hide-hint">已隐藏魂天道场 · 点击油猴菜单恢复显示</div>
       <div class="dock" id="qh-dock">
-        <div class="drawer" id="qh-drawer">
-          <div class="rz rz-n" data-dir="n"></div><div class="rz rz-s" data-dir="s"></div>
-          <div class="rz rz-w" data-dir="w"></div><div class="rz rz-e" data-dir="e"></div>
-          <div class="rz rz-nw" data-dir="nw"></div><div class="rz rz-ne" data-dir="ne"></div>
-          <div class="rz rz-sw" data-dir="sw"></div><div class="rz rz-se" data-dir="se"></div>
-          <div class="drawer-hdr">
-            <span class="drawer-title">详细复盘</span>
-            <span class="drawer-sub" id="qh-drawer-sub"></span>
-            <span class="hdr-spacer"></span>
-            <button class="hdr-btn mistake" id="qh-drawer-mistakes" style="display:none;" title="将本场该玩家所有恶手导入魂天道场何切错题集">错题集</button>
-            <button class="hdr-btn ghost" id="qh-drawer-expand-all" title="展开/收起全部有恶手的局">全展开</button>
-            <button class="hdr-btn ghost" id="qh-drawer-close" title="关闭详细复盘">✕</button>
-          </div>
-          <div class="drawer-tabs" id="qh-drawer-tabs"></div>
-          <div class="drawer-body" id="qh-drawer-body"></div>
-        </div>
-
         <div class="shell collapsed" id="qh-shell">
           <div class="rz rz-n" data-dir="n"></div><div class="rz rz-s" data-dir="s"></div>
           <div class="rz rz-w" data-dir="w"></div><div class="rz rz-e" data-dir="e"></div>
           <div class="rz rz-nw" data-dir="nw"></div><div class="rz rz-ne" data-dir="ne"></div>
           <div class="rz rz-sw" data-dir="sw"></div><div class="rz rz-se" data-dir="se"></div>
-          <div class="hdr" id="qh-drag" title="可拖拽移动 · 所有边缘可缩放 · Alt+M 显示/展开">
+          <div class="hdr" id="qh-drag" title="可拖拽移动 · 双击复位至右上角 · 边缘可缩放">
             <span class="dot" id="qh-dot"></span>
             <span class="hdr-title">
               <svg class="brand-emblem" viewBox="0 0 26 30" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -1520,7 +1564,8 @@
             <span class="hdr-ver">v${VERSION}</span>
             <span class="hdr-cnt" id="qh-cnt"></span>
             <span class="hdr-spacer"></span>
-            <button class="hdr-btn toggle" id="qh-toggle" title="收起为迷你图标 (Alt+M)">收起 ▴</button>
+            <button class="hdr-btn ghost-toggle" id="qh-ghost" title="开启后鼠标移出面板自动半透明，不挡牌桌">透视</button>
+            <button class="hdr-btn toggle" id="qh-toggle" title="收起为迷你图标">收起 ▴</button>
           </div>
           <span class="mini-badge" id="qh-mini-badge"></span>
           <div class="offline-bar" id="qh-offline-bar">
@@ -1533,6 +1578,17 @@
           </div>
           <div class="toast" id="qh-toast"></div>
           <div class="body" id="qh-replay-list"></div>
+          <div class="drawer" id="qh-drawer">
+            <div class="drawer-hdr">
+              <button class="hdr-btn back-btn" id="qh-drawer-close" title="返回四家总览">← 总览</button>
+              <span class="drawer-sub" id="qh-drawer-sub"></span>
+              <span class="hdr-spacer"></span>
+              <button class="hdr-btn mistake" id="qh-drawer-mistakes" style="display:none;" title="将本场该玩家所有恶手导入魂天道场何切错题集">错题集</button>
+              <button class="hdr-btn ghost" id="qh-drawer-expand-all" title="展开/收起全部有恶手的局">全展开</button>
+            </div>
+            <div class="drawer-tabs" id="qh-drawer-tabs"></div>
+            <div class="drawer-body" id="qh-drawer-body"></div>
+          </div>
         </div>
       </div>
     `;
@@ -1553,6 +1609,7 @@
       dot: $('qh-dot'),
       cnt: $('qh-cnt'),
       drag: $('qh-drag'),
+      ghostBtn: $('qh-ghost'),
       toggle: $('qh-toggle'),
       miniBadge: $('qh-mini-badge'),
       offlineBar: $('qh-offline-bar'),
@@ -1598,13 +1655,31 @@
 
     if (typeof GM_registerMenuCommand === 'function') {
       try {
-        GM_registerMenuCommand('显示 / 隐藏 魂天道场 (Alt+M)', () => {
+        GM_registerMenuCommand('显示 / 隐藏 魂天道场', () => {
           if (state.uiHidden) setHidden(false);
           else setHidden(true);
         });
       } catch {}
     }
 
+    state.ghostMode = loadGhostMode();
+    const applySavedPos = () => {
+      const pos = loadPanelPos();
+      if (!pos) return;
+      const nr = Math.max(4, Math.min(window.innerWidth - 120, pos.right));
+      const nt = Math.max(4, Math.min(window.innerHeight - 40, pos.top));
+      host.style.left = 'auto';
+      host.style.right = `${nr}px`;
+      host.style.top = `${nt}px`;
+    };
+    applySavedPos();
+
+    uiRefs.ghostBtn.addEventListener('click', () => {
+      state.ghostMode = !state.ghostMode;
+      saveGhostMode(state.ghostMode);
+      renderUi();
+      showToast(state.ghostMode ? '已开启透视：鼠标移开面板自动半透明' : '已关闭透视模式');
+    });
     uiRefs.toggle.addEventListener('click', toggleExpand);
     uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
     const importUrlFromPanel = async () => {
@@ -1762,16 +1837,8 @@
       renderReviewDrawer();
     });
 
-    // Alt+M shortcut to toggle panel cleanly
-    window.addEventListener('keydown', (e) => {
-      if (e.altKey && (e.key === 'm' || e.key === 'M')) {
-        e.preventDefault();
-        toggleExpand();
-      }
-    });
-
-    // Drag header to reposition (keeps top-right anchor intact unless dragged)
-    let dragging = false, moved = false, startX = 0, startY = 0, origRight = 14, origTop = 14;
+    // Drag header to reposition (persisted in localStorage; double-click header to reset)
+    let dragging = false, moved = false, startX = 0, startY = 0, origRight = 14, origTop = 14, lastRight = 14, lastTop = 14;
     uiRefs.drag.addEventListener('mousedown', (e) => {
       if (e.target.closest('button')) return;
       dragging = true;
@@ -1780,6 +1847,7 @@
       startX = e.clientX; startY = e.clientY;
       origRight = window.innerWidth - rect.right;
       origTop = rect.top;
+      lastRight = origRight; lastTop = origTop;
     });
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
@@ -1787,13 +1855,24 @@
       const dy = e.clientY - startY;
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
       if (!moved) return;
-      const nr = Math.max(4, Math.min(window.innerWidth - 120, origRight - dx));
-      const nt = Math.max(4, Math.min(window.innerHeight - 40, origTop + dy));
+      lastRight = Math.max(4, Math.min(window.innerWidth - 120, origRight - dx));
+      lastTop = Math.max(4, Math.min(window.innerHeight - 40, origTop + dy));
       host.style.left = 'auto';
-      host.style.right = `${nr}px`;
-      host.style.top = `${nt}px`;
+      host.style.right = `${lastRight}px`;
+      host.style.top = `${lastTop}px`;
     });
-    window.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('mouseup', () => {
+      if (dragging && moved) savePanelPos(lastRight, lastTop);
+      dragging = false;
+    });
+    uiRefs.drag.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      host.style.left = 'auto';
+      host.style.right = '14px';
+      host.style.top = '14px';
+      clearPanelPos();
+      showToast('面板已复位至右上角');
+    });
 
     // 8-direction border & corner resizing for both shell and drawer
     function attachEdgeResizer(el, opts) {
@@ -1853,8 +1932,7 @@
       });
     }
 
-    attachEdgeResizer(uiRefs.shell, { minW: 380, minH: 220, adjustRightOnEast: true });
-    attachEdgeResizer(uiRefs.drawer, { minW: 340, minH: 160, adjustRightOnEast: false });
+    attachEdgeResizer(uiRefs.shell, { minW: 372, minH: 220, adjustRightOnEast: true });
 
     // Clicking anywhere on collapsed pill header opens it immediately
     uiRefs.drag.addEventListener('click', (e) => {
@@ -2125,10 +2203,20 @@
     uiRefs.cnt.textContent = state.replays.size > 0 ? `(${state.replays.size}谱)` : '';
     uiRefs.miniBadge.textContent = state.replays.size > 0 ? String(state.replays.size) : '';
     uiRefs.miniBadge.className = state.replays.size > 0 ? 'mini-badge show' : 'mini-badge';
-    uiRefs.shell.className = state.uiExpanded ? 'shell expanded' : 'shell collapsed';
+    const inReview = Boolean(state.uiExpanded && state.activeReviewUuid && state.replays.has(state.activeReviewUuid));
+    uiRefs.shell.className = [
+      'shell',
+      state.uiExpanded ? 'expanded' : 'collapsed',
+      inReview ? 'in-review' : '',
+      state.ghostMode ? 'ghost-mode' : '',
+    ].filter(Boolean).join(' ');
+    if (uiRefs.ghostBtn) {
+      uiRefs.ghostBtn.className = state.ghostMode ? 'hdr-btn ghost-toggle active' : 'hdr-btn ghost-toggle';
+      uiRefs.ghostBtn.textContent = state.ghostMode ? '透视中' : '透视';
+    }
     uiRefs.drag.title = state.uiExpanded
-      ? '可拖拽移动 · 所有边缘可缩放 · Alt+M 收起'
-      : '点击展开「魂天道场」· 可拖拽移动 (Alt+M)';
+      ? '拖拽移动位置 · 双击复位至右上角 · 边缘可缩放'
+      : '点击展开「魂天道场」· 可拖拽移动';
     uiRefs.toggle.textContent = state.uiExpanded ? '收起 ▴' : '展开 ▾';
     uiRefs.offlineBar.className = state.dojoOffline ? 'offline-bar show' : 'offline-bar';
     renderReviewDrawer();
