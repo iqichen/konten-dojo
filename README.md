@@ -34,9 +34,9 @@
 - 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 自动检查更新（断网 5 秒跳过，不阻塞启动）并打开 `http://127.0.0.1:8765`。
 - 仓库自带桌面快捷方式图标 [`static/icon.ico`](static/icon.ico)；默认加载 `weights/s42-inference.pth`，可设环境变量 `MORTAL_DEVICE=cpu` 强制走 CPU。
 
-### 3. 雀魂复盘油猴脚本（当前 `v2.5`，支持自动更新）
+### 3. 雀魂复盘油猴脚本（当前 `v2.6`，支持自动更新）
 1. 浏览器安装 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)，进入扩展程序管理页 → 点开篡改猴 **「详细信息」** → 勾选开启 **「允许用户脚本」**（旧版 Chrome/Edge 为开启右上角「开发者模式」）。
-2. 点击 [**一键安装 / 更新至 v2.5**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动导入 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js)）。
+2. 点击 [**一键安装 / 更新至 v2.6**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（或手动导入 [`scripts/konten-dojo.user.js`](scripts/konten-dojo.user.js)）。
 3. 复盘时需保持本地 `启动魂天道场.bat` 运行。
 
 ---
@@ -59,7 +59,7 @@
 - **对局辅助**：5 色牌背切换、悬停手牌全局同牌高亮、立直现物安牌标注、进张预览、可折叠 Mortal Top-5 建议、局末操作分/运气分与最大差异手复盘。
 - **悬浮操作**：右下角悬浮胶囊支持 **悔棋**（同牌山无损撤回）、**存局**、一键 **转何切**（将当前争议巡直接送入何切推演）与 **开新局**。
 
-### 3. 牌谱 & 雀魂实时复盘（油猴脚本 `v2.5`）
+### 3. 牌谱 & 雀魂实时复盘（油猴脚本 `v2.6`）
 ![雀魂实时复盘](docs/review.png)
 
 - **统一牌谱管理**：右侧切至 **牌谱** 即可统一管理本地 `replays/{majsoul,puzzles,plays}/` 全部记录（按 **全部 / 雀魂 / 天凤 / 何切 / 全局** 独立筛选，高密度单行展示；右下角悬浮胶囊支持 **导出 / 导入 / 清理模式**，亦支持全屏拖拽 JSON）。

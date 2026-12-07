@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.5
+// @version      2.6
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -25,7 +25,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.5';
+  const VERSION = '2.6';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -1297,8 +1297,14 @@
           cursor: pointer; transition: all 0.12s; white-space: nowrap;
         }
         .hdr-btn:hover { color: #fff; border-color: #60a5fa; background: rgba(42, 74, 62, 0.95); }
-        .hdr-btn.clear { display: none; }
+        .hdr-btn.clear,
+        .hdr-btn.export { display: none; }
         .shell.expanded .hdr-btn.clear { display: inline-flex; }
+        .shell.expanded .hdr-btn.export.show { display: inline-flex; }
+        .hdr-btn.ghost {
+          background: transparent; border-color: rgba(148,163,184,0.22); color: #9fbdb2;
+        }
+        .hdr-btn.ghost:hover { color: #fff; border-color: rgba(148,163,184,0.5); background: rgba(255,255,255,0.08); }
         .hdr-btn.toggle {
           border-color: rgba(245, 197, 66, 0.42); color: #fde68a;
           background: rgba(245, 197, 66, 0.12); padding: 3px 10px;
@@ -1431,19 +1437,20 @@
         .wl-lose { color: #fca5a5; font-weight: 700; font-size: 12.5px; }
 
         .card-actions {
-          display: flex; gap: 8px; margin-top: 8px; padding-top: 8px;
+          display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+          margin-top: 8px; padding-top: 8px;
           border-top: 1px solid rgba(255,255,255,0.08);
         }
         .btn {
-          flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+          display: inline-flex; align-items: center; justify-content: center; gap: 5px;
           border: 1px solid rgba(148,163,184,0.3); background: rgba(30, 52, 44, 0.85);
-          color: #eef5f2; border-radius: 7px; padding: 6px 12px; font-size: 12.5px; font-weight: 700;
+          color: #eef5f2; border-radius: 7px; padding: 5px 12px; font-size: 12px; font-weight: 700;
           cursor: pointer; transition: all 0.12s; white-space: nowrap;
         }
         .btn:hover { background: rgba(42, 74, 62, 0.95); border-color: #60a5fa; }
         .btn.gold { background: rgba(146, 64, 14, 0.65); border-color: rgba(245, 197, 66, 0.62); color: #fef3c7; }
         .btn.gold:hover { background: rgba(180, 83, 9, 0.88); border-color: #fde047; }
-        .btn.gold.active { background: rgba(202, 138, 4, 0.42); border-color: #fde047; color: #fef9c3; box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.25); }
+        .btn.active { background: rgba(30, 122, 86, 0.45); border-color: #34d399; color: #d1fae5; }
         .btn:disabled { opacity: 0.45; cursor: not-allowed; }
       </style>
 
@@ -1459,8 +1466,8 @@
             <span class="drawer-sub" id="qh-drawer-sub"></span>
             <span class="hdr-spacer"></span>
             <button class="hdr-btn mistake" id="qh-drawer-mistakes" style="display:none;" title="将本场该玩家所有恶手导入魂天道场何切错题集">错题集</button>
-            <button class="hdr-btn" id="qh-drawer-expand-all" title="展开/收起全部有恶手的局">全展开</button>
-            <button class="hdr-btn" id="qh-drawer-close" title="关闭详细复盘">✕</button>
+            <button class="hdr-btn ghost" id="qh-drawer-expand-all" title="展开/收起全部有恶手的局">全展开</button>
+            <button class="hdr-btn ghost" id="qh-drawer-close" title="关闭详细复盘">✕</button>
           </div>
           <div class="drawer-tabs" id="qh-drawer-tabs"></div>
           <div class="drawer-body" id="qh-drawer-body"></div>
@@ -1496,6 +1503,7 @@
             <span class="hdr-ver">v${VERSION}</span>
             <span class="hdr-cnt" id="qh-cnt"></span>
             <span class="hdr-spacer"></span>
+            <button class="hdr-btn ghost export" id="qh-export" title="导出当前牌谱 JSON">导出</button>
             <button class="hdr-btn clear" id="qh-clear" title="清空已捕获牌谱">清空</button>
             <button class="hdr-btn toggle" id="qh-toggle" title="收起为迷你图标 (Alt+M)">收起 ▴</button>
           </div>
@@ -1530,6 +1538,7 @@
       dot: $('qh-dot'),
       cnt: $('qh-cnt'),
       drag: $('qh-drag'),
+      exportBtn: $('qh-export'),
       clear: $('qh-clear'),
       toggle: $('qh-toggle'),
       miniBadge: $('qh-mini-badge'),
@@ -1693,11 +1702,9 @@
     };
     uiRefs.sendToDojo = sendToDojo;
 
-    uiRefs.drawerMistakes.addEventListener('click', () => {
-      const uuid = state.activeReviewUuid;
-      const rep = uuid ? state.replays.get(uuid) : null;
-      const scoreRec = uuid ? state.aiScores.get(uuid) : null;
-      const seatData = getPovSeatData(rep, scoreRec && scoreRec.data);
+    const sendAllMistakesToDojo = (rep, scoreData) => {
+      if (!rep || !scoreData) return;
+      const seatData = getPovSeatData(rep, scoreData);
       const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
       const items = [];
       for (const r of rounds) {
@@ -1719,7 +1726,27 @@
         showToast('本场没有可导入的恶手记录（若刚更新请刷新或重开本地道场）', true);
         return;
       }
-      sendToDojo(rep, scoreRec && scoreRec.data, seatData, 'mistakes', items, 'original');
+      sendToDojo(rep, scoreData, seatData, 'mistakes', items, 'original');
+    };
+    uiRefs.sendAllMistakesToDojo = sendAllMistakesToDojo;
+
+    uiRefs.drawerMistakes.addEventListener('click', () => {
+      const uuid = state.activeReviewUuid;
+      const rep = uuid ? state.replays.get(uuid) : null;
+      const scoreRec = uuid ? state.aiScores.get(uuid) : null;
+      sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
+    });
+
+    uiRefs.exportBtn.addEventListener('click', () => {
+      const targetUuid = state.activeReviewUuid || Array.from(state.replays.keys()).pop();
+      const rep = targetUuid ? state.replays.get(targetUuid) : null;
+      if (!rep) {
+        showToast('暂无可导出的牌谱', true);
+        return;
+      }
+      const fname = replayFileName(rep);
+      downloadBlob(fname, JSON.stringify(rep, null, 2));
+      showToast(`已导出 ${fname}`);
     });
 
     uiRefs.drawerExpandAll.addEventListener('click', () => {
@@ -2052,7 +2079,7 @@
           <div class="rd-delta ${dtCls}">${dtStr}</div>
           <div class="rd-play ${pCls}">${r.play_score}</div>
           <div class="rd-luck ${lCls}">${r.luck_score}<small>${escHtml(r.luck_tag)}</small></div>
-          <div class="rd-bad-col ${!hasBads ? 'none' : (isFocus ? 'focus' : '')}">${hasBads ? `${bads.length}手` : '—'}</div>
+          <div class="rd-bad-col ${!hasBads ? 'none' : (isFocus ? 'focus' : '')}">${hasBads ? `${bads.length}手 ${isOpen ? '▴' : '▾'}` : '—'}</div>
         </div>
         ${badsHtml}
       </div>`;
@@ -2119,6 +2146,9 @@
     const container = uiRefs.replayList;
     container.innerHTML = '';
     const replays = Array.from(state.replays.values()).reverse();
+    if (uiRefs.exportBtn) {
+      uiRefs.exportBtn.classList.toggle('show', replays.length > 0);
+    }
     if (replays.length === 0) {
       container.innerHTML = `<div class="empty">暂无已捕获牌谱<small>在雀魂内打开任意已结束牌谱回放即可自动算分</small></div>`;
       return;
@@ -2130,6 +2160,10 @@
       const scoreRec = state.aiScores.get(rep.uuid);
       const isLoading = Boolean(scoreRec && scoreRec.loading);
       const isReviewOpen = state.activeReviewUuid === rep.uuid;
+      const povSeatData = (scoreRec && scoreRec.data) ? getPovSeatData(rep, scoreRec.data) : null;
+      const povBadCnt = povSeatData
+        ? (povSeatData.rounds || []).reduce((acc, r) => acc + (r.bad_moves || []).filter((b) => typeof b.ev_idx === 'number').length, 0)
+        : 0;
 
       const card = document.createElement('div');
       card.className = 'card';
@@ -2142,8 +2176,8 @@
           <div class="card-body">
             ${renderScoreTable(rep, scoreRec)}
             <div class="card-actions">
-              <button class="btn gold ${isReviewOpen ? 'active' : ''}" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
-              <button class="btn" data-act="json">导出牌谱</button>
+              ${povBadCnt > 0 ? `<button class="btn gold" data-act="mistakes" title="一键将本场恶手导入魂天道场何切连刷">错题(${povBadCnt})</button>` : ''}
+              <button class="btn ${isReviewOpen ? 'active' : ''}" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
             </div>
           </div>
         ` : ''}
@@ -2162,13 +2196,14 @@
             if (Number.isFinite(seat)) toggleDetailReview(rep.uuid, seat);
           });
         });
+        const mkBtn = card.querySelector('[data-act="mistakes"]');
+        if (mkBtn) {
+          mkBtn.addEventListener('click', () => {
+            if (uiRefs.sendAllMistakesToDojo) uiRefs.sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
+          });
+        }
         card.querySelector('[data-act="detail"]').addEventListener('click', () => {
           toggleDetailReview(rep.uuid);
-        });
-        card.querySelector('[data-act="json"]').addEventListener('click', () => {
-          const fname = replayFileName(rep);
-          downloadBlob(fname, JSON.stringify(rep, null, 2));
-          uiRefs.showToast(`已导出 ${fname}`);
         });
       }
 
