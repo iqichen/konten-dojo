@@ -11,6 +11,7 @@ import riichienv
 
 from board_utils import (
     compute_hand_shanten_waits,
+    compute_ron_tiles,
     extract_hidden_hands,
     find_last_kyoku_start,
     find_legal_idx,
@@ -26,6 +27,7 @@ from mortal_engine import (
     TILE_CN,
     V4PlayerState,
     match_idx_to_legal,
+    mjai_to_deaka,
     riichienv_action_to_mortal_idx,
     tile136_to_mjai,
 )
@@ -47,7 +49,7 @@ class PuzzleBank:
     SCENARIO_CN = {
         "all": "综合随机",
         "efficiency": "牌效何切",
-        "defense": "立直攻防",
+        "defense": "无现避铳",
         "riichi": "立直抉择",
         "call": "鸣牌判断",
         "all_last": "南四决胜",
@@ -246,16 +248,66 @@ class PuzzleBank:
         return s if s in cls.SCENARIO_KEYS else "all"
 
     @staticmethod
-    def _classify_scenarios(env, p: int, all_cands: List[dict], board: dict) -> Tuple[str, List[str]]:
+    def _opp_genbutsu_set(kyoku_slice: Optional[List[dict]], target_seat: int) -> set:
+        safe = set()
+        if not kyoku_slice:
+            return safe
+        r_seen = False
+        for e in kyoku_slice:
+            et = e.get("type")
+            if et == "reach" and e.get("actor") == target_seat:
+                r_seen = True
+            elif et == "dahai":
+                if e.get("actor") == target_seat or r_seen:
+                    safe.add(mjai_to_deaka(str(e.get("pai", ""))))
+        return safe
+
+    @classmethod
+    def _classify_scenarios(
+        cls,
+        env,
+        p: int,
+        all_cands: List[dict],
+        board: dict,
+        kyoku_slice: Optional[List[dict]] = None,
+    ) -> Tuple[str, List[str]]:
         """Classify a position into practical Riichi Mahjong training scenarios."""
         mtypes = {c["mjai"].get("type") for c in all_cands}
         is_call = bool(mtypes & {"chi", "pon", "daiminkan"}) and ("none" in mtypes)
         is_riichi = "reach" in mtypes
         any_opp_r = any(bool(env.riichi_declared[s]) for s in range(4) if s != p)
         any_opp_2m = any(len(board["melds"][i]) >= 2 for i in range(1, 4))
-        is_defense = (any_opp_r or any_opp_2m) and not is_call
+        any_opp_pressure = any_opp_r or any_opp_2m
+
+        # 无现避铳 (Scheme B): opponent is in Riichi or >=2-meld tenpai, self is non-tenpai,
+        # holds 0 common genbutsu against threat opponent(s), and holds >=1 real non-furiten Ron tile.
+        is_defense = False
+        if (
+            any_opp_pressure
+            and not is_call
+            and not is_riichi
+            and not bool(env.riichi_declared[p])
+            and len(env.hands[p]) % 3 == 2
+            and kyoku_slice
+            and int(riichienv.calculate_shanten(list(env.hands[p]))) >= 1
+        ):
+            threat_opps = []
+            for o in range(4):
+                if o == p:
+                    continue
+                if bool(env.riichi_declared[o]):
+                    threat_opps.append(o)
+                elif len(env.melds[o]) >= 2 and len(env.hands[o]) % 3 == 1:
+                    if int(riichienv.calculate_shanten(list(env.hands[o]))) == 0:
+                        threat_opps.append(o)
+            if threat_opps:
+                my_hand_norm = {mjai_to_deaka(tile136_to_mjai(t)) for t in env.hands[p]}
+                common_safe = set.intersection(*(cls._opp_genbutsu_set(kyoku_slice, o) for o in threat_opps))
+                if not (my_hand_norm & common_safe) and compute_ron_tiles(env, p):
+                    is_defense = True
+
         is_all_last = int(env.round_wind) == 1 and int(env.kyoku_idx) == 3
-        is_eff = not is_call and not is_riichi and not is_defense
+        is_eff = not is_call and not is_riichi and not any_opp_pressure
 
         tags: List[str] = ["all"]
         if is_call:
@@ -390,7 +442,7 @@ class PuzzleBank:
     SCENARIO_TURN_POOL = {
         "all": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
         "efficiency": [3, 4, 5, 6, 7, 8],
-        "defense": [8, 9, 10, 11, 12, 13, 14, 15],
+        "defense": [7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
         "riichi": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
         "call": [4, 5, 6, 7, 8, 9, 10],
         "all_last": [5, 6, 7, 8, 9, 10, 11, 12, 13],
@@ -398,7 +450,7 @@ class PuzzleBank:
     SCENARIO_MIN_TURN = {
         "all": 4,
         "efficiency": 3,
-        "defense": 7,
+        "defense": 6,
         "riichi": 4,
         "call": 4,
         "all_last": 5,
@@ -514,9 +566,9 @@ class PuzzleBank:
                         log = env.mjai_log
                         kyoku_slice = list(log[find_last_kyoku_start(log):])
                         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
-                        primary_st, tags = self._classify_scenarios(env, p, all_cands, board)
-                        # For scarce riichi decisions, any turn >= 4 is an immediate high-value hit
-                        eff_min_turn = self.SCENARIO_MIN_TURN.get(target_stage, min_turn) if target_stage == "riichi" else min_turn
+                        primary_st, tags = self._classify_scenarios(env, p, all_cands, board, kyoku_slice)
+                        # For scarce riichi/defense decisions, any turn >= min_turn is an immediate high-value hit
+                        eff_min_turn = self.SCENARIO_MIN_TURN.get(target_stage, min_turn) if target_stage in ("riichi", "defense") else min_turn
                         is_target_hit = (
                             target_stage in tags
                             and turn >= eff_min_turn
@@ -781,6 +833,7 @@ class PuzzleBank:
             "at_furiten": at_furiten,
             "board": board,
             "hidden_hands": extract_hidden_hands(env_snap, pov_seat),
+            "ron_tiles": compute_ron_tiles(env_snap, pov_seat),
             "replay": replay_info,
             "options": ordered,
             "ranked": ranked,
@@ -921,7 +974,7 @@ class PuzzleBank:
         kyoku_slice = list(env.mjai_log[kyoku_start:])
         turn = max(1, int(states[pov].at_turn))
         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), pov)
-        stage, _ = self._classify_scenarios(env, pov, all_cands, board)
+        stage, _ = self._classify_scenarios(env, pov, all_cands, board, kyoku_slice)
         sh_pov, waits = compute_hand_shanten_waits(list(env.hands[pov]), states[pov])
 
         replay_info = {

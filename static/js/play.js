@@ -1,3 +1,11 @@
+let playShowHiddenHands = false;
+
+function togglePlayHiddenHands() {
+  if (!gState || !gState.hidden_hands) return;
+  playShowHiddenHands = !playShowHiddenHands;
+  render();
+}
+
 function togglePlayStatsPop() {
   toggleDockPopover("playStatsPop");
 }
@@ -182,7 +190,9 @@ function render() {
 
   const legal = gState.legal_actions || [];
   const canWin = legal.some(a => a.kind === "tsumo" || a.kind === "ron");
-  renderSharedTable("", gState, gState.shanten, gState.waits, gState.at_furiten, canWin);
+  const revealHands = (playShowHiddenHands && gState.hidden_hands) ? gState.hidden_hands : null;
+  renderSharedTable("", gState, gState.shanten, gState.waits, gState.at_furiten, canWin, revealHands);
+  syncRevealHandsBtn("playRevealBtn", !!gState.hidden_hands, playShowHiddenHands);
 
   // Map legal discard actions by tile string (and keep exact idx)
   const discardMap = {};
@@ -204,6 +214,9 @@ function render() {
 
   // Render human hand
   const hand = gState.human_hand || [];
+  const ronSet = (playShowHiddenHands && Array.isArray(gState.ron_tiles))
+    ? new Set(gState.ron_tiles)
+    : null;
   hoveredPlayPai = null;
   document.getElementById("humanHand").innerHTML = hand.map((pai, i) => {
     const isLastDrawn = gState.has_drawn_gap && i === hand.length - 1;
@@ -212,6 +225,7 @@ function render() {
     let extra = isLastDrawn ? "drawn-gap " : "";
     extra += canPlay ? "playable " : "disabled ";
     if (hintPai && pai === hintPai && canPlay) extra += "hint-pick ";
+    if (ronSet && ronSet.has(deakaPai(pai))) extra += "ron-danger ";
     const htmlTile = tileHtml(pai, "lg", extra, canPlay ? `doAction(${actIdx})` : "");
     return canPlay ? htmlTile.replace("<div ", `<div onmouseenter="previewUkeire('${pai}')" `) : htmlTile;
   }).join("");
@@ -405,6 +419,7 @@ async function fetchState() {
 async function doAction(idx) {
   if (busy) return;
   clearBotTimer();
+  playShowHiddenHands = false;
   busy = true;
   try {
     const res = await fetch("/api/action", {
@@ -432,6 +447,7 @@ async function doAction(idx) {
 
 async function nextRound() {
   clearBotTimer();
+  playShowHiddenHands = false;
   const res = await fetch("/api/next_round", { method: "POST" });
   gState = await res.json();
   await afterStateUpdate();
@@ -440,6 +456,7 @@ async function nextRound() {
 async function undoPlayMove() {
   if (busy || !gState || !gState.can_undo) return;
   clearBotTimer();
+  playShowHiddenHands = false;
   busy = true;
   try {
     const res = await fetch("/api/undo", { method: "POST" });
@@ -459,6 +476,7 @@ async function undoPlayMove() {
 
 async function startNewGame() {
   clearBotTimer();
+  playShowHiddenHands = false;
   if (typeof clearMajsoulPlayBar === "function") clearMajsoulPlayBar();
   const mode = document.getElementById("modeSel").value;
   const diffs = [

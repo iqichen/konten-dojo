@@ -4,6 +4,7 @@ let pzData = null;
 let pzBestPick = null;      // letter ("A"~"D") in choice mode, or action_idx (number) in free mode
 let pzWorstPick = null;
 let pzRevealed = false;
+let pzShowHiddenHands = false;
 let pzLoading = false;
 const PZ_HISTORY_MAX = 20;
 let pzHistory = [];
@@ -113,6 +114,13 @@ function resetPuzzlePicks() {
   pzBestPick = null;
   pzWorstPick = null;
   pzRevealed = false;
+  pzShowHiddenHands = false;
+}
+
+function togglePuzzleHiddenHands() {
+  if (!pzData || !pzData.hidden_hands) return;
+  pzShowHiddenHands = !pzShowHiddenHands;
+  renderPuzzle();
 }
 
 function setPuzzleStage(st) {
@@ -346,6 +354,7 @@ function restorePuzzleFromHistory(idx) {
   pzBestPick = entry.bestPick;
   pzWorstPick = entry.worstPick;
   pzRevealed = entry.revealed;
+  pzShowHiddenHands = false;
   renderPuzzle();
   if (pzData && pzData.puzzle_id && pzData.analysis_status === "computing") {
     pollPuzzleAnalysis(pzData.puzzle_id);
@@ -463,7 +472,7 @@ function renderPuzzleStats() {
         stageLine("efficiency", "牌效")
         + stageLine("call", "鸣牌")
         + stageLine("riichi", "立直")
-        + stageLine("defense", "攻防")
+        + stageLine("defense", "避铳")
         + stageLine("all_last", "南四"),
       recent10,
       formLbl: "近10题",
@@ -489,7 +498,8 @@ function renderPuzzle() {
 
   const allPool = freeMode ? (pzData.all_legal || pzData.options || []) : (pzData.options || []);
   const pzCanWin = allPool.some(o => o.mjai_type === "hora");
-  renderSharedTable("pz", b, pzData.shanten, pzData.waits, pzData.at_furiten, pzCanWin);
+  const revealHands = (pzShowHiddenHands && pzData.hidden_hands) ? pzData.hidden_hands : null;
+  renderSharedTable("pz", b, pzData.shanten, pzData.waits, pzData.at_furiten, pzCanWin, revealHands);
 
   const pill = document.getElementById("pzStepPill");
   if (pill) {
@@ -517,11 +527,17 @@ function renderPuzzle() {
 
   // Render hand tiles
   const hand = b.human_hand || [];
+  const ronSet = (pzShowHiddenHands && Array.isArray(pzData.ron_tiles))
+    ? new Set(pzData.ron_tiles)
+    : null;
   document.getElementById("pzHumanHand").innerHTML = hand.map((pai, i) => {
     const isLast = b.has_drawn_gap && i === hand.length - 1;
     let extra = isLast ? "drawn-gap " : "";
     let tagHtml = "";
     let clickJs = "";
+    if (ronSet && ronSet.has(deakaPai(pai))) {
+      extra += "ron-danger ";
+    }
 
     if (freeMode) {
       const legalOpt = discardOptByPai[pai] || null;
@@ -623,6 +639,7 @@ function renderPuzzle() {
   const deepBtn = document.getElementById("pzDeepBtn");
   const verdictEl = document.getElementById("pzVerdictPill");
   const expectedRollouts = pzData.n_rollouts || (pzData.num_choices === 2 ? 50 : 40);
+  syncRevealHandsBtn("pzRevealBtn", !!pzData.hidden_hands, pzShowHiddenHands);
   if (!pzRevealed) {
     if (hintLbl) hintLbl.textContent = "";
     if (deepBtn) deepBtn.style.display = "none";

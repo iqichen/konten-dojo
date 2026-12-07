@@ -124,7 +124,7 @@ function initTileBack() {
 }
 
 /** Shared Tenhou-style wide table renderer used by BOTH 实战练习 (prefix="") and 一念之间 (prefix="pz"). */
-function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = false) {
+function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = false, revealHands = null) {
   const id = (base) => prefix ? prefix + base[0].toUpperCase() + base.slice(1) : base;
   const dt = board.dora_tiles || [];
 
@@ -267,10 +267,16 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
     document.getElementById(id("river") + s).innerHTML = rows.map(r => `<div class="river-row">${r.join("")}</div>`).join("");
   }
 
-  // Opponent hand backs
-  document.getElementById(id("oppBacks") + "2").innerHTML = Array(board.opp_hand_counts[2]).fill(`<div class="tile back opp-back-h"></div>`).join("");
-  document.getElementById(id("oppBacks") + "3").innerHTML = Array(board.opp_hand_counts[3]).fill(`<div class="tile back opp-back-v"></div>`).join("");
-  document.getElementById(id("oppBacks") + "1").innerHTML = Array(board.opp_hand_counts[1]).fill(`<div class="tile back opp-back-v"></div>`).join("");
+  // Opponent hands (backs by default, or face-up real hands when revealHands is enabled)
+  if (revealHands && revealHands["对家"] && revealHands["上家"] && revealHands["下家"]) {
+    document.getElementById(id("oppBacks") + "2").innerHTML = revealHands["对家"].map(p => tileHtmlForBoard(p, dt, "opp-face-h")).join("");
+    document.getElementById(id("oppBacks") + "3").innerHTML = revealHands["上家"].map(p => tileHtmlForBoard(p, dt, "opp-face-v", "left-rot")).join("");
+    document.getElementById(id("oppBacks") + "1").innerHTML = revealHands["下家"].map(p => tileHtmlForBoard(p, dt, "opp-face-v")).join("");
+  } else {
+    document.getElementById(id("oppBacks") + "2").innerHTML = Array(board.opp_hand_counts[2]).fill(`<div class="tile back opp-back-h"></div>`).join("");
+    document.getElementById(id("oppBacks") + "3").innerHTML = Array(board.opp_hand_counts[3]).fill(`<div class="tile back opp-back-v"></div>`).join("");
+    document.getElementById(id("oppBacks") + "1").innerHTML = Array(board.opp_hand_counts[1]).fill(`<div class="tile back opp-back-v"></div>`).join("");
+  }
 
   const shEl = document.getElementById(id("shantenBadge"));
   if (shanten < 0 && canWin) {
@@ -312,6 +318,22 @@ const Q_BAD_MIN = 0.60;
 function verdictFromQLoss(qLoss) {
   if (qLoss <= Q_BEST_MAX) return "ok";
   return qLoss >= Q_BAD_MIN ? "bad" : "mid";
+}
+
+function deakaPai(pai) {
+  return (pai === "5mr" || pai === "5pr" || pai === "5sr") ? pai.slice(0, 2) : pai;
+}
+
+function syncRevealHandsBtn(btnId, hasHidden, isShown) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  if (hasHidden) {
+    btn.style.display = "inline-flex";
+    btn.className = "fab-reveal" + (isShown ? " active" : "");
+    btn.textContent = isShown ? "隐暗牌" : "看暗牌";
+  } else {
+    btn.style.display = "none";
+  }
 }
 
 function renderRecentPipsPill(pillId, recent10, buildTitle) {

@@ -466,6 +466,52 @@
   }
   .tile.opp-back-h { width: var(--opp-w); height: 47.5px; }
   .tile.opp-back-v { width: 47px; height: 30px; }
+  .tile.opp-face-h {
+    width: var(--opp-w);
+    height: 47.5px;
+    padding: 1.5px;
+    border-bottom-width: 2px;
+    border-radius: 4px;
+  }
+  .tile.opp-face-v {
+    width: 47px;
+    height: 30px;
+    padding: 1.5px;
+    border-bottom-width: 2px;
+    border-radius: 4px;
+  }
+  .tile.opp-face-v img {
+    width: 27px;
+    height: 43px;
+    transform: rotate(-90deg);
+  }
+  .tile.opp-face-v.left-rot img {
+    transform: rotate(90deg);
+  }
+  .tile.ron-danger {
+    box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.88), 0 0 12px rgba(239, 68, 68, 0.55), 0 4px 10px rgba(0, 0, 0, 0.45);
+    z-index: 4;
+  }
+  .tile.ron-danger::before,
+  .tile.ron-danger::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 118%;
+    height: 4px;
+    border-radius: 99px;
+    background: rgba(239, 68, 68, 0.78);
+    box-shadow: 0 0 4px rgba(127, 29, 29, 0.8);
+    pointer-events: none;
+    z-index: 7;
+  }
+  .tile.ron-danger::before {
+    transform: translate(-50%, -50%) rotate(53deg);
+  }
+  .tile.ron-danger::after {
+    transform: translate(-50%, -50%) rotate(-53deg);
+  }
 
   /* Human Hand Zone */
   .bottom-zone {

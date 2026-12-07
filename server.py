@@ -27,6 +27,7 @@ from board_utils import (
     compute_hand_shanten_waits,
     compute_kyoku_luck,
     compute_macro_play_bonus,
+    compute_ron_tiles,
     dora_from_marker,
     extract_hidden_hands,
     find_legal_idx,
@@ -50,12 +51,12 @@ from mortal_engine import (
 )
 from majsoul_bridge import build_majsoul_replay_spec
 import paipu_store
-from puzzle_gen import get_puzzle_bank
+from puzzle_gen import PuzzleBank, get_puzzle_bank
 from review_paipu import evaluate_all_seats, load_paipu_bytes
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.6.1"
+APP_VERSION = "3.7"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -762,6 +763,7 @@ class GameSession:
             "game_over": game_over_info,
             "hint": self.last_hint,
             "hidden_hands": extract_hidden_hands(self.env, h),
+            "ron_tiles": compute_ron_tiles(self.env, h),
             "can_undo": len(self._undo_stack) > 0,
             "auto_riichi_tsumogiri": self.auto_riichi_tsumogiri,
             "replay": {

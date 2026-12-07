@@ -38,12 +38,50 @@ def find_legal_idx(obs, chosen_act) -> int:
 
 
 def extract_hidden_hands(env: riichienv.RiichiEnv, pov_seat: int) -> Dict[str, List[str]]:
-    """Extract sorted opponent closed hands relative to pov_seat (god-view, for export only)."""
+    """Extract sorted opponent closed hands relative to pov_seat (god-view, for reveal/export)."""
     return {
         "下家": sorted([tile136_to_mjai(t) for t in env.hands[(pov_seat + 1) % 4]], key=sort_tile_key),
         "对家": sorted([tile136_to_mjai(t) for t in env.hands[(pov_seat + 2) % 4]], key=sort_tile_key),
         "上家": sorted([tile136_to_mjai(t) for t in env.hands[(pov_seat + 3) % 4]], key=sort_tile_key),
     }
+
+
+def compute_ron_tiles(env_snap: riichienv.RiichiEnv, pov_seat: int) -> List[str]:
+    """Exact Rust-verified list of normalized discard tiles in pov's hand that immediately deal into Ron.
+
+    Fast-path: if no opponent is currently tenpai, returns [] in ~0.01ms without cloning.
+    """
+    try:
+        if env_snap.done() or len(env_snap.hands[pov_seat]) % 3 != 2:
+            return []
+        any_opp_tenpai = any(
+            len(env_snap.hands[o]) % 3 == 1 and int(riichienv.calculate_shanten(list(env_snap.hands[o]))) == 0
+            for o in range(4)
+            if o != pov_seat
+        )
+        if not any_opp_tenpai:
+            return []
+        base = env_snap.clone()
+        obs_p = base.get_observations().get(pov_seat)
+        if obs_p is None:
+            return []
+        ron_set = set()
+        checked = set()
+        for a in obs_p.legal_actions():
+            if a.action_type != riichienv.ActionType.DISCARD or a.tile is None:
+                continue
+            np = mjai_to_deaka(tile136_to_mjai(int(a.tile)))
+            if np in checked:
+                continue
+            checked.add(np)
+            next_obs = base.clone().step({pov_seat: a})
+            for s, ob in next_obs.items():
+                if s != pov_seat and any(x.action_type == riichienv.ActionType.RON for x in ob.legal_actions()):
+                    ron_set.add(np)
+                    break
+        return sorted(ron_set)
+    except Exception:
+        return []
 
 
 def replay_env_to_steps(

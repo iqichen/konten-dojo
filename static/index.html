@@ -65,7 +65,7 @@
             <option value="efficiency">牌效何切</option>
             <option value="call">鸣牌判断</option>
             <option value="riichi">立直抉择</option>
-            <option value="defense">立直攻防</option>
+            <option value="defense">无现避铳</option>
             <option value="all_last">南四决胜</option>
           </select>
           <select id="pzChoiceSel" class="dock-select tb-sel" title="作答题型" onchange="setPuzzleChoices(parseInt(this.value, 10))">
@@ -150,6 +150,7 @@
             <button class="fab-ghost" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="进入全局接管本局面手打">接管</button>
             <span class="fab-sep"></span>
             <button class="pz-deep-btn fab-deep" id="pzDeepBtn" style="display:none;" onclick="triggerDeepRollout()" title="运行高精度平行宇宙推演"></button>
+            <button class="fab-reveal" id="pzRevealBtn" onclick="togglePuzzleHiddenHands()" title="随时开关上帝视角查看三家暗牌与点炮红叉">看暗牌</button>
             <button class="primary fab-primary" id="genPuzzleBtn" onclick="loadPuzzle()">下一题 →</button>
           </div>
         </div>
@@ -184,6 +185,7 @@
         <button class="fab-ghost" id="undoPlayBtn" onclick="undoPlayMove()" disabled title="回到本局上一步">悔棋</button>
         <button class="fab-ghost" onclick="saveCurrentToLibrary()" title="保存当前局面到本地牌谱">存局</button>
         <span class="fab-sep"></span>
+        <button class="fab-reveal" id="playRevealBtn" onclick="togglePlayHiddenHands()" title="随时开关上帝视角查看三家暗牌与点炮红叉">看暗牌</button>
         <button class="fab-amber" onclick="convertPlayToPuzzle()" title="转为当前局面何切并启动推演">转何切</button>
         <button class="primary fab-primary" onclick="startNewGame()" title="开始一局新的实战对局">开新局</button>
       </div>
