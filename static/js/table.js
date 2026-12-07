@@ -134,11 +134,11 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
   const honbaEl = document.getElementById(id("honbaVal"));
   if (honbaEl) honbaEl.textContent = board.honba;
 
-  // Compact top-left Dora Indicator strip (standard 5 slots: 1 initial + up to 4 Kan)
+  // Five dora slots: one initial indicator and up to four kan indicators.
   const markers = (board.dora_markers || []).slice(0, 5);
-  let doraHtml = markers.map(m => tileHtmlForBoard(m, dt, "dora-sm", "", "", true)).join("");
+  let doraHtml = markers.map(m => tileHtmlForBoard(m, dt, "dora-tile", "", "", true)).join("");
   for (let i = markers.length; i < 5; i++) {
-    doraHtml += `<div class="tile dora-sm back"></div>`;
+    doraHtml += `<div class="tile dora-tile back"></div>`;
   }
   document.getElementById(id("doraBox")).innerHTML = doraHtml;
 
@@ -196,13 +196,12 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
         return tileHtmlForBoard(t, dt, cls);
       }
       if (addedTile) {
-        const sizeCls = seat === 0 ? "sm" : "meld-h";
-        const baseHtml = tileHtmlForBoard(t, dt, sizeCls, "called-side");
-        const addHtml = tileHtmlForBoard(addedTile, dt, sizeCls, "called-side");
+        const baseHtml = tileHtmlForBoard(t, dt, "meld-h", "called-side");
+        const addHtml = tileHtmlForBoard(addedTile, dt, "meld-h", "called-side");
         // Stack added tile above for bottom seat 0, below (toward center) for top seat 2
         return `<div class="kakan-stack-h">${seat === 0 ? addHtml + baseHtml : baseHtml + addHtml}</div>`;
       }
-      return tileHtmlForBoard(t, dt, seat === 0 ? "sm" : "meld-h", isCalled ? "called-side" : "");
+      return tileHtmlForBoard(t, dt, "meld-h", isCalled ? "called-side" : "");
     }).join("");
     return isSide ? `<div class="meld-col">${tilesHtml}</div>` : `<div class="meld-group">${tilesHtml}</div>`;
   };
@@ -252,7 +251,6 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
 
     // Rivers: strictly 6 tiles/row (rows 0, 1, and row 2 holds 12..end)
     const discs = board.discards[s] || [];
-    const rSize = (s === 0 || s === 2) ? "river-tb" : "river-lr";
     const rows = [];
     for (let i = 0; i < discs.length; i++) {
       const rIdx = Math.min(2, Math.floor(i / 6));
@@ -262,7 +260,7 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       if (d.tsumogiri) ex += "tsumogiri ";
       if (d.riichi) ex += "riichi-tile ";
       if (d.called) ex += "called-away ";
-      rows[rIdx].push(tileHtmlForBoard(d.pai, dt, rSize, ex));
+      rows[rIdx].push(tileHtmlForBoard(d.pai, dt, "river-tile", ex));
     }
     document.getElementById(id("river") + s).innerHTML = rows.map(r => `<div class="river-row">${r.join("")}</div>`).join("");
   }
@@ -419,10 +417,7 @@ function renderRankCardHtml({
 }
 
 
-/* ===== Shared 1180x840 Fixed-Canvas Table Stage Builder & Uniform Scaler ===== */
-const TABLE_STAGE_W = 1180;
-const TABLE_STAGE_H = 880;
-
+/* ===== Shared square table stage ===== */
 function mountTableStage(wrapId, prefix = "") {
   const wrap = document.getElementById(wrapId);
   if (!wrap) return;
@@ -434,16 +429,18 @@ function mountTableStage(wrapId, prefix = "") {
   const bottomCls = isPz ? "bottom-zone pz-bottom" : "bottom-zone";
 
   wrap.innerHTML = `
+    <div class="corner-back" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）"></div>
     <div class="table-stage">
-      <div class="corner-dora" id="${id("doraBox")}" title="宝牌指示牌（共5枚槽位）"></div>
-      <div class="corner-back" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）"></div>
-
+      <div class="dora-tray" title="宝牌指示牌（共5枚槽位）">
+        <span>宝牌指示</span>
+        <div class="corner-dora" id="${id("doraBox")}"></div>
+      </div>
       <div class="opp-top-wrap">
+        <div id="${id("melds2")}" class="melds-wrap"></div>
         <div class="opp-top-center">
           <div id="${id("oppBacks2")}" class="opp-top-hand"></div>
           <div id="${id("seatInfo2")}"></div>
         </div>
-        <div id="${id("melds2")}" class="melds-wrap"></div>
       </div>
       <div class="opp-left-wrap">
         <div class="opp-side-center">
@@ -506,12 +503,11 @@ function rescaleTableStage(wrap) {
   if (!wrap) return;
   const stage = wrap.querySelector(".table-stage");
   if (!stage) return;
-  const rect = wrap.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return;
-  const scale = Math.min(rect.width / TABLE_STAGE_W, rect.height / TABLE_STAGE_H);
-  // Expand stage along the non-limiting axis so outer hands & corner widgets always hug the felt edges
-  stage.style.width = `${Math.max(TABLE_STAGE_W, rect.width / scale).toFixed(1)}px`;
-  stage.style.height = `${Math.max(TABLE_STAGE_H, rect.height / scale).toFixed(1)}px`;
+  const style = getComputedStyle(wrap);
+  const width = wrap.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const height = wrap.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  if (width <= 0 || height <= 0) return;
+  const scale = Math.min(width / stage.offsetWidth, height / stage.offsetHeight);
   stage.style.transform = `scale(${scale.toFixed(4)})`;
 }
 
