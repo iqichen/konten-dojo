@@ -185,6 +185,10 @@ function _isTenhouEntry(e) {
   return e.category === "majsoul" && (e.source === "tenhou" || String(e.room || "").startsWith("天凤"));
 }
 
+function _isDojoReviewEntry(e) {
+  return e.category === "majsoul" && (e.source === "dojo" || String(e.room || "").startsWith("道场"));
+}
+
 function _shortDate(timeStr) {
   const s = String(timeStr || "").trim();
   const m = s.match(/(\d{2}-\d{2})/);
@@ -211,10 +215,10 @@ function renderPaipuLibrary() {
   }
 
   const cntAll = paipuLibEntries.length;
-  const cntMs = paipuLibEntries.filter(e => e.category === "majsoul" && !_isTenhouEntry(e)).length;
+  const cntMs = paipuLibEntries.filter(e => e.category === "majsoul" && !_isTenhouEntry(e) && !_isDojoReviewEntry(e)).length;
   const cntTh = paipuLibEntries.filter(e => _isTenhouEntry(e)).length;
   const cntPz = paipuLibEntries.filter(e => e.category === "puzzle").length;
-  const cntPl = paipuLibEntries.filter(e => e.category === "play").length;
+  const cntPl = paipuLibEntries.filter(e => e.category === "play" || _isDojoReviewEntry(e)).length;
 
   const sel = document.getElementById("plFilterSel");
   if (sel && sel.options.length === 5) {
@@ -230,8 +234,10 @@ function renderPaipuLibrary() {
     : paipuLibFilter === "tenhou"
       ? paipuLibEntries.filter(e => _isTenhouEntry(e))
       : paipuLibFilter === "majsoul"
-        ? paipuLibEntries.filter(e => e.category === "majsoul" && !_isTenhouEntry(e))
-        : paipuLibEntries.filter(e => e.category === paipuLibFilter);
+        ? paipuLibEntries.filter(e => e.category === "majsoul" && !_isTenhouEntry(e) && !_isDojoReviewEntry(e))
+        : paipuLibFilter === "play"
+          ? paipuLibEntries.filter(e => e.category === "play" || _isDojoReviewEntry(e))
+          : paipuLibEntries.filter(e => e.category === paipuLibFilter);
 
   if (!shown.length) {
     listEl.innerHTML = `<div class="pl-empty">
@@ -275,10 +281,13 @@ function renderPaipuLibrary() {
         badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${rows}</div>`;
       }
       const isTenhou = _isTenhouEntry(e);
-      const fullTip = `${e.room || (isTenhou ? "天凤" : "雀魂")} · ${e.rank}位 ${e.score} · 操作 ${e.overall_play} · 恶手 ${e.bad_count} · ${e.time_str || ""}`;
+      const isDojo = _isDojoReviewEntry(e);
+      const badgeCls = isDojo ? "pl" : (isTenhou ? "th" : "ms");
+      const badgeTxt = isDojo ? "全局" : (isTenhou ? "天凤" : "雀魂");
+      const fullTip = `${e.room || badgeTxt} · ${e.rank}位 ${e.score} · 操作 ${e.overall_play} · 恶手 ${e.bad_count} · ${e.time_str || ""}`;
       return `<div class="pl-item pl-item-row${paipuCleanMode ? " clean-mode" : ""}">
         <div class="pl-row-main">
-          <span class="pl-badge ${isTenhou ? "th" : "ms"}">${isTenhou ? "天凤" : "雀魂"}</span>
+          <span class="pl-badge ${badgeCls}">${badgeTxt}</span>
           <span class="pl-row-info" title="${fullTip}">
             ${dtStr ? `<span class="pl-row-date">${dtStr}</span><span class="pl-row-dot">·</span>` : ""}<b>${e.rank}位 ${e.score}</b><span class="pl-row-dot">·</span><b style="color:#fde68a;">${e.overall_play}分</b>
           </span>

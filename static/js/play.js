@@ -1,4 +1,63 @@
 let playShowHiddenHands = false;
+let playFullReviewUid = null;
+let playFullReviewData = null;
+let playFullReviewLoading = false;
+let playFullReviewError = null;
+
+function _resetPlayFullReview() {
+  playFullReviewUid = null;
+  playFullReviewData = null;
+  playFullReviewLoading = false;
+  playFullReviewError = null;
+}
+
+async function fetchPlayFullReview(matchUid) {
+  playFullReviewUid = matchUid;
+  playFullReviewData = null;
+  playFullReviewError = null;
+  playFullReviewLoading = true;
+  try {
+    const res = await fetch("/api/review_current_play", { method: "POST" });
+    const d = await res.json().catch(() => ({}));
+    if (playFullReviewUid !== matchUid) return;
+    if (!res.ok) {
+      playFullReviewError = d.detail || `复盘失败 (HTTP ${res.status})`;
+    } else {
+      playFullReviewData = d;
+      if (typeof refreshPaipuLibrary === "function") {
+        refreshPaipuLibrary();
+      }
+    }
+  } catch (e) {
+    if (playFullReviewUid !== matchUid) return;
+    playFullReviewError = e.message || "网络异常";
+  } finally {
+    if (playFullReviewUid === matchUid) {
+      playFullReviewLoading = false;
+      render();
+    }
+  }
+}
+
+function openPlayReviewMistakes(entryId, povSeat) {
+  const modalBg = document.getElementById("modalBg");
+  if (modalBg) modalBg.classList.remove("show");
+  if (typeof openSavedMajsoulEntry === "function") {
+    openSavedMajsoulEntry(entryId, "mistakes", povSeat);
+  }
+}
+
+function openPlayReviewInPaipu(entryId) {
+  const modalBg = document.getElementById("modalBg");
+  if (modalBg) modalBg.classList.remove("show");
+  if (typeof switchTab === "function") switchTab("paipu");
+  if (typeof paipuLibExpandedId !== "undefined") paipuLibExpandedId = entryId;
+  if (typeof setPaipuLibFilter === "function") {
+    setPaipuLibFilter("play");
+  } else if (typeof renderPaipuLibrary === "function") {
+    renderPaipuLibrary();
+  }
+}
 
 function togglePlayHiddenHands() {
   if (!gState || !gState.hidden_hands) return;
@@ -348,17 +407,66 @@ function render() {
   } else if (gState.game_over) {
     const go = gState.game_over;
     const st = go.human_stats;
-    let body = `<h2>终局结算（${gState.game_mode === "4p-red-half" ? "南风场" : "东风场"}）</h2>`;
-    body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>场均操作分</th><th>场均运气分</th></tr>`;
-    for (const row of go.standings) {
-      const hl = row.seat === 0 ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
-      body += `<tr style="${hl}"><td>第 ${row.rank} 位</td><td>${row.name}</td><td>${row.score}</td><td><b>${row.avg_play ?? "—"}</b></td><td><b>${row.avg_luck ?? "—"}</b></td></tr>`;
+    const mUid = go.match_uid || "cur";
+    if (playFullReviewUid !== mUid) {
+      fetchPlayFullReview(mUid);
     }
-    body += `</table>`;
+    const rev = (playFullReviewUid === mUid && playFullReviewData) ? playFullReviewData : null;
+    const povSeat = rev ? (rev.pov_seat ?? 0) : 0;
+    const revSeats = rev && Array.isArray(rev.seats) ? [...rev.seats].sort((a, b) => a.rank - b.rank) : null;
+    const povRec = revSeats ? (revSeats.find(s => s.seat === povSeat) || revSeats[0]) : null;
+    const archivedId = rev ? rev.archived_id : null;
+
+    let body = `<h2>终局结算（${gState.game_mode === "4p-red-half" ? "南风场" : "东风场"}）</h2>`;
+    if (revSeats) {
+      body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>操作分</th><th>运气分</th><th>恶手</th></tr>`;
+      for (const s of revSeats) {
+        const hl = s.seat === povSeat ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
+        const pColor = s.overall_play >= 85 ? "#4ade80" : (s.overall_play >= 72 ? "#fde68a" : "#fca5a5");
+        const lColor = s.overall_luck >= 90 ? "#fde047" : (s.overall_luck >= 75 ? "#f5c542" : (s.overall_luck >= 60 ? "#cbd5e1" : (s.overall_luck >= 45 ? "#c084fc" : "#f87171")));
+        const mTag = s.macro_tag ? ` <small style="color:#7dd3fc;">${s.macro_tag}</small>` : "";
+        const lTag = s.overall_luck_tag ? ` <small style="color:#94a3b8;">${s.overall_luck_tag}</small>` : "";
+        body += `<tr style="${hl}"><td>第 ${s.rank} 位</td><td>${s.name}</td><td><b>${s.score}</b></td><td><b style="color:${pColor};">${s.overall_play}</b>${mTag}</td><td><b style="color:${lColor};">${s.overall_luck}</b>${lTag}</td><td>${s.bad_moves ?? 0}</td></tr>`;
+      }
+      body += `</table>`;
+    } else {
+      body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>场均操作分</th><th>场均运气分</th></tr>`;
+      for (const row of go.standings) {
+        const hl = row.seat === 0 ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
+        body += `<tr style="${hl}"><td>第 ${row.rank} 位</td><td>${row.name}</td><td>${row.score}</td><td><b>${row.avg_play ?? "—"}</b></td><td><b>${row.avg_luck ?? "—"}</b></td></tr>`;
+      }
+      body += `</table>`;
+    }
+
     body += `<div class="win-box" style="font-size:13px;">
       你的本场战绩：共 <b>${st.rounds}</b> 局 ｜ 和了 <b>${st.wins}</b> (自摸 ${st.tsumos}) ｜ 放铳 <b>${st.deal_ins}</b> ｜ 立直 <b>${st.riichis}</b> ｜ 副露 <b>${st.calls}</b>
     </div>`;
-    body += `<div class="modal-footer"><button class="primary" style="padding:8px 20px;font-size:14px;" onclick="startNewGame()">再来一盘</button></div>`;
+
+    if (playFullReviewLoading) {
+      body += `<div class="win-box" style="font-size:12px;border-color:rgba(56,189,248,0.35);color:#93c5fd;">
+        正在自动生成四家深度复盘与错题本并归档至牌谱库…
+      </div>`;
+    } else if (playFullReviewError) {
+      body += `<div class="win-box" style="font-size:12px;border-color:rgba(248,113,113,0.35);color:#fca5a5;">
+        四家复盘未完成：${playFullReviewError}
+      </div>`;
+    } else if (rev && povRec) {
+      const badN = povRec.bad_moves ?? 0;
+      body += `<div class="win-box" style="font-size:12px;border-color:rgba(74,222,128,0.35);">
+        <b style="color:#4ade80;">四家深度复盘已归档至牌谱库：</b>
+        本场共 <b>${povRec.decisions ?? 0}</b> 手有效决策，一致率 <b>${povRec.match_rate ?? 0}%</b>，恶手 <b style="color:${badN > 0 ? "#fca5a5" : "#4ade80"};">${badN}</b> 手。
+      </div>`;
+    }
+
+    let footerBtns = "";
+    if (archivedId && povRec && (povRec.bad_moves ?? 0) > 0) {
+      footerBtns += `<button class="pl-mini-btn gold" style="padding:8px 16px;font-size:13px;" onclick="openPlayReviewMistakes('${archivedId}', ${povSeat})">错题本 (${povRec.bad_moves})</button>`;
+    }
+    if (archivedId) {
+      footerBtns += `<button class="dock-ghost-btn" style="padding:8px 16px;font-size:13px;" onclick="openPlayReviewInPaipu('${archivedId}')">在牌谱中查看详情</button>`;
+    }
+    footerBtns += `<button class="primary" style="padding:8px 20px;font-size:14px;" onclick="startNewGame()">再来一盘</button>`;
+    body += `<div class="modal-footer">${footerBtns}</div>`;
     modalEl.innerHTML = body;
     modalBg.classList.add("show");
   } else {
@@ -477,6 +585,7 @@ async function undoPlayMove() {
 async function startNewGame() {
   clearBotTimer();
   playShowHiddenHands = false;
+  _resetPlayFullReview();
   if (typeof clearMajsoulPlayBar === "function") clearMajsoulPlayBar();
   const mode = document.getElementById("modeSel").value;
   const diffs = [

@@ -112,7 +112,7 @@ def round_label(chang: int, ju: int, ben: int) -> str:
 
 
 def detect_paipu_format(raw_bytes: bytes) -> str:
-    """Return 'majsoul', 'tenhou_json', 'tenhou_xml', or 'unknown'."""
+    """Return 'dojo_mjai', 'majsoul', 'tenhou_json', 'tenhou_xml', or 'unknown'."""
     if raw_bytes[:2] == b"\x1f\x8b":
         try:
             raw_bytes = gzip.decompress(raw_bytes)
@@ -125,6 +125,8 @@ def detect_paipu_format(raw_bytes: bytes) -> str:
         try:
             obj = json.loads(txt)
             if isinstance(obj, dict):
+                if obj.get("format") == "dojo_mjai" and isinstance(obj.get("rounds"), list):
+                    return "dojo_mjai"
                 if "rounds" in obj and ("head" in obj or "uuid" in obj):
                     return "majsoul"
                 if "log" in obj and isinstance(obj.get("log"), list) and "name" in obj:
@@ -712,15 +714,58 @@ def _convert_tenhou_json(data: dict) -> dict:
     }
 
 
+def _convert_dojo_mjai(data: dict) -> dict:
+    players = list(data.get("players") or ["席0", "席1", "席2", "席3"])
+    while len(players) < 4:
+        players.append(f"席{len(players)}")
+    rounds_out = []
+    for i, rd in enumerate(data.get("rounds") or [], 1):
+        evs = list(rd.get("events") or [])
+        if not evs or evs[0].get("type") != "start_kyoku":
+            continue
+        sk = evs[0]
+        chang = int(rd.get("chang", {"E": 0, "S": 1, "W": 2, "N": 3}.get(sk.get("bakaze", "E"), 0)))
+        ju = int(rd.get("ju", int(sk.get("kyoku", 1)) - 1))
+        ben = int(rd.get("ben", int(sk.get("honba", 0))))
+        rounds_out.append({
+            "idx": int(rd.get("idx", i)),
+            "label": str(rd.get("label") or round_label(chang, ju, ben)),
+            "chang": chang,
+            "ju": ju,
+            "ben": ben,
+            "liqibang": int(rd.get("liqibang", int(sk.get("kyotaku", 0)))),
+            "oya": int(rd.get("oya", int(sk.get("oya", 0)))),
+            "scores_start": [int(x) for x in (rd.get("scores_start") or sk.get("scores") or [25000] * 4)],
+            "dora_markers": list(rd.get("dora_markers") or ([sk["dora_marker"]] if sk.get("dora_marker") else [])),
+            "ura_markers": list(rd.get("ura_markers") or []),
+            "deltas": [int(x) for x in (rd.get("deltas") or [0, 0, 0, 0])],
+            "hora_info": list(rd.get("hora_info") or []),
+            "events": evs,
+        })
+    final_scores = [int(x) for x in (data.get("final_scores") or [25000, 25000, 25000, 25000])]
+    if len(final_scores) < 4:
+        final_scores = (final_scores + [25000] * 4)[:4]
+    return {
+        "source": str(data.get("source") or "道场"),
+        "room": str(data.get("room") or "道场实战"),
+        "players": players[:4],
+        "pov_seat": int(data.get("pov_seat", 0)) % 4,
+        "final_scores": final_scores,
+        "rounds": rounds_out,
+    }
+
+
 def load_paipu_bytes(raw_bytes: bytes) -> dict:
     fmt = detect_paipu_format(raw_bytes)
+    if fmt == "dojo_mjai":
+        return _convert_dojo_mjai(json.loads(raw_bytes.decode("utf-8")))
     if fmt == "majsoul":
         return _convert_majsoul(json.loads(raw_bytes.decode("utf-8")))
     if fmt == "tenhou_json":
         return _convert_tenhou_json(json.loads(raw_bytes.decode("utf-8")))
     if fmt == "tenhou_xml":
         return _convert_tenhou_xml(raw_bytes)
-    raise ValueError("不支持的牌谱格式（支持雀魂 JSON / 天凤 JSON / 天凤 .mjlog/.xml）")
+    raise ValueError("不支持的牌谱格式（支持雀魂 JSON / 天凤 JSON / 天凤 .mjlog/.xml / 道场 MJAI）")
 
 
 # =====================================================================

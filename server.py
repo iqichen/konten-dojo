@@ -1,6 +1,7 @@
 import base64
 from collections import OrderedDict
 import gzip
+import json
 import logging
 import os
 import random
@@ -52,11 +53,11 @@ from mortal_engine import (
 from majsoul_bridge import build_majsoul_replay_spec
 import paipu_store
 from puzzle_gen import PuzzleBank, get_puzzle_bank
-from review_paipu import evaluate_all_seats, load_paipu_bytes
+from review_paipu import evaluate_all_seats, load_paipu_bytes, round_label
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.7"
+APP_VERSION = "3.7.1"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -126,6 +127,8 @@ class GameSession:
         self._human_match_eval = {"decisions": 0, "top1_hits": 0, "bad_moves": 0, "q_loss_sum": 0.0, "recent": []}
         self._match_eval = [{"play": [], "luck": []} for _ in range(4)]
         self._undo_stack: List[dict] = []
+        self._match_uid: str = f"dojo_{self.seed}_{uuid.uuid4().hex[:6]}"
+        self._full_review_cache: Optional[dict] = None
         self._init_env_unlocked(fast_only=False)
 
     def _init_env_unlocked(self, fast_only: bool = False):
@@ -139,6 +142,7 @@ class GameSession:
         self.kyoku_start_idx = 0
         self.pending_round_summary: Optional[dict] = None
         self.last_hint: Optional[dict] = None
+        self._full_review_cache = None
         self._sync_all_present(fast_only=fast_only)
         self._process_new_log_events()
 
@@ -720,6 +724,7 @@ class GameSession:
                 })
             standings.sort(key=lambda x: x["rank"])
             game_over_info = {
+                "match_uid": self._match_uid,
                 "standings": standings,
                 "human_stats": self.human_stats,
             }
@@ -774,6 +779,98 @@ class GameSession:
                 "init_state": self.init_state,
                 "steps": self.replay_steps,
             },
+        }
+
+    def export_full_game_mjai(self) -> dict:
+        """Export the full live-play match as a `dojo_mjai` dict compatible with `review_paipu.py`."""
+        with self.lock:
+            all_evs = list(self.env.mjai_log)
+            final_scores = [int(x) for x in self.env.scores()]
+            names = list(self.names)
+            human_seat = self.human_seat
+            game_mode = self.game_mode
+            match_uid = self._match_uid
+
+        bakaze_map = {"E": 0, "S": 1, "W": 2, "N": 3}
+        raw_rounds: List[List[dict]] = []
+        cur: List[dict] = []
+        for ev in all_evs:
+            et = ev.get("type")
+            if et == "start_kyoku":
+                if cur:
+                    raw_rounds.append(cur)
+                cur = [ev]
+            elif cur:
+                cur.append(ev)
+        if cur:
+            raw_rounds.append(cur)
+
+        rounds_out: List[dict] = []
+        for ridx, evs in enumerate(raw_rounds, 1):
+            sk = evs[0]
+            chang = bakaze_map.get(sk.get("bakaze", "E"), 0)
+            ju = max(0, int(sk.get("kyoku", 1)) - 1)
+            ben = int(sk.get("honba", 0))
+            liqibang = int(sk.get("kyotaku", 0))
+            oya = int(sk.get("oya", 0))
+            scores_start = [int(x) for x in (sk.get("scores") or [25000] * 4)]
+            doras: List[str] = [sk["dora_marker"]] if sk.get("dora_marker") else []
+            uras: List[str] = []
+            deltas = [0, 0, 0, 0]
+            hora_info: List[dict] = []
+            has_end_kyoku = False
+
+            for ev in evs[1:]:
+                et = ev.get("type")
+                if et == "dora" and ev.get("dora_marker"):
+                    doras.append(ev["dora_marker"])
+                elif et == "hora":
+                    ev_deltas = [int(x) for x in (ev.get("deltas") or [0, 0, 0, 0])]
+                    for i in range(4):
+                        deltas[i] += ev_deltas[i]
+                    if ev.get("ura_markers") and not uras:
+                        uras = list(ev["ura_markers"])
+                    hora_info.append({
+                        "actor": int(ev.get("actor", 0)),
+                        "target": int(ev.get("target", ev.get("actor", 0))),
+                        "deltas": ev_deltas,
+                    })
+                elif et == "ryukyoku":
+                    ev_deltas = [int(x) for x in (ev.get("deltas") or [0, 0, 0, 0])]
+                    for i in range(4):
+                        deltas[i] += ev_deltas[i]
+                elif et == "end_kyoku":
+                    has_end_kyoku = True
+
+            if not has_end_kyoku:
+                evs = list(evs) + [{"type": "end_kyoku"}]
+
+            rounds_out.append({
+                "idx": ridx,
+                "label": round_label(chang, ju, ben),
+                "chang": chang,
+                "ju": ju,
+                "ben": ben,
+                "liqibang": liqibang,
+                "oya": oya,
+                "scores_start": scores_start,
+                "dora_markers": doras,
+                "ura_markers": uras,
+                "deltas": deltas,
+                "hora_info": hora_info,
+                "events": evs,
+            })
+
+        room = "道场·半庄" if game_mode == "4p-red-half" else "道场·东风"
+        return {
+            "format": "dojo_mjai",
+            "source": "dojo",
+            "uuid": match_uid,
+            "room": room,
+            "players": names,
+            "pov_seat": human_seat,
+            "final_scores": final_scores,
+            "rounds": rounds_out,
         }
 
 
@@ -1073,6 +1170,30 @@ def api_review_all_seats(req: ReviewPaipuReq):
         return res
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/review_current_play")
+def api_review_current_play():
+    sess = get_session()
+    if not sess.env.done():
+        raise HTTPException(status_code=400, detail="当前对局尚未终局")
+    if sess._full_review_cache is not None:
+        return sess._full_review_cache
+    try:
+        payload = sess.export_full_game_mjai()
+        if not payload.get("rounds"):
+            raise ValueError("对局记录为空")
+        raw_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        res, _ = _review_and_archive_paipu(
+            raw_bytes,
+            source_uuid=sess._match_uid,
+            source="dojo",
+            pov_override=sess.human_seat,
+        )
+        sess._full_review_cache = res
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"终局四家复盘失败：{exc}")
 
 
 @app.get("/api/paipu/list")
