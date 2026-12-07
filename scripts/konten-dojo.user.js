@@ -72,10 +72,10 @@
     aiScores: new Map(),      // uuid -> { loading, error, data }
     myAccountId: _storedSelf.accountId,
     myNickname: _storedSelf.nickname,
+    activeReplayUuid: null,   // uuid currently selected in main panel
     activeReviewUuid: null,   // uuid currently open in left detail review drawer
     activeReviewSeat: null,   // null = auto-detect self; 0-3 = manually selected player seat
     expandedDetailRounds: new Set(), // expanded round indices in left detail review drawer
-    expandedUuids: new Set(), // expanded replay card uuids (latest 1 auto-expanded)
     dojoOffline: false,       // stop auto-retrying when local server is offline
     uiMounted: false,
     uiExpanded: false,
@@ -669,7 +669,7 @@
 
       state.replays.set(uuid, replay);
       // Auto-expand latest 1 replay by default
-      state.expandedUuids = new Set([uuid]);
+      state.activeReplayUuid = uuid;
       diag('info', `成功解码牌谱 ${uuid}：共 ${rounds.length} 局 / ${actions.length} 条事件`);
       if (!state.dojoOffline) {
         requestDojoAllSeats(replay, true);
@@ -1297,10 +1297,6 @@
           cursor: pointer; transition: all 0.12s; white-space: nowrap;
         }
         .hdr-btn:hover { color: #fff; border-color: #60a5fa; background: rgba(42, 74, 62, 0.95); }
-        .hdr-btn.clear,
-        .hdr-btn.export { display: none; }
-        .shell.expanded .hdr-btn.clear { display: inline-flex; }
-        .shell.expanded .hdr-btn.export.show { display: inline-flex; }
         .hdr-btn.ghost {
           background: transparent; border-color: rgba(148,163,184,0.22); color: #9fbdb2;
         }
@@ -1436,21 +1432,31 @@
         .wl-win { color: #4ade80; font-weight: 700; font-size: 12.5px; }
         .wl-lose { color: #fca5a5; font-weight: 700; font-size: 12.5px; }
 
+        .rep-select {
+          width: 100%; height: 28px; padding: 0 8px;
+          border-radius: 6px; border: 1px solid rgba(245, 197, 66, 0.3);
+          background: #081c16; color: #f8fafc; font-size: 12px; font-weight: 700;
+          cursor: pointer; outline: none; font-variant-numeric: tabular-nums;
+        }
+        .rep-select:hover, .rep-select:focus { border-color: #f5c542; }
+        .rep-select option { background: #0b241c; color: #eef5f2; }
         .card-actions {
-          display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+          display: flex; align-items: center; gap: 6px;
           margin-top: 8px; padding-top: 8px;
           border-top: 1px solid rgba(255,255,255,0.08);
         }
         .btn {
-          display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-          border: 1px solid rgba(148,163,184,0.3); background: rgba(30, 52, 44, 0.85);
-          color: #eef5f2; border-radius: 7px; padding: 5px 12px; font-size: 12px; font-weight: 700;
-          cursor: pointer; transition: all 0.12s; white-space: nowrap;
+          flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+          border: 1px solid rgba(148,163,184,0.28); background: rgba(30, 52, 44, 0.85);
+          color: #eef5f2; border-radius: 7px; padding: 6px 6px; font-size: 12px; font-weight: 700;
+          cursor: pointer; transition: all 0.12s; white-space: nowrap; min-width: 0;
         }
-        .btn:hover { background: rgba(42, 74, 62, 0.95); border-color: #60a5fa; }
+        .btn:hover:not(:disabled) { background: rgba(42, 74, 62, 0.95); border-color: #60a5fa; }
+        .btn.danger { background: rgba(153, 27, 27, 0.28); border-color: rgba(248, 113, 113, 0.42); color: #fecaca; }
+        .btn.danger:hover:not(:disabled) { background: rgba(185, 28, 28, 0.55); border-color: #f87171; color: #fff; }
         .btn.gold { background: rgba(146, 64, 14, 0.65); border-color: rgba(245, 197, 66, 0.62); color: #fef3c7; }
-        .btn.gold:hover { background: rgba(180, 83, 9, 0.88); border-color: #fde047; }
-        .btn.active { background: rgba(30, 122, 86, 0.45); border-color: #34d399; color: #d1fae5; }
+        .btn.gold:hover:not(:disabled) { background: rgba(180, 83, 9, 0.88); border-color: #fde047; }
+        .btn.active { background: rgba(30, 122, 86, 0.48); border-color: #34d399; color: #d1fae5; }
         .btn:disabled { opacity: 0.45; cursor: not-allowed; }
       </style>
 
@@ -1503,8 +1509,6 @@
             <span class="hdr-ver">v${VERSION}</span>
             <span class="hdr-cnt" id="qh-cnt"></span>
             <span class="hdr-spacer"></span>
-            <button class="hdr-btn ghost export" id="qh-export" title="导出当前牌谱 JSON">导出</button>
-            <button class="hdr-btn clear" id="qh-clear" title="清空已捕获牌谱">清空</button>
             <button class="hdr-btn toggle" id="qh-toggle" title="收起为迷你图标 (Alt+M)">收起 ▴</button>
           </div>
           <span class="mini-badge" id="qh-mini-badge"></span>
@@ -1538,8 +1542,6 @@
       dot: $('qh-dot'),
       cnt: $('qh-cnt'),
       drag: $('qh-drag'),
-      exportBtn: $('qh-export'),
-      clear: $('qh-clear'),
       toggle: $('qh-toggle'),
       miniBadge: $('qh-mini-badge'),
       offlineBar: $('qh-offline-bar'),
@@ -1642,8 +1644,7 @@
         state.dojoOffline = false;
         state.replays.set(repId, synRep);
         state.aiScores.set(repId, { loading: false, error: null, data: rv });
-        state.expandedUuids.clear();
-        state.expandedUuids.add(repId);
+        state.activeReplayUuid = repId;
         if (inp) inp.value = '';
         renderUi();
         showToast('天凤牌谱四家 Mortal-S42 评分完成');
@@ -1737,18 +1738,6 @@
       sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
     });
 
-    uiRefs.exportBtn.addEventListener('click', () => {
-      const targetUuid = state.activeReviewUuid || Array.from(state.replays.keys()).pop();
-      const rep = targetUuid ? state.replays.get(targetUuid) : null;
-      if (!rep) {
-        showToast('暂无可导出的牌谱', true);
-        return;
-      }
-      const fname = replayFileName(rep);
-      downloadBlob(fname, JSON.stringify(rep, null, 2));
-      showToast(`已导出 ${fname}`);
-    });
-
     uiRefs.drawerExpandAll.addEventListener('click', () => {
       const uuid = state.activeReviewUuid;
       const rep = uuid ? state.replays.get(uuid) : null;
@@ -1760,16 +1749,6 @@
       state.expandedDetailRounds.clear();
       if (!allOpen) badRoundIdxs.forEach((i) => state.expandedDetailRounds.add(i));
       renderReviewDrawer();
-    });
-    uiRefs.clear.addEventListener('click', () => {
-      state.replays.clear();
-      state.aiScores.clear();
-      state.activeReviewUuid = null;
-      state.activeReviewSeat = null;
-      state.expandedDetailRounds.clear();
-      state.expandedUuids.clear();
-      renderUi();
-      showToast('已清空缓存');
     });
 
     // Alt+M shortcut to toggle panel cleanly
@@ -2146,69 +2125,99 @@
     const container = uiRefs.replayList;
     container.innerHTML = '';
     const replays = Array.from(state.replays.values()).reverse();
-    if (uiRefs.exportBtn) {
-      uiRefs.exportBtn.classList.toggle('show', replays.length > 0);
-    }
     if (replays.length === 0) {
+      state.activeReplayUuid = null;
       container.innerHTML = `<div class="empty">暂无已捕获牌谱<small>在雀魂内打开任意已结束牌谱回放即可自动算分</small></div>`;
       return;
     }
 
-    for (const rep of replays) {
-      const h = rep.head || {};
-      const isOpen = state.expandedUuids.has(rep.uuid);
-      const scoreRec = state.aiScores.get(rep.uuid);
-      const isLoading = Boolean(scoreRec && scoreRec.loading);
-      const isReviewOpen = state.activeReviewUuid === rep.uuid;
-      const povSeatData = (scoreRec && scoreRec.data) ? getPovSeatData(rep, scoreRec.data) : null;
-      const povBadCnt = povSeatData
-        ? (povSeatData.rounds || []).reduce((acc, r) => acc + (r.bad_moves || []).filter((b) => typeof b.ev_idx === 'number').length, 0)
-        : 0;
+    if (!state.activeReplayUuid || !state.replays.has(state.activeReplayUuid)) {
+      state.activeReplayUuid = replays[0].uuid;
+    }
+    const rep = state.replays.get(state.activeReplayUuid) || replays[0];
+    const h = rep.head || {};
+    const scoreRec = state.aiScores.get(rep.uuid);
+    const isLoading = Boolean(scoreRec && scoreRec.loading);
+    const isReviewOpen = state.activeReviewUuid === rep.uuid;
+    const povSeatData = (scoreRec && scoreRec.data) ? getPovSeatData(rep, scoreRec.data) : null;
+    const povBadCnt = povSeatData
+      ? (povSeatData.rounds || []).reduce((acc, r) => acc + (r.bad_moves || []).filter((b) => typeof b.ev_idx === 'number').length, 0)
+      : 0;
 
-      const card = document.createElement('div');
-      card.className = 'card';
-      card.innerHTML = `
-        <div class="card-head">
-          <span class="card-room">${isOpen ? '▾' : '▸'} ${escHtml(h.roomName || '雀魂牌谱')} · ${rep.roundCount}局</span>
+    const headHtml = replays.length > 1
+      ? `<div class="card-head" style="cursor:default;padding:6px 10px;">
+          <select class="rep-select" data-act="switch-rep" title="切换已捕获的牌谱">
+            ${replays.map((r, idx) => {
+              const rh = r.head || {};
+              const lbl = `${rh.startTimeText || ''} · ${rh.roomName || '雀魂牌谱'} · ${r.roundCount}局 (${idx + 1}/${replays.length})`;
+              return `<option value="${escHtml(r.uuid)}" ${r.uuid === rep.uuid ? 'selected' : ''}>${escHtml(lbl)}</option>`;
+            }).join('')}
+          </select>
+        </div>`
+      : `<div class="card-head" style="cursor:default;">
+          <span class="card-room">${escHtml(h.roomName || '雀魂牌谱')} · ${rep.roundCount}局</span>
           <span class="card-time">${escHtml(h.startTimeText || '')}</span>
-        </div>
-        ${isOpen ? `
-          <div class="card-body">
-            ${renderScoreTable(rep, scoreRec)}
-            <div class="card-actions">
-              ${povBadCnt > 0 ? `<button class="btn gold" data-act="mistakes" title="一键将本场恶手导入魂天道场何切连刷">错题(${povBadCnt})</button>` : ''}
-              <button class="btn ${isReviewOpen ? 'active' : ''}" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
-            </div>
-          </div>
-        ` : ''}
-      `;
+        </div>`;
 
-      card.querySelector('.card-head').addEventListener('click', () => {
-        if (isOpen) state.expandedUuids.delete(rep.uuid);
-        else state.expandedUuids.add(rep.uuid);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      ${headHtml}
+      <div class="card-body">
+        ${renderScoreTable(rep, scoreRec)}
+        <div class="card-actions">
+          <button class="btn" data-act="json" title="导出当前牌谱 JSON">导出牌谱</button>
+          <button class="btn danger" data-act="clear" title="清空所有已捕获牌谱缓存">清空记录</button>
+          ${povBadCnt > 0 ? `<button class="btn gold" data-act="mistakes" title="一键将本场恶手导入魂天道场何切连刷">错题(${povBadCnt})</button>` : ''}
+          <button class="btn ${isReviewOpen ? 'active' : ''}" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
+        </div>
+      </div>
+    `;
+
+    const selEl = card.querySelector('[data-act="switch-rep"]');
+    if (selEl) {
+      selEl.addEventListener('change', () => {
+        state.activeReplayUuid = selEl.value;
+        if (state.activeReviewUuid) {
+          state.activeReviewUuid = selEl.value;
+          state.activeReviewSeat = null;
+          state.expandedDetailRounds.clear();
+        }
         renderUi();
       });
-
-      if (isOpen) {
-        card.querySelectorAll('tr[data-seat]').forEach((tr) => {
-          tr.addEventListener('click', () => {
-            const seat = Number(tr.getAttribute('data-seat'));
-            if (Number.isFinite(seat)) toggleDetailReview(rep.uuid, seat);
-          });
-        });
-        const mkBtn = card.querySelector('[data-act="mistakes"]');
-        if (mkBtn) {
-          mkBtn.addEventListener('click', () => {
-            if (uiRefs.sendAllMistakesToDojo) uiRefs.sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
-          });
-        }
-        card.querySelector('[data-act="detail"]').addEventListener('click', () => {
-          toggleDetailReview(rep.uuid);
-        });
-      }
-
-      container.appendChild(card);
     }
+    card.querySelectorAll('tr[data-seat]').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        const seat = Number(tr.getAttribute('data-seat'));
+        if (Number.isFinite(seat)) toggleDetailReview(rep.uuid, seat);
+      });
+    });
+    card.querySelector('[data-act="json"]').addEventListener('click', () => {
+      const fname = replayFileName(rep);
+      downloadBlob(fname, JSON.stringify(rep, null, 2));
+      uiRefs.showToast(`已导出 ${fname}`);
+    });
+    card.querySelector('[data-act="clear"]').addEventListener('click', () => {
+      state.replays.clear();
+      state.aiScores.clear();
+      state.activeReplayUuid = null;
+      state.activeReviewUuid = null;
+      state.activeReviewSeat = null;
+      state.expandedDetailRounds.clear();
+      renderUi();
+      uiRefs.showToast('已清空缓存');
+    });
+    const mkBtn = card.querySelector('[data-act="mistakes"]');
+    if (mkBtn) {
+      mkBtn.addEventListener('click', () => {
+        if (uiRefs.sendAllMistakesToDojo) uiRefs.sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
+      });
+    }
+    card.querySelector('[data-act="detail"]').addEventListener('click', () => {
+      toggleDetailReview(rep.uuid);
+    });
+
+    container.appendChild(card);
   }
 
   // =========================================================================
