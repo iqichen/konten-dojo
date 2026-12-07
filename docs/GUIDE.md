@@ -104,19 +104,49 @@ python -m venv .venv
 
 ---
 
-## ❓ 常见报错排查（遇到问题先看这里）
+## 常见问题与报错排查（遇到问题先看这里）
+
+### 一、安装与启动问题
 
 - **双击启动提示 `The system cannot find the path specified.`**
-  说明前面没装 Python 或没勾选 `Add python.exe to PATH`，导致 `.venv` 没创建成功。按「第一步」装好 Python 3.12（勾选 PATH），然后进入 `konten-dojo` 文件夹打开 PowerShell，重新跑「第三步」的 ② ③ ④ ⑤ 即可。
+  说明前面没装 Python 或没勾选 `Add python.exe to PATH`，导致 `.venv` 没创建成功。按「第一步」装好 64 位 Python 3.12（勾选 PATH），重开 PowerShell 进入 `konten-dojo` 文件夹，重新运行「第三步」的 ② ③ ④ ⑤ 即可。
 - **提示 `无法将“python”或“git”项识别为 cmdlet...`**
-  装完 Python / Git 后，**必须把之前开着的 PowerShell 窗口关掉重新打开**才会生效；如果重开还不行，重新双击 Python 安装包点 `Modify` 勾选 `Add Python to environment variables`。
-- **下载非常慢或报连接超时（Timeout / ConnectionError）**
-  下载 GitHub 代码和 HuggingFace 模型权重受国内网络波动影响，开启游戏加速器（加速 GitHub/学术）或网络代理后重试即可。
-- **安装 `riichi` 时报错提示缺少 Rust / Cargo**
-  说明电脑装的是 Python 3.13 或 3.14。卸载高版本并按「第一步」安装 **Python 3.12** 即可秒过。
-- **雀魂右上角提示「⚠ 请先双击本地 启动魂天道场.bat」**
-  本地黑框窗口没开或被关掉了。双击打开 `启动魂天道场.bat` 等模型加载完成后，点面板上的 **`🔄 刷新`** 按钮即可立即出分。
+  装完 Python / Git 后，**必须把之前开着的 PowerShell 窗口关掉重新打开**才会生效；若重开仍无效，重新双击 Python 安装包点 `Modify` 勾选 `Add Python to environment variables`。
+- **安装 `riichi` 报错缺少 Rust / Cargo，或提示 `is not a supported wheel on this platform`**
+  说明电脑装的是 Python 3.13 / 3.14（或 32 位 Python）。请卸载高版本并按「第一步」安装 **64 位 Python 3.12**，然后删除旧的 `.venv` 文件夹重新执行 ② ③ 即可秒过。
+- **装完 N 卡加速后黑框仍显示 CPU 运行（未启用 CUDA）**
+  通常是第三步 ④ 被跳过或下载中断，导致仍在使用 CPU 版 `torch`。在 `konten-dojo` 目录下打开 PowerShell 强制重装 GPU 版即可：
+  - RTX 20 / 30 / 40 系：`./.venv/Scripts/python.exe -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu128`
+  - RTX 50 系：`./.venv/Scripts/python.exe -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu130`
+- **下载非常慢、连接超时（Timeout）或报 `ProxyError / SSL`**
+  受国内网络或代理软件影响。① 代码和依赖可切换 `ghfast.top` 镜像与 GitHub 原站重试；② 模型权重 `s42-inference.pth` 可直接用浏览器点击[镜像直链](https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth)下载后手动放进 `konten-dojo/weights/` 文件夹。
+- **报错 `Permission denied` 或启动自动更新失败**
+  不要把项目放在 `C:\Program Files`、`D:\` 根目录或含中文/特殊符号的路径下。将整个 `konten-dojo` 文件夹移到纯英文普通目录（如 `D:\Mahjong\konten-dojo`）即可。
+- **浏览器打不开 `http://127.0.0.1:8765` 或提示端口被占用**
+  - 先检查任务栏是否已经开着一个旧的魂天道场黑框，关掉旧窗口再重新启动；
+  - 若开启了全局网络代理，请把 `127.0.0.1` 和 `localhost` 加入代理的**直连 / 绕过列表**，避免本地回环流量被代理拦截。
+
+### 二、网页更新与雀魂油猴插件问题
+
+- **自动更新后网页界面错位、按钮无反应或仍显示旧版本号**
+  浏览器缓存了旧版前端文件，在道场网页按 **`Ctrl + F5`** 强制刷新即可。
+- **点油猴脚本链接后直接下载了 `.user.js` 或提示「无法从此网站添加用户脚本」**
+  说明当前浏览器还没装好或未启用 Tampermonkey 扩展。请先完成「第五步」的第 1–2 步，再重新点击安装链接；也可在篡改猴「管理面板 → 实用工具 → 导入文件」中手动导入下载好的 `.user.js`（**切勿在文件夹里直接双击 `.user.js`**）。
+- **雀魂右上角不显示金色「王」图标，或点开牌谱没反应**
+  1. Chrome / Edge 新版必须在扩展管理页进入篡改猴「详细信息」并开启 **「允许用户脚本」**；
+  2. 刚装完脚本后需**刷新一次雀魂网页**；
+  3. 复盘脚本仅在打开**已结束的历史牌谱回放**时自动抓谱，实时对局中不会触发。
+- **雀魂面板提示「请先双击本地 启动魂天道场.bat」或本地连接被拦截**
+  1. 确认本地黑框已打开并显示模型加载完成，然后点面板上的 **刷新**；
+  2. 若浏览器弹出「是否允许访问本地网络 / `127.0.0.1`」或篡改猴弹出跨域请求确认，务必点击 **允许 / 始终允许域名**。
+
+### 三、使用与性能问题
+
+- **「500 盘精算」或「全局」终局四家复盘需要等多久？**
+  独立 NVIDIA 显卡（CUDA）一般 **1–3 秒**即可完成；纯 CPU 模式下，500 盘精算会自动调整为 200 盘，终局四家深度复盘约需 **10–20 秒**，属于正常推演耗时（精算中切题或切页会自动立即中止，不会后台空转）。
+- **怎么导入天凤牌谱复盘？**
+  直接复制天凤牌谱链接（如 `tenhou.net/0/?log=...`）或纯 log ID，粘贴到道场右侧「牌谱」页顶部的输入框点 **复盘**，免登录自动拉取四家算分并归档，同样支持一键 **错题本 / 何切 / 接管**。
 
 ---
 
-[⬅️ 返回项目主页 README](../README.md)
+[返回项目主页 README](../README.md)
