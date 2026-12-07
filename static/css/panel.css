@@ -893,6 +893,51 @@
     line-height: 26px;
     flex-shrink: 0;
   }
+  .tb-stepper {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    width: auto;
+    height: 28px;
+    padding: 0 3px 0 7px;
+    font-size: 11.5px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .tb-step-val {
+    min-width: 28px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: #e6f2ec;
+    line-height: 1;
+  }
+  .tb-step-arrows {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+  }
+  .tb-step-btn {
+    width: 15px;
+    height: 11px;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: #9ec0b3;
+    font-size: 8.5px;
+    line-height: 11px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tb-step-btn:hover {
+    background: rgba(245, 197, 66, 0.18);
+    color: #fde68a;
+  }
   .tb-btn {
     box-sizing: border-box;
     height: 28px;

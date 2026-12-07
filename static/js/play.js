@@ -1,4 +1,43 @@
 let playShowHiddenHands = false;
+const BOT_SPEED_KEY = "kd_bot_speed_ms";
+const BOT_SPEED_MIN = 200;
+const BOT_SPEED_MAX = 3000;
+const BOT_SPEED_STEP = 200;
+
+function _clampBotSpeed(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n)) return 1000;
+  const snapped = Math.round(n / BOT_SPEED_STEP) * BOT_SPEED_STEP;
+  return Math.max(BOT_SPEED_MIN, Math.min(BOT_SPEED_MAX, snapped));
+}
+
+let botSpeedMs = (() => {
+  try {
+    const raw = localStorage.getItem(BOT_SPEED_KEY);
+    return raw !== null ? _clampBotSpeed(parseInt(raw, 10)) : 1000;
+  } catch { return 1000; }
+})();
+
+function _renderBotSpeedVal() {
+  const el = document.getElementById("playSpeedVal");
+  if (el) el.textContent = (botSpeedMs / 1000).toFixed(1) + "s";
+}
+
+function setBotSpeed(ms) {
+  botSpeedMs = _clampBotSpeed(ms);
+  try { localStorage.setItem(BOT_SPEED_KEY, String(botSpeedMs)); } catch {}
+  _renderBotSpeedVal();
+  if (botTimer && gState && gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
+    clearBotTimer();
+    botTimer = setTimeout(stepBotOnce, botSpeedMs);
+  }
+}
+
+function stepBotSpeed(deltaMs) {
+  setBotSpeed(botSpeedMs + deltaMs);
+}
+
+document.addEventListener("DOMContentLoaded", _renderBotSpeedVal);
 let playFullReviewUid = null;
 let playFullReviewData = null;
 let playFullReviewLoading = false;
@@ -478,7 +517,7 @@ async function afterStateUpdate() {
   render();
   clearBotTimer();
   if (gState && gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
-    botTimer = setTimeout(stepBotOnce, 1000);
+    botTimer = setTimeout(stepBotOnce, botSpeedMs);
     return;
   }
   if (

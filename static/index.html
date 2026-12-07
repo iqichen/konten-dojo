@@ -78,9 +78,18 @@
       </div>
 
       <div id="subPlay" class="dock-toolbar" style="display:none;">
-        <button id="playCfgBtn" class="dock-select dock-cfg-btn tb-sel" onclick="togglePlayCfgPop()">
-          <span id="playCfgLabel">半庄 · 雀圣×3</span><span>▾</span>
-        </button>
+        <div class="tb-group">
+          <button id="playCfgBtn" class="dock-select dock-cfg-btn tb-sel" onclick="togglePlayCfgPop()">
+            <span id="playCfgLabel">半庄 · 雀圣×3</span><span>▾</span>
+          </button>
+          <div id="playSpeedStep" class="dock-select tb-stepper" title="AI 出牌间隔（点击上下箭头或滚轮按 0.2s 调节，范围 0.2s–3.0s）" onwheel="event.preventDefault(); stepBotSpeed(event.deltaY < 0 ? 200 : -200)">
+            <span id="playSpeedVal" class="tb-step-val">1.0s</span>
+            <span class="tb-step-arrows">
+              <button type="button" class="tb-step-btn" onclick="stepBotSpeed(200)" title="增加间隔 (+0.2s)">▴</button>
+              <button type="button" class="tb-step-btn" onclick="stepBotSpeed(-200)" title="缩短间隔 (-0.2s)">▾</button>
+            </span>
+          </div>
+        </div>
         <button id="playStatsPill" class="pz-stats-pill" onclick="togglePlayStatsPop()" title="点击展开本场实时段位详情"></button>
       </div>
 

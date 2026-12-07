@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.7
+// @version      2.7.1
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -25,7 +25,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.7';
+  const VERSION = '2.7.1';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -968,7 +968,17 @@
     '赤5万', '赤5筒', '赤5索',
   ];
 
-  function renderActionPill(idx) {
+  const CN_NUM_MAP = { '一': '1', '二': '2', '三': '3', '四': '4', '五': '5', '六': '6', '七': '7', '八': '8', '九': '9' };
+
+  function formatCallPillText(fallback, label) {
+    const raw = String(label || '').trim();
+    if (!raw) return fallback;
+    const head = raw.replace(/\s*\([^)]*\)\s*$/, '').trim();
+    if (!head || head === fallback) return fallback;
+    return head.replace(/[一二三四五六七八九](?=[万筒索])/g, (ch) => CN_NUM_MAP[ch] || ch);
+  }
+
+  function renderActionPill(idx, label) {
     if (idx >= 0 && idx <= 36) {
       const txt = TILE_LABELS_37[idx] || '?';
       let cls = 'tile-z';
@@ -978,13 +988,14 @@
       else if (idx <= 26) cls = 'tile-s';
       return `<span class="act-pill ${cls}">${txt}</span>`;
     }
-    if (idx === 37) return `<span class="act-pill act-riichi">立直</span>`;
-    if (idx >= 38 && idx <= 40) return `<span class="act-pill act-call">吃</span>`;
-    if (idx === 41) return `<span class="act-pill act-call">碰</span>`;
-    if (idx === 42) return `<span class="act-pill act-call">杠</span>`;
-    if (idx === 43) return `<span class="act-pill act-win">和</span>`;
-    if (idx === 44) return `<span class="act-pill act-pass">九种</span>`;
-    return `<span class="act-pill act-pass">过</span>`;
+    const tip = label ? ` title="${escHtml(label)}"` : '';
+    if (idx === 37) return `<span class="act-pill act-riichi"${tip}>立直</span>`;
+    if (idx >= 38 && idx <= 40) return `<span class="act-pill act-call"${tip}>${escHtml(formatCallPillText('吃', label))}</span>`;
+    if (idx === 41) return `<span class="act-pill act-call"${tip}>${escHtml(formatCallPillText('碰', label))}</span>`;
+    if (idx === 42) return `<span class="act-pill act-call"${tip}>${escHtml(formatCallPillText('杠', label))}</span>`;
+    if (idx === 43) return `<span class="act-pill act-win"${tip}>和</span>`;
+    if (idx === 44) return `<span class="act-pill act-pass"${tip}>九种</span>`;
+    return `<span class="act-pill act-pass"${tip}>过</span>`;
   }
 
   function escHtml(s) {
@@ -2041,9 +2052,9 @@
           return `<div class="bm-row">
             <span class="bm-turn">${b.turn}巡</span>
             <span class="bm-act">
-              <span>实打</span>${renderActionPill(b.actual_idx)}
+              <span>实打</span>${renderActionPill(b.actual_idx, b.actual_label)}
               <span class="bm-arrow">→</span>
-              <span>AI</span>${renderActionPill(b.best_idx)}
+              <span>AI</span>${renderActionPill(b.best_idx, b.best_label)}
             </span>
             <span class="bm-q">-${Number(b.q_loss).toFixed(2)}</span>
             ${btnsHtml}

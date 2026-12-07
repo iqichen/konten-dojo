@@ -57,7 +57,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes, round_label
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.7.1"
+APP_VERSION = "3.7.2"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -1030,6 +1030,18 @@ def index():
 @app.get("/favicon.ico")
 def favicon():
     return FileResponse(os.path.join(STATIC_DIR, "tiles", "Chun.svg"), media_type="image/svg+xml")
+
+
+@app.get("/konten-dojo.user.js")
+def userscript_file():
+    script_path = os.path.join(BASE_DIR, "scripts", "konten-dojo.user.js")
+    if not os.path.isfile(script_path):
+        raise HTTPException(status_code=404, detail="未找到油猴脚本文件")
+    return FileResponse(
+        script_path,
+        media_type="application/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/state")

@@ -97,7 +97,10 @@ python -m venv .venv
 1. 先给浏览器（Chrome / Edge 均可）安装 **Tampermonkey（篡改猴 / 油猴）** 扩展：
    - 点击打开 **[Tampermonkey 官网](https://www.tampermonkey.net/)** → 点页面上的 **「去商店」** 按钮跳转到对应浏览器扩展商店 → 点 **「获取 / 添加至浏览器」** 完成安装（也可直接在浏览器扩展商店搜索 `Tampermonkey` 安装）。
 2. **重要（新版浏览器必做）**：打开浏览器扩展管理页（Chrome 地址栏输入 `chrome://extensions`，Edge 输入 `edge://extensions`）→ 确认篡改猴已开启 → 点 **「详细信息」** → 勾选开启 **「允许用户脚本」**。
-3. 以上两步都完成后，再点击一键安装链接：[**点我一键安装魂天道场复盘脚本**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)
+3. 以上两步都完成后，点击一键安装链接（任选其一）：
+   - [**国内镜像一键安装（推荐）**](https://ghfast.top/https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)
+   - [**本地直装（需先启动魂天道场，零网络依赖）**](http://127.0.0.1:8765/konten-dojo.user.js)
+   - [GitHub 原站备用](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)
 4. 浏览器会弹出油猴安装确认页，点击 **「安装」** 即可（以后脚本有新版本会自动更新，不用再手动装）。
 5. 使用时：**先双击 `启动魂天道场.bat` 保持黑框开着** → 刷新雀魂网页 → 右上角会出现金色「王」字牌小图标 → 点开任意一局**已结束的历史牌谱回放**，面板会自动展开并秒出四家操作分与运气分！
 
@@ -129,6 +132,11 @@ python -m venv .venv
 
 - **自动更新后网页界面错位、按钮无反应或仍显示旧版本号**
   浏览器缓存了旧版前端文件，在道场网页按 **`Ctrl + F5`** 强制刷新即可。
+- **点击一键安装后卡在 Tampermonkey「脚本安装」页面一直转圈**
+  说明油猴在后台拉取 `raw.githubusercontent.com` 时被国内网络拦截/超时。直接用下面任一办法即可秒装：
+  1. **最稳（零网络依赖）**：打开篡改猴「管理面板 → 实用工具 → 从文件导入」，直接选中电脑里的 **`konten-dojo\scripts\konten-dojo.user.js`** 点安装；
+  2. **本地服务直装**：先双击运行 `启动魂天道场.bat`，然后在浏览器打开 `http://127.0.0.1:8765/konten-dojo.user.js`；
+  3. **国内镜像链接**：打开 `https://ghfast.top/https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js`。
 - **点油猴脚本链接后直接下载了 `.user.js` 或提示「无法从此网站添加应用、扩展或用户脚本」**
   说明当前浏览器还没装好或未启用 Tampermonkey 扩展。请先完成「第五步」的第 1–2 步，再重新点击安装链接；也可在篡改猴「管理面板 → 实用工具 → 导入文件」中手动导入下载好的 `.user.js`（**切勿在文件夹里直接双击 `.user.js`**）。
 - **雀魂右上角不显示金色「王」图标，或点开牌谱没反应**
