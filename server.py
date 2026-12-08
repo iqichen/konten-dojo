@@ -59,7 +59,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes, round_label
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.8.1"
+APP_VERSION = "3.8.2"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -935,6 +935,8 @@ class ImportGameReq(BaseModel):
     init_state: Optional[dict] = None
     steps: List[Dict[str, int]] = []
     max_choices: int = 2
+    actual_idx: Optional[int] = None
+    actual_label: Optional[str] = None
 
 
 class ReviewPaipuReq(BaseModel):
@@ -1143,6 +1145,8 @@ def api_import_as_puzzle(req: ImportGameReq):
             difficulties=_normalize_diffs(req.difficulties),
             max_choices=req.max_choices,
             init_state=req.init_state,
+            must_include_idx=req.actual_idx,
+            must_include_label=req.actual_label,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1459,6 +1463,8 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
             max_choices=req.num_choices,
             init_state=spec["init_state"],
             background=req.background,
+            must_include_idx=it.get("actual_idx"),
+            must_include_label=it.get("actual"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

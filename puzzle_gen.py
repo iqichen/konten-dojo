@@ -718,6 +718,38 @@ class PuzzleBank:
         except Exception:
             return all_cands
 
+    @staticmethod
+    def _find_matching_candidate(
+        all_cands: List[dict],
+        must_include_idx: Optional[int] = None,
+        must_include_label: Optional[str] = None,
+    ) -> Optional[dict]:
+        """Find the player's actual move in all_cands by action_idx or label fallback."""
+        if must_include_idx is not None:
+            try:
+                target_idx = int(must_include_idx)
+                hit = next((c for c in all_cands if int(c["idx"]) == target_idx), None)
+                if hit is not None:
+                    return hit
+            except (TypeError, ValueError):
+                pass
+        if must_include_label:
+            raw = str(must_include_label).strip()
+            hit = next((c for c in all_cands if str(c.get("label", "")).strip() == raw), None)
+            if hit is not None:
+                return hit
+            # Strip trailing parentheticals or common prefixes ("打 "/"切 ") for fuzzy match
+            norm = raw.split("(")[0].strip()
+            for pfx in ("打 ", "切 ", "打", "切"):
+                if norm.startswith(pfx) and len(norm) > len(pfx):
+                    norm = norm[len(pfx):].strip()
+                    break
+            for c in all_cands:
+                cl = str(c.get("label", "")).split("(")[0].strip()
+                if cl == norm or cl.endswith(norm) or norm.endswith(cl):
+                    return c
+        return None
+
     def _finalize_puzzle_obj(
         self,
         *,
@@ -734,6 +766,8 @@ class PuzzleBank:
         pov_seat: int,
         replay_info: dict,
         imported: bool = False,
+        must_include_idx: Optional[int] = None,
+        must_include_label: Optional[str] = None,
     ) -> Tuple[dict, dict]:
         all_cands = self._expand_riichi_candidates(all_cands, env_snap, kyoku_events, pov_seat)
         is_free = (num_choices == 0)
@@ -768,6 +802,11 @@ class PuzzleBank:
             best_reach = next((c for c in all_cands if c["mjai"].get("type") == "reach"), None)
             if best_reach is not None and len(cands) >= 2:
                 cands = cands[:-1] + [best_reach]
+
+        actual_cand = self._find_matching_candidate(all_cands, must_include_idx, must_include_label)
+        actual_idx = actual_cand["idx"] if actual_cand is not None else None
+        if actual_cand is not None and actual_cand["idx"] not in {c["idx"] for c in cands}:
+            cands = cands + [actual_cand]
         rel_probs = self._calc_rel_probs(cands)
         max_q = max(c["q"] for c in all_cands)
         n_rollouts = self._rollouts_for_choices(num_choices)
@@ -792,6 +831,7 @@ class PuzzleBank:
                 "raw_prob": c["prob"],
                 "q_diff": round(c["q"] - max_q, 2),
                 "is_best": (max_q - c["q"]) <= Q_BEST_MAX,
+                "is_actual": (actual_idx is not None and c["idx"] == actual_idx),
                 **uke,
             }
 
@@ -811,7 +851,7 @@ class PuzzleBank:
             return (1, non_discard_order.get(opt["mjai_type"], 8), opt.get("label", ""))
 
         ordered = sorted(ranked, key=_opt_order_key)
-        letters = ["A", "B", "C", "D", "E", "F"]
+        letters = ["A", "B", "C", "D", "E", "F", "G", "H"]
         for i, opt in enumerate(ordered):
             opt["letter"] = letters[i] if i < len(letters) else str(i + 1)
 
@@ -954,6 +994,8 @@ class PuzzleBank:
         max_choices: int = 4,
         init_state: Optional[dict] = None,
         background: bool = False,
+        must_include_idx: Optional[int] = None,
+        must_include_label: Optional[str] = None,
     ) -> dict:
         """Convert ANY live-game replay snapshot into an interactive 一念之间 puzzle with rollout analysis."""
         self.start_worker()
@@ -999,6 +1041,8 @@ class PuzzleBank:
             pov_seat=pov,
             replay_info=replay_info,
             imported=True,
+            must_include_idx=must_include_idx,
+            must_include_label=must_include_label,
         )
         return self._enqueue_analysis(pz_obj, job_meta, background=background)
 

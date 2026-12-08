@@ -719,6 +719,10 @@ function renderPuzzle() {
       const lTag = letter ? `[${letter}] ` : "";
       const qHover = i === 0 ? `Q=${item.q} · AI最佳` : `Q=${item.q} · Q差 ${item.q_diff}`;
       const aiTag = i === 0 ? `<span class="ai-best-badge" title="满血 Mortal Q值最高">AI最佳</span>` : "";
+      const isActualOpt = Boolean(item.is_actual || (letterObj && letterObj.is_actual));
+      const actualTag = isActualOpt
+        ? `<span class="pick-badge" style="background:rgba(245,158,11,0.22);color:#fbbf24;border:1px solid rgba(245,158,11,0.45);" title="原对局中实际打出的这一手">实战</span>`
+        : "";
 
       let itemCls = "hint-item";
       let pickTag = "";
@@ -791,7 +795,7 @@ function renderPuzzle() {
       return `<div class="${itemCls}">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
-            <span class="hint-title-left"><span>${lTag}${item.label}</span>${aiTag}${pickTag}</span>
+            <span class="hint-title-left"><span>${lTag}${item.label}</span>${aiTag}${actualTag}${pickTag}</span>
             <span style="color:#7dd3fc;white-space:nowrap;font-weight:700;" title="${qHover}">${item.rel_prob}%</span>
           </div>
           <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.rel_prob)}%;${barColor}"></div></div>
