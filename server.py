@@ -57,7 +57,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes, round_label
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.7.2"
+APP_VERSION = "3.7.3"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -553,17 +553,13 @@ class GameSession:
 
             self._step_env(actions)
             self._sync_all_present()
-            ended = self._process_new_log_events()
-            if not ended and self._needs_bot_step():
-                self._step_one_bot_unlocked()
+            self._process_new_log_events()
             return self.get_ui_state()
 
     def continue_next_round(self):
         with self.lock:
             self.pending_round_summary = None
             self._undo_stack.clear()
-            if self._needs_bot_step():
-                self._step_one_bot_unlocked()
             return self.get_ui_state()
 
     def get_mortal_hint(self):
