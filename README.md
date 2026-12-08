@@ -1,10 +1,10 @@
-> 零基础安装指引：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/) ｜ [**保姆级图文教程（从安装 Python 开始）**](docs/GUIDE.md)
->
-> **UP主推荐**：如已安装本地 AI 工具（如 Codex / Claude Code / DeepSeek Harness / Antigravity 等），直接把本仓库地址交给本地 AI 自动完成部署与排错最省心。
-
-# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v3.8.1`
+# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 (Konten Dojo) `v3.8.1`
 
 本地日麻决策训练、1v3 人机对弈与雀魂/天凤赛后复盘工作台（基于 Mortal-S42）。
+
+> 零基础安装指引：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/) ｜ [**保姆级图文教程（从安装 Python 开始）**](docs/GUIDE.md) ｜ [**官网主页**](https://iqichen.github.io/konten-dojo/)
+>
+> **UP主推荐**：如已安装本地 AI 工具（如 Codex / Claude Code / DeepSeek Harness / Antigravity 等），直接把本仓库地址交给本地 AI 自动完成部署与排错最省心。
 
 > **v3.8.1 更新摘要**：**操作分杠杆加权纯粹化 + 油猴脚本 `v3.0` 性能重构**——统一前后端恶手阈值（`Q_BAD_MIN = 1.00`），新增决策杠杆权重消除低信息量“明显跳过”对操作分的稀释并移除终局顺逆风加减分；油猴脚本升级至 **`v3.0`**（WS 热路径零拷贝、`lq.Wrapper`/RPC 类型缓存、面板事件全委托与模块化拆分）。
 

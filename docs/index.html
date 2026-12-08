@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>魂天道场 (Konten Dojo) — 雀魂 / 天凤免费本地 Mortal AI 复盘与何切实战平台</title>
+  <meta name="description" content="魂天道场 (Konten Dojo) 是一款基于 Mortal-S42 的免费开源本地日本麻将 AI 复盘与何切训练平台，支持雀魂 (Mahjong Soul) 与天凤 (Tenhou) 牌谱一键四家操作分与运气分评估、错题连刷、1v3 人机对弈与原牌山接管。" />
+  <meta name="keywords" content="魂天道场,Konten Dojo,konten-dojo,雀魂复盘,雀魂AI,天凤复盘,Mortal,Mortal AI,日麻何切,麻将AI,Mahjong Soul,Riichi Mahjong" />
+  <link rel="canonical" href="https://iqichen.github.io/konten-dojo/" />
+  <link rel="icon" type="image/svg+xml" href="logo.svg" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="魂天道场 (Konten Dojo) — 雀魂 / 天凤免费本地 Mortal AI 复盘与何切实战平台" />
+  <meta property="og:description" content="基于 Mortal-S42 的本地日麻决策训练、1v3 人机对弈与雀魂/天凤赛后复盘工作台。一键生成四家操作分与 2 维度运气分，支持恶手错题导入与原牌山接管。" />
+  <meta property="og:url" content="https://iqichen.github.io/konten-dojo/" />
+  <meta property="og:image" content="https://iqichen.github.io/konten-dojo/review.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "魂天道场 (Konten Dojo)",
+    "alternateName": ["魂天道场", "konten-dojo", "Konten Dojo"],
+    "applicationCategory": "GameApplication",
+    "operatingSystem": "Windows, macOS, Linux",
+    "url": "https://iqichen.github.io/konten-dojo/",
+    "downloadUrl": "https://github.com/iqichen/konten-dojo",
+    "softwareVersion": "3.8.1",
+    "license": "https://opensource.org/licenses/MIT",
+    "description": "基于 Mortal-S42 的雀魂 / 天凤免费本地 AI 复盘、何切专项训练与 1v3 人机实战平台。"
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #07130f;
+      --card: #0e201a;
+      --border: #1e3f33;
+      --text: #ecfdf5;
+      --muted: #94b8aa;
+      --gold: #f5c542;
+      --jade: #10b981;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top center, #112e24 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 48px 20px 72px; }
+    header { text-align: center; margin-bottom: 48px; }
+    .brand { display: inline-flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+    .brand img { width: 44px; height: 50px; }
+    h1 { font-size: 2.2rem; margin: 0; letter-spacing: 0.5px; }
+    h1 span { color: var(--gold); font-size: 1rem; font-weight: 600; vertical-align: middle; margin-left: 8px; }
+    .sub { color: var(--muted); font-size: 1.08rem; max-width: 720px; margin: 10px auto 28px; }
+    .cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+    .btn {
+      display: inline-block; padding: 11px 22px; border-radius: 8px; font-weight: 600;
+      text-decoration: none; transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); opacity: 0.94; }
+    .btn-primary { background: linear-gradient(135deg, #f5c542, #d99b1e); color: #161103; }
+    .btn-secondary { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; margin-bottom: 44px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 20px 22px;
+    }
+    .card h2 { margin: 0 0 8px; font-size: 1.15rem; color: var(--gold); }
+    .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+    figure { margin: 0; background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    figure img { width: 100%; display: block; }
+    figcaption { padding: 10px 14px; font-size: 0.9rem; color: var(--muted); text-align: center; }
+    footer { text-align: center; margin-top: 52px; color: var(--muted); font-size: 0.88rem; }
+    footer a { color: var(--jade); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <img src="logo.svg" alt="魂天道场 Logo" />
+        <h1>魂天道场 (Konten Dojo)<span>v3.8.1</span></h1>
+      </div>
+      <p class="sub">基于 Mortal-S42 的雀魂 (Mahjong Soul) / 天凤 (Tenhou) 免费本地 AI 复盘、何切专项训练与 1v3 人机实战工作台。</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/iqichen/konten-dojo">GitHub 仓库与安装</a>
+        <a class="btn btn-secondary" href="https://github.com/iqichen/konten-dojo/blob/main/docs/GUIDE.md">零基础图文教程</a>
+        <a class="btn btn-secondary" href="https://www.bilibili.com/video/BV1L1Cuz1EJL/">B 站视频教程</a>
+        <a class="btn btn-secondary" href="https://github.com/iqichen/konten-dojo/raw/main/scripts/konten-dojo.user.js">安装油猴脚本 v3.1</a>
+      </div>
+    </header>
+
+    <section class="grid">
+      <div class="card">
+        <h2>雀魂 / 天凤一键深度复盘</h2>
+        <p>配套油猴脚本在雀魂回放界面自动抓谱，或直接粘贴天凤牌谱链接，秒出四家 Mortal 操作分、2 维度过程运气分与逐局恶手明细。</p>
+      </div>
+      <div class="card">
+        <h2>何切训练与 500 盘蒙特卡洛精算</h2>
+        <p>内置一念之间何切题库、无现避铳专项训练与牌谱错题本连刷；支持全选项分批推演、误差带自适应收窄与看暗牌上帝视角。</p>
+      </div>
+      <div class="card">
+        <h2>1v3 人机实战与原牌山接管</h2>
+        <p>本地三档 AI 对手实时陪练，支持牌河透视、撤回重打与终局自动四家复盘；复盘发现恶手可一键用原牌山接管重打该巡。</p>
+      </div>
+    </section>
+
+    <section class="shots">
+      <figure>
+        <img src="puzzle.png" alt="魂天道场何切训练界面" />
+        <figcaption>何切训练与 Mortal Q 值解析</figcaption>
+      </figure>
+      <figure>
+        <img src="play.png" alt="魂天道场 1v3 人机全局实战" />
+        <figcaption>1v3 人机全局实战与实时评分</figcaption>
+      </figure>
+      <figure>
+        <img src="review.png" alt="雀魂天凤四家复盘报告" />
+        <figcaption>雀魂 / 天凤牌谱四家复盘与错题导入</figcaption>
+      </figure>
+    </section>
+
+    <footer>
+      <p>开源项目：<a href="https://github.com/iqichen/konten-dojo">github.com/iqichen/konten-dojo</a> · 本工具仅用于离线复盘与练习，绝不介入实时对局。</p>
+    </footer>
+  </div>
+</body>
+</html>

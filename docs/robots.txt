@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://iqichen.github.io/konten-dojo/sitemap.xml
