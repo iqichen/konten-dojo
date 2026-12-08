@@ -431,16 +431,16 @@ def compute_kyoku_luck(
     deltas: List[int],
     ura_markers: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """5-dimension process-based Luck Score v2 (10..99, mean ~50, skill-deconfounded):
-      1) Opening hand shanten + dora count
-      2) Excess effective draw luck: sum(hit - U/R) on non-folding turns
-      3) Tenpai / Riichi conversion & speed + ippatsu / ura dora
-      4) Non-genbutsu push survival & bad-beat deal-in vs riichi opponents
-      5) External suppression (opponent early riichi <= T6, AOE tsumo damage)
+    """2-component universal process-based Luck Score (5..99, aligned mean ~66 平常):
+      1) Resource Luck (~35%): opening shanten, dora count, excess effective draws
+      2) Realized-vs-Expected Surprise (~65%): tenpai win vs dry vs expected prob,
+         dead-wall wait surprise, opponent win scarcity surprise (deal-in/tsumo AOE),
+         and non-genbutsu push survival.
     """
     hands: List[List[str]] = [[], [], [], []]
     melds_tiles: List[List[str]] = [[], [], [], []]
     visible_cnt = [0] * 34
+    unseen_wall = [4] * 34
     dora_markers: List[str] = []
     riichi_declared = [False, False, False, False]
     genbutsu: List[set] = [set(), set(), set(), set()]
@@ -450,14 +450,23 @@ def compute_kyoku_luck(
     init_shanten = 3
     draw_excess = 0.0
     tenpai_turn: Optional[int] = None
-    tenpai_waits_rem = 4
     tenpai_is_riichi = False
-    seat_riichi_turn: Optional[int] = None
-    ippatsu_alive = False
-    early_opp_riichis = 0
+    tenpai_live_waits = 0
+    tenpai_vis_waits = 0
+    tenpai_live_left = 70
     push_events: List[Tuple[float, str]] = []  # (p_tot, pai)
+    win_wait_real: Dict[int, int] = {}
+
+    def _consume_wall(pai: str):
+        if not pai or pai == "?":
+            return
+        t34 = _T34_FROM_DEAKA.get(mjai_to_deaka(pai))
+        if t34 is not None and unseen_wall[t34] > 0:
+            unseen_wall[t34] -= 1
 
     def _add_vis(pai: str):
+        if not pai or pai == "?":
+            return
         t34 = _T34_FROM_DEAKA.get(mjai_to_deaka(pai))
         if t34 is not None and visible_cnt[t34] < 4:
             visible_cnt[t34] += 1
@@ -470,7 +479,18 @@ def compute_kyoku_luck(
             for idx_h, x in enumerate(hands[s]):
                 if mjai_to_deaka(x) == d:
                     hands[s].pop(idx_h)
-                    break
+                    return
+            if hands[s]:
+                hands[s].pop()
+
+    def _true_waits_for_hand(h_list: List[str]) -> Tuple[set, int, int]:
+        if len(h_list) % 3 != 1:
+            return set(), 0, 0
+        sh, eff_set, w_vis = _ukeire_for_hand(h_list, visible_cnt)
+        if sh != 0 or not eff_set:
+            return set(), 0, 0
+        w_real = sum(max(0, unseen_wall[idx]) for idx in eff_set if 0 <= idx < 34)
+        return eff_set, w_vis, w_real
 
     for ev in kyoku_events:
         et = ev.get("type")
@@ -478,52 +498,51 @@ def compute_kyoku_luck(
             hands = [list(h) for h in ev.get("tehais", [[], [], [], []])]
             melds_tiles = [[], [], [], []]
             visible_cnt = [0] * 34
+            unseen_wall = [4] * 34
+            for s_idx, h in enumerate(hands):
+                for p in h:
+                    _consume_wall(p)
+                    if s_idx == seat:
+                        _add_vis(p)
             dm = ev.get("dora_marker", "1m")
             dora_markers = [dm]
+            _consume_wall(dm)
             _add_vis(dm)
-            for p in hands[seat]:
-                _add_vis(p)
             h136 = _hand_to_136(hands[seat])
             init_shanten = int(riichienv.calculate_shanten(h136)) if h136 else 3
             if init_shanten == 0:
-                _, _, wrem = _ukeire_for_hand(hands[seat], visible_cnt)
                 tenpai_turn = 0
-                tenpai_waits_rem = max(1, wrem)
+                _, tenpai_vis_waits, tenpai_live_waits = _true_waits_for_hand(hands[seat])
+                tenpai_live_left = 70
             live_left = 70
         elif et == "dora":
             dm = ev.get("dora_marker")
             if dm:
                 dora_markers.append(dm)
+                _consume_wall(dm)
                 _add_vis(dm)
         elif et == "tsumo":
             a = ev["actor"]
             p = ev["pai"]
+            _consume_wall(p)
             live_left = max(0, live_left - 1)
             opp_turns[a] += 1
+            if a == seat and len(hands[seat]) % 3 == 1:
+                sh_b, eff_set, u_rem = _ukeire_for_hand(hands[seat], visible_cnt)
+                any_opp_r = any(riichi_declared[o] for o in range(4) if o != seat)
+                if sh_b >= 1 and not (any_opp_r and sh_b >= 2) and eff_set:
+                    r_unseen = max(14, live_left + 1 + 39)
+                    prob = min(0.85, u_rem / float(r_unseen))
+                    drawn_t34 = _T34_FROM_DEAKA.get(mjai_to_deaka(p), -1)
+                    draw_excess += (1.0 - prob) if drawn_t34 in eff_set else (-prob)
+            hands[a].append(p)
             if a == seat:
-                # Evaluate effective draw luck BEFORE adding drawn tile
-                if len(hands[seat]) % 3 == 1:
-                    sh_b, eff_set, u_rem = _ukeire_for_hand(hands[seat], visible_cnt)
-                    any_opp_r = any(riichi_declared[o] for o in range(4) if o != seat)
-                    if sh_b >= 1 and not (any_opp_r and sh_b >= 2) and eff_set:
-                        r_unseen = max(14, live_left + 1 + 39)
-                        prob = min(0.85, u_rem / float(r_unseen))
-                        drawn_t34 = _T34_FROM_DEAKA.get(mjai_to_deaka(p), -1)
-                        draw_excess += (1.0 - prob) if drawn_t34 in eff_set else (-prob)
-                hands[a].append(p)
                 _add_vis(p)
-            else:
-                hands[a].append(p)
         elif et == "reach":
             a = ev["actor"]
             riichi_declared[a] = True
             if a == seat:
-                seat_riichi_turn = opp_turns[seat]
                 tenpai_is_riichi = True
-                ippatsu_alive = True
-            else:
-                if opp_turns[a] <= 6 and tenpai_turn is None:
-                    early_opp_riichis += 1
         elif et == "dahai":
             a = ev["actor"]
             p = ev["pai"]
@@ -531,7 +550,6 @@ def compute_kyoku_luck(
             _rm_hand(a, p)
             if a != seat:
                 _add_vis(p)
-            # Check non-genbutsu push against active riichi opponents
             if a == seat:
                 surv_prob = 1.0
                 pushed = False
@@ -541,24 +559,20 @@ def compute_kyoku_luck(
                         surv_prob *= (1.0 - _tile_hazard_against_riichi(p, genbutsu[o], visible_cnt))
                 if pushed:
                     push_events.append((1.0 - surv_prob, p))
-                # Update tenpai status after seat's discard
                 if len(hands[seat]) % 3 == 1:
-                    sh_a, _, wrem = _ukeire_for_hand(hands[seat], visible_cnt)
-                    if sh_a == 0 and tenpai_turn is None:
-                        tenpai_turn = opp_turns[seat]
-                        tenpai_waits_rem = max(1, wrem)
-                    elif sh_a == 0 and tenpai_turn is not None:
-                        tenpai_waits_rem = max(1, wrem)
-                if ippatsu_alive and seat_riichi_turn is not None and opp_turns[seat] > seat_riichi_turn:
-                    ippatsu_alive = False
-            # Update genbutsu sets for all active riichi players (plus own past discards)
+                    _, w_vis, w_real = _true_waits_for_hand(hands[seat])
+                    if w_vis > 0 or w_real > 0:
+                        if tenpai_turn is None:
+                            tenpai_turn = opp_turns[seat]
+                            tenpai_live_left = max(1, live_left)
+                        tenpai_vis_waits = max(1, w_vis)
+                        tenpai_live_waits = w_real
             genbutsu[a].add(dp)
             for o in range(4):
                 if riichi_declared[o]:
                     genbutsu[o].add(dp)
         elif et in ("pon", "chi", "daiminkan"):
             a = ev["actor"]
-            ippatsu_alive = False
             consumed = ev.get("consumed", [])
             for c in consumed:
                 _rm_hand(a, c)
@@ -567,7 +581,6 @@ def compute_kyoku_luck(
             melds_tiles[a].extend([ev["pai"]] + list(consumed))
         elif et == "ankan":
             a = ev["actor"]
-            ippatsu_alive = False
             consumed = ev.get("consumed", [])
             for c in consumed:
                 _rm_hand(a, c)
@@ -576,82 +589,85 @@ def compute_kyoku_luck(
             melds_tiles[a].extend(consumed)
         elif et == "kakan":
             a = ev["actor"]
-            ippatsu_alive = False
             p = ev["pai"]
             _rm_hand(a, p)
             if a != seat:
                 _add_vis(p)
             melds_tiles[a].append(p)
+        elif et == "hora":
+            w_act = ev.get("actor", -1)
+            if 0 <= w_act < 4 and w_act not in win_wait_real:
+                h_w = list(hands[w_act])
+                if len(h_w) % 3 == 2:
+                    h_w.pop()
+                _, _, w_real = _true_waits_for_hand(h_w)
+                win_wait_real[w_act] = max(1, w_real)
 
-    # --- Combine the 5 pure-luck dimensions (6 tiers x 15 pts: 90/75/60/45/30; empirically centered ~66 平常) ---
-    luck = 73.0
-
-    # Dim 1: Opening hand shanten + final dora count
-    if init_shanten <= 1:
-        luck += 14.0
-    elif init_shanten == 2:
-        luck += 8.0
-    elif init_shanten == 3:
-        luck += 0.0
-    elif init_shanten == 4:
-        luck -= 5.0
-    else:
-        luck -= 10.0
-
+    # 1. Resource Luck (~35% weight): starting hand + dora + excess effective draws
+    res_luck = (3.0 - init_shanten) * 2.4
     dora_tiles = [dora_from_marker(m) for m in dora_markers]
     all_t = hands[seat] + melds_tiles[seat]
     dora_cnt = sum(1 for t in all_t if t.endswith("r"))
     for dt in dora_tiles:
         dora_cnt += sum(1 for t in all_t if mjai_to_deaka(t) == dt)
-    luck += max(-6.0, min(14.0, (dora_cnt - 1) * 4.0))
+    res_luck += max(-4.0, min(9.0, (dora_cnt - 1.2) * 2.5))
+    res_luck += max(-10.0, min(10.0, draw_excess * 4.5))
+    res_luck = max(-14.0, min(16.0, res_luck))
 
-    # Dim 2: Process effective draw excess (actual hit - expected U/R)
-    luck += max(-20.0, min(20.0, draw_excess * 8.0))
-
-    # Dim 3: Tenpai / Riichi conversion & speed + Ippatsu / Ura
+    # 2. Realized-vs-Expected Conversion & Surprise (~65% weight)
+    conv_luck = 0.0
     tsumo_winners = {h["actor"] for h in hora_evs if h["actor"] == h["target"]}
     ron_losers = {h["target"] for h in hora_evs if h["actor"] != h["target"]}
     winners_set = {h["actor"] for h in hora_evs}
-    cur_turn = max(1, opp_turns[seat])
 
-    if seat in winners_set:
-        turns_wait = max(1, cur_turn - (tenpai_turn if tenpai_turn is not None else cur_turn) + 1)
-        wait_bonus = max(-2.0, min(8.0, (6.0 - tenpai_waits_rem) * 1.2))
-        speed_bonus = max(0.0, 9.0 - turns_wait * 1.3)
-        base_win = 9.0 if seat in tsumo_winners else 6.0
-        luck += max(5.0, min(22.0, base_win + wait_bonus + speed_bonus))
-        if ippatsu_alive and seat_riichi_turn is not None:
-            luck += 7.0
-        if ura_markers:
-            ura_tiles = [dora_from_marker(m) for m in ura_markers]
-            ura_hits = sum(sum(1 for t in all_t if mjai_to_deaka(t) == ut) for ut in ura_tiles)
-            luck += min(18.0, ura_hits * 7.5)
-    elif tenpai_turn is not None:
-        turns_dry = max(0, cur_turn - tenpai_turn)
-        dry_pen = (tenpai_waits_rem / 4.5) * (turns_dry * 1.35 + (3.5 if tenpai_is_riichi else 1.0))
-        luck -= min(18.0, dry_pen)
+    if tenpai_turn is not None:
+        exp_live = tenpai_vis_waits * (tenpai_live_left / float(tenpai_live_left + 39))
+        conv_luck += max(-6.0, min(6.0, (tenpai_live_waits - exp_live) * 2.2))
 
-    # Dim 4: Non-genbutsu push survival & bad-beat deal-in vs riichi
-    push_luck = 0.0
-    if push_events:
-        if seat in ron_losers:
-            for p_tot, _ in push_events[:-1]:
-                push_luck += p_tot * 18.0
-            last_p, _ = push_events[-1]
-            push_luck -= max(6.0, (1.0 - last_p * 5.0) * 16.0)
+        rem_self = max(1.0, (70 - tenpai_turn * 4) / 4.0)
+        rem_opp = rem_self * (3.0 if tenpai_is_riichi else 1.5)
+        p_per_tile = min(0.28, (rem_self + 0.55 * rem_opp) / max(24.0, float(tenpai_live_left + 14)))
+        p_win_exp = max(0.05, min(0.82, 1.0 - (1.0 - p_per_tile) ** max(0.5, float(tenpai_live_waits))))
+
+        if seat in winners_set:
+            conv_luck += 24.0 * (1.0 - p_win_exp) + (4.0 if seat in tsumo_winners else 0.0)
+            if ura_markers:
+                ura_tiles = [dora_from_marker(m) for m in ura_markers]
+                ura_hits = sum(sum(1 for t in all_t if mjai_to_deaka(t) == ut) for ut in ura_tiles)
+                conv_luck += min(16.0, max(0.0, ura_hits - 0.25) * 6.5)
         else:
-            for p_tot, _ in push_events:
-                push_luck += p_tot * 18.0
-    elif seat in ron_losers:
-        push_luck -= 6.0
-    luck += max(-18.0, min(16.0, push_luck))
+            conv_luck -= (26.0 if tenpai_is_riichi else 18.0) * p_win_exp
+    elif seat in winners_set:
+        conv_luck += 16.0
 
-    # Dim 5: External suppression (opponent early riichi <= T6, AOE tsumo damage)
-    luck -= min(9.0, early_opp_riichis * 4.5)
-    delta = deltas[seat] if seat < len(deltas) else 0
-    if tsumo_winners and seat not in tsumo_winners and seat not in ron_losers and delta < 0:
-        luck -= min(18.0, 6.0 + abs(delta) / 450.0)
+    # Opponent Win Surprise (deal-in or tsumo AOE, scaled by winner's remaining wait scarcity)
+    for h in hora_evs:
+        w_act = h["actor"]
+        tgt = h["target"]
+        if w_act == seat:
+            continue
+        w_real = win_wait_real.get(w_act, 4)
+        p_opp_easy = min(0.85, w_real / 8.0)
+        scarcity_mult = 1.0 + 0.85 * (1.0 - p_opp_easy)
 
+        if tgt == seat:
+            if not tenpai_is_riichi and push_events:
+                last_p, _ = push_events[-1]
+                base_pen = max(6.0, (1.0 - last_p * 3.5) * 14.0)
+            else:
+                base_pen = 12.0
+            conv_luck -= min(24.0, base_pen * scarcity_mult * 0.75)
+        elif w_act == tgt:
+            d_self = deltas[seat] if seat < len(deltas) else 0
+            if d_self < 0:
+                conv_luck -= min(22.0, (5.0 + abs(d_self) / 550.0) * scarcity_mult * 0.85)
+
+    if push_events and seat not in ron_losers:
+        surv_bonus = sum(p_tot * 14.0 for p_tot, _ in push_events)
+        conv_luck += min(12.0, surv_bonus)
+
+    # Baseline 73.5 aligns empirical aggregate mean across normal games to ~66 (平常)
+    luck = 73.5 + res_luck + max(-38.0, min(32.0, conv_luck))
     sc = int(round(max(5.0, min(99.0, luck))))
     return {
         "score": sc,
