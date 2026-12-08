@@ -313,7 +313,7 @@ function scoreToRankMeta(displayScore) {
 }
 
 const Q_BEST_MAX = 0.10;
-const Q_BAD_MIN = 0.60;
+const Q_BAD_MIN = 1.00;
 
 function verdictFromQLoss(qLoss) {
   if (qLoss <= Q_BEST_MAX) return "ok";

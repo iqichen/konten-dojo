@@ -33,7 +33,14 @@ sys.path.insert(0, str(MORTAL_DIR))
 
 import numpy as np
 
-from board_utils import aggregate_game_luck, compute_kyoku_luck, compute_macro_play_bonus, luck_tag_for
+from board_utils import (
+    aggregate_game_luck,
+    compute_kyoku_luck,
+    compute_macro_play_bonus,
+    compute_play_score,
+    decision_leverage_weight,
+    luck_tag_for,
+)
 from mortal_engine import (
     ACTION_SPACE,
     MortalModel,
@@ -771,12 +778,6 @@ def load_paipu_bytes(raw_bytes: bytes) -> dict:
 # =====================================================================
 # 3. Mortal-S42 Evaluation + Exact 魂天道场 Play Score & Luck Score
 # =====================================================================
-def compute_play_score(q_loss_sum: float, decisions: int) -> int:
-    if decisions <= 0:
-        return 80
-    return int(round(max(0.0, min(100.0, 108.0 - (q_loss_sum / decisions) * 120.0))))
-
-
 def _eval_decision(model: MortalModel, state: V4PlayerState, seat: int, actual_idx: int, turn: int, kind: str) -> Optional[dict]:
     res = model.evaluate_state(state, seat, "konten")
     mask = res["mask"]
@@ -800,6 +801,7 @@ def _eval_decision(model: MortalModel, state: V4PlayerState, seat: int, actual_i
 
     q_loss = max(0.0, best_q - actual_q)
     best_idx = res["greedy_idx"]
+    weight = decision_leverage_weight(q_all, mask, res["num_legal"])
     return {
         "turn": turn,
         "kind": kind,
@@ -808,6 +810,7 @@ def _eval_decision(model: MortalModel, state: V4PlayerState, seat: int, actual_i
         "actual_label": action_idx_to_label(actual_idx, state),
         "best_label": res["top"][0]["label"],
         "q_loss": round(q_loss, 3),
+        "weight": round(weight, 3),
         "is_best": (actual_idx == best_idx or q_loss <= Q_BEST_MAX),
         "is_bad": (q_loss >= Q_BAD_MIN),
     }
@@ -823,6 +826,7 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
     tot_best = 0
     tot_bad = 0
     tot_q = 0.0
+    tot_w = 0.0
     tot_wins = 0
     tot_deal_ins = 0
     score_curve = []
@@ -964,8 +968,9 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
                 state.update(ev_json)
 
         n_dec = len(decs)
-        q_sum = sum(min(d["q_loss"], 2.2) for d in decs)
-        play_sc = compute_play_score(q_sum, n_dec)
+        q_sum = sum(min(d["q_loss"], 2.2) * d.get("weight", 1.0) for d in decs)
+        w_sum = sum(d.get("weight", 1.0) for d in decs)
+        play_sc = compute_play_score(q_sum, w_sum)
         bads = [d for d in decs if d["is_bad"]]
 
         # Unified 5-dimension Process Luck Score v2 (shared with server.py)
@@ -983,6 +988,7 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
         tot_best += sum(1 for d in decs if d["is_best"])
         tot_bad += len(bads)
         tot_q += q_sum
+        tot_w += w_sum
         score_curve.append(rd["scores_start"][pov])
 
         round_reports.append({
@@ -1006,7 +1012,7 @@ def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[Mortal
     ]
 
     overall_luck = aggregate_game_luck([r["luck_score"] for r in round_reports])
-    base_play = compute_play_score(tot_q, tot_decs)
+    base_play = compute_play_score(tot_q, tot_w)
     macro_bonus, macro_tag = compute_macro_play_bonus(overall_luck, pov_rank, game["final_scores"][pov], tot_deal_ins)
     overall_play = max(0, min(100, base_play + macro_bonus))
     match_rate = round(100.0 * tot_best / tot_decs, 1) if tot_decs else 0.0

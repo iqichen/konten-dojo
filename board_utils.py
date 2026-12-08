@@ -690,19 +690,31 @@ def aggregate_game_luck(round_lucks: List[int]) -> int:
 
 
 def compute_macro_play_bonus(overall_luck: int, rank: int, final_score: int, deal_ins: int) -> Tuple[int, str]:
-    """Bounded macro-awareness adjustment (+/-6 pts max) rewarding bad-luck 4th-avoidance & good-luck conversion."""
-    if overall_luck < 60:
-        if rank <= 2:
-            return 6, "逆境掌控"
-        if rank == 3:
-            return 3, "逆风避四"
-        if rank == 4 and deal_ins >= 2:
-            return -3, "逆风失控"
-        return 0, ""
-    if overall_luck >= 75:
-        if rank == 1 or final_score >= 35000:
-            return 4, "顺风收割"
-        if rank >= 3:
-            return -4, "错失好局"
-        return 0, ""
+    """Macro adjustment disabled: Mortal-S42 already encodes rank/scores, keeping Skill Score 100% pure."""
     return 0, ""
+
+
+def decision_leverage_weight(q_all: Any, mask: Any, num_legal: int) -> float:
+    """Leverage weight in [0.35, 1.35] so routine 2-choice skips don't dilute critical discards."""
+    if num_legal <= 1:
+        return 0.0
+    legal_qs = []
+    for i, m in enumerate(mask):
+        if m:
+            legal_qs.append(float(q_all[i]))
+    if len(legal_qs) <= 1:
+        return 0.0
+    legal_qs.sort(reverse=True)
+    gap = max(0.0, legal_qs[0] - legal_qs[1])
+    choice_factor = min(1.0, 0.40 + 0.12 * min(num_legal, 5))
+    sharp_factor = min(1.35, 0.70 + 0.65 * min(1.0, gap / 0.60))
+    return max(0.35, min(1.35, choice_factor * sharp_factor))
+
+
+def compute_play_score(q_loss_sum: float, weight_sum: float) -> int:
+    """0..100 skill score from leverage-weighted Mortal Q-loss."""
+    if weight_sum <= 0.0:
+        return 80
+    # Mild smoothing (2.0 * 0.08) prevents 1 mistake in a 3-turn round from collapsing the round score
+    avg_loss = (q_loss_sum + 0.16) / (weight_sum + 2.0)
+    return int(round(max(0.0, min(100.0, 108.0 - avg_loss * 120.0))))

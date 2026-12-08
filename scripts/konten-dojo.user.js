@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.9.1
+// @version      3.0
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -25,7 +25,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.9.1';
+  const VERSION = '3.0';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -244,12 +244,16 @@
   // =========================================================================
   // 1. Dynamic liqi.json Loader (Passive Intercept + Active Discovery)
   // =========================================================================
+  let cachedWrapperType = null;
+  const rpcResTypeCache = new Map();
+
   function loadLiqiJson(jsonObj, sourceLabel) {
     if (!jsonObj || typeof jsonObj !== 'object' || !jsonObj.nested) return false;
     try {
       const root = protobuf.Root.fromJSON(jsonObj);
       // Sanity check that core wrapper exists
-      root.lookupType('lq.Wrapper');
+      cachedWrapperType = root.lookupType('lq.Wrapper');
+      rpcResTypeCache.clear();
       state.pbRoot = root;
       state.protoSource = sourceLabel;
       diag('info', `Protobuf 协议加载成功 (${sourceLabel})`);
@@ -404,21 +408,20 @@
 
   function onWsFrame(direction, rawData) {
     if (isBlobLike(rawData)) {
-      rawData.arrayBuffer().then((buf) => handleBinaryFrame(direction, new Uint8Array(buf))).catch(() => {});
+      rawData.arrayBuffer().then((buf) => handleBinaryFrame(direction, new Uint8Array(buf), true)).catch(() => {});
       return;
     }
     const bytes = toUint8Array(rawData);
     if (bytes && bytes.length >= 3) {
-      // Copy so reused buffers cannot mutate queued frames
-      handleBinaryFrame(direction, bytes.slice());
+      handleBinaryFrame(direction, bytes, false);
     }
   }
 
-  function handleBinaryFrame(direction, bytes) {
+  function handleBinaryFrame(direction, bytes, alreadyOwned = false) {
     if (!state.pbRoot) {
-      // Buffer frames until liqi.json arrives
+      // Only copy when buffering frames until liqi.json arrives
       if (state.rawQueue.length < MAX_RAW_QUEUE) {
-        state.rawQueue.push({ direction, bytes });
+        state.rawQueue.push({ direction, bytes: alreadyOwned ? bytes : bytes.slice() });
       }
       return;
     }
@@ -435,6 +438,7 @@
 
   function resolveRpcResponseType(methodPath) {
     if (!state.pbRoot || !methodPath) return null;
+    if (rpcResTypeCache.has(methodPath)) return rpcResTypeCache.get(methodPath);
     const clean = methodPath.replace(/^\./, '');
     const parts = clean.split('.');
     if (parts.length < 2) return null;
@@ -443,17 +447,23 @@
     try {
       const svc = state.pbRoot.lookupService(servicePath);
       const method = svc.methods[methodName];
-      if (!method) return null;
+      if (!method) {
+        rpcResTypeCache.set(methodPath, null);
+        return null;
+      }
       method.resolve();
-      return method.resolvedResponseType || null;
+      const resType = method.resolvedResponseType || null;
+      rpcResTypeCache.set(methodPath, resType);
+      return resType;
     } catch {
+      rpcResTypeCache.set(methodPath, null);
       return null;
     }
   }
 
   function decodeWrapper(bytes) {
-    const Wrapper = state.pbRoot.lookupType('lq.Wrapper');
-    return Wrapper.decode(bytes);
+    if (!cachedWrapperType) cachedWrapperType = state.pbRoot.lookupType('lq.Wrapper');
+    return cachedWrapperType.decode(bytes);
   }
 
   function processBinaryFrame(direction, bytes) {
@@ -963,6 +973,82 @@
     }
     if (typeof self.replaySeat === 'number') return self.replaySeat;
     return -1;
+  }
+
+  function showToast(msg, isErr = false) {
+    if (!uiRefs || !uiRefs.toast) return;
+    uiRefs.toast.style.color = isErr ? '#fca5a5' : '#86efac';
+    uiRefs.toast.textContent = msg;
+    uiRefs.toast.classList.add('show');
+    setTimeout(() => {
+      if (uiRefs && uiRefs.toast.textContent === msg) {
+        uiRefs.toast.classList.remove('show');
+        uiRefs.toast.textContent = '';
+      }
+    }, 3200);
+  }
+
+  async function sendToDojo(rep, scoreData, seatData, mode, items, wallMode = 'original') {
+    if (!rep || !seatData || !items || !items.length) return;
+    showToast(mode === 'play' ? '正在发送至道场准备接管…' : '正在发送至魂天道场…');
+    const payload = {
+      paipu_id: (scoreData && scoreData.paipu_id) || null,
+      content_b64: (scoreData && scoreData.paipu_id) ? null : utf8ToBase64(JSON.stringify(rep)),
+      mode,
+      pov_seat: seatData.seat,
+      player_name: seatData.name || '',
+      wall_mode: wallMode,
+      items,
+    };
+    try {
+      let res;
+      try {
+        res = await gmPostJson(`${DOJO_URL}/api/majsoul_import_job`, payload);
+      } catch (err) {
+        // If cached paipu_id expired after server restart, retry once with full content_b64
+        if (payload.paipu_id) {
+          payload.paipu_id = null;
+          payload.content_b64 = utf8ToBase64(JSON.stringify(rep));
+          res = await gmPostJson(`${DOJO_URL}/api/majsoul_import_job`, payload);
+        } else {
+          throw err;
+        }
+      }
+      if (res && res.url) {
+        window.open(res.url, '_blank');
+        showToast(mode === 'mistakes' ? `已导入 ${items.length} 道错题至魂天道场` : '已在魂天道场打开该局面');
+      }
+    } catch (e) {
+      console.error('[konten-dojo] sendToDojo failed:', e);
+      showToast('导入失败，请确认本地魂天道场已启动', true);
+    }
+  }
+
+  function sendAllMistakesToDojo(rep, scoreData) {
+    if (!rep || !scoreData) return;
+    const seatData = getPovSeatData(rep, scoreData);
+    const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
+    const items = [];
+    for (const r of rounds) {
+      for (const b of (r.bad_moves || [])) {
+        if (typeof b.ev_idx === 'number') {
+          items.push({
+            round_idx: typeof b.round_idx === 'number' ? b.round_idx : r.idx,
+            ev_idx: b.ev_idx,
+            label: r.label,
+            turn: b.turn,
+            actual: b.actual_label || b.actual || '',
+            best: b.best_label || b.best || '',
+            q_loss: b.q_loss,
+          });
+        }
+      }
+    }
+    if (!items.length) {
+      showToast('本场没有可导入的恶手记录（若刚更新请刷新或重开本地道场）', true);
+      return;
+    }
+    sendToDojo(rep, scoreData, seatData, 'mistakes', items, 'original');
   }
 
   function toggleDetailReview(uuid, seat = null) {
@@ -1672,18 +1758,6 @@
       footer: $('qh-footer'),
     };
 
-    const showToast = (msg, isErr = false) => {
-      uiRefs.toast.style.color = isErr ? '#fca5a5' : '#86efac';
-      uiRefs.toast.textContent = msg;
-      uiRefs.toast.classList.add('show');
-      setTimeout(() => {
-        if (uiRefs && uiRefs.toast.textContent === msg) {
-          uiRefs.toast.classList.remove('show');
-          uiRefs.toast.textContent = '';
-        }
-      }, 3200);
-    };
-
     const toggleExpand = () => {
       if (state.uiHidden) {
         state.uiHidden = false;
@@ -1708,34 +1782,89 @@
     if (typeof GM_registerMenuCommand === 'function') {
       try {
         GM_registerMenuCommand('显示 / 隐藏 魂天道场', () => {
-          if (state.uiHidden) setHidden(false);
-          else setHidden(true);
+          setHidden(!state.uiHidden);
         });
       } catch {}
     }
 
+    bindPanelEvents(host, toggleExpand);
+    renderUi();
+  }
+
+  function attachEdgeResizer(host, el, opts) {
+    let resizing = false, dir = '', sx = 0, sy = 0, sw = 0, sh = 0, origRight = 14, origTop = 14;
+    el.querySelectorAll('.rz').forEach((handle) => {
+      handle.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        resizing = true;
+        dir = handle.getAttribute('data-dir') || '';
+        const rect = el.getBoundingClientRect();
+        const hRect = host.getBoundingClientRect();
+        sx = e.clientX; sy = e.clientY;
+        sw = rect.width; sh = rect.height;
+        origRight = window.innerWidth - hRect.right;
+        origTop = hRect.top;
+        document.body.style.userSelect = 'none';
+      });
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!resizing) return;
+      const dx = e.clientX - sx;
+      const dy = e.clientY - sy;
+      const maxW = Math.max(opts.minW, window.innerWidth - 24);
+      const maxH = Math.max(opts.minH, window.innerHeight - 24);
+
+      if (dir.includes('w')) {
+        const nw = Math.max(opts.minW, Math.min(maxW, sw - dx));
+        el.style.width = `${Math.round(nw)}px`;
+      }
+      if (dir.includes('e')) {
+        const nw = Math.max(opts.minW, Math.min(maxW, sw + dx));
+        el.style.width = `${Math.round(nw)}px`;
+        if (opts.adjustRightOnEast) {
+          const nr = Math.max(4, Math.min(window.innerWidth - 120, origRight - (nw - sw)));
+          host.style.left = 'auto';
+          host.style.right = `${Math.round(nr)}px`;
+        }
+      }
+      if (dir.includes('s')) {
+        const nh = Math.max(opts.minH, Math.min(maxH, sh + dy));
+        el.style.height = `${Math.round(nh)}px`;
+        el.style.maxHeight = '92vh';
+      }
+      if (dir.includes('n')) {
+        const nh = Math.max(opts.minH, Math.min(maxH, sh - dy));
+        const nt = Math.max(4, Math.min(window.innerHeight - 60, origTop - (nh - sh)));
+        el.style.height = `${Math.round(nh)}px`;
+        el.style.maxHeight = '92vh';
+        host.style.top = `${Math.round(nt)}px`;
+      }
+    });
+    window.addEventListener('mouseup', () => {
+      if (!resizing) return;
+      resizing = false;
+      document.body.style.userSelect = '';
+    });
+  }
+
+  function bindPanelEvents(host, toggleExpand) {
     state.panelOpacity = loadPanelOpacity();
     const applyOpacity = (pct) => {
       const clamped = Math.round(Math.max(25, Math.min(100, Number(pct) || 100)));
       state.panelOpacity = clamped;
       uiRefs.shell.style.setProperty('--kd-opacity', String(clamped / 100));
-      if (uiRefs.opFill) {
-        uiRefs.opFill.style.width = `${clamped}%`;
-      }
+      if (uiRefs.opFill) uiRefs.opFill.style.width = `${clamped}%`;
       if (uiRefs.opCtrl) uiRefs.opCtrl.title = `透明度 ${clamped}%（拖动或滚轮调节）`;
     };
     applyOpacity(state.panelOpacity);
 
-    const applySavedPos = () => {
-      const pos = loadPanelPos();
-      if (!pos) return;
-      const nr = Math.max(4, Math.min(window.innerWidth - 120, pos.right));
-      const nt = Math.max(4, Math.min(window.innerHeight - 40, pos.top));
+    const pos = loadPanelPos();
+    if (pos) {
       host.style.left = 'auto';
-      host.style.right = `${nr}px`;
-      host.style.top = `${nt}px`;
-    };
-    applySavedPos();
+      host.style.right = `${Math.max(4, Math.min(window.innerWidth - 120, pos.right))}px`;
+      host.style.top = `${Math.max(4, Math.min(window.innerHeight - 40, pos.top))}px`;
+    }
 
     if (uiRefs.opCtrl) {
       let opDragging = false;
@@ -1753,19 +1882,19 @@
         updateFromClientX(e.clientX);
       });
       window.addEventListener('mousemove', (e) => {
-        if (!opDragging) return;
-        updateFromClientX(e.clientX);
+        if (opDragging) updateFromClientX(e.clientX);
       });
       window.addEventListener('mouseup', () => { opDragging = false; });
       uiRefs.opCtrl.addEventListener('wheel', (e) => {
         e.preventDefault();
-        const delta = e.deltaY < 0 ? 5 : -5;
-        applyOpacity(state.panelOpacity + delta);
+        applyOpacity(state.panelOpacity + (e.deltaY < 0 ? 5 : -5));
         savePanelOpacity(state.panelOpacity);
       }, { passive: false });
     }
+
     uiRefs.toggle.addEventListener('click', toggleExpand);
     uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
+
     const importUrlFromPanel = async () => {
       const inp = uiRefs.urlInput;
       const btn = uiRefs.urlBtn;
@@ -1836,78 +1965,12 @@
       state.activeReviewSeat = null;
       renderUi();
     });
-    const sendToDojo = async (rep, scoreData, seatData, mode, items, wallMode = 'original') => {
-      if (!rep || !seatData || !items || !items.length) return;
-      showToast(mode === 'play' ? '正在发送至道场准备接管…' : '正在发送至魂天道场…');
-      const payload = {
-        paipu_id: (scoreData && scoreData.paipu_id) || null,
-        content_b64: (scoreData && scoreData.paipu_id) ? null : utf8ToBase64(JSON.stringify(rep)),
-        mode,
-        pov_seat: seatData.seat,
-        player_name: seatData.name || '',
-        wall_mode: wallMode,
-        items,
-      };
-      try {
-        let res;
-        try {
-          res = await gmPostJson(`${DOJO_URL}/api/majsoul_import_job`, payload);
-        } catch (err) {
-          // If cached paipu_id expired after server restart, retry once with full content_b64
-          if (payload.paipu_id) {
-            payload.paipu_id = null;
-            payload.content_b64 = utf8ToBase64(JSON.stringify(rep));
-            res = await gmPostJson(`${DOJO_URL}/api/majsoul_import_job`, payload);
-          } else {
-            throw err;
-          }
-        }
-        if (res && res.url) {
-          window.open(res.url, '_blank');
-          showToast(mode === 'mistakes' ? `已导入 ${items.length} 道错题至魂天道场` : '已在魂天道场打开该局面');
-        }
-      } catch (e) {
-        console.error('[konten-dojo] sendToDojo failed:', e);
-        showToast('导入失败，请确认本地魂天道场已启动', true);
-      }
-    };
-    uiRefs.sendToDojo = sendToDojo;
-
-    const sendAllMistakesToDojo = (rep, scoreData) => {
-      if (!rep || !scoreData) return;
-      const seatData = getPovSeatData(rep, scoreData);
-      const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
-      const items = [];
-      for (const r of rounds) {
-        for (const b of (r.bad_moves || [])) {
-          if (typeof b.ev_idx === 'number') {
-            items.push({
-              round_idx: typeof b.round_idx === 'number' ? b.round_idx : r.idx,
-              ev_idx: b.ev_idx,
-              label: r.label,
-              turn: b.turn,
-              actual: b.actual_label || b.actual || '',
-              best: b.best_label || b.best || '',
-              q_loss: b.q_loss,
-            });
-          }
-        }
-      }
-      if (!items.length) {
-        showToast('本场没有可导入的恶手记录（若刚更新请刷新或重开本地道场）', true);
-        return;
-      }
-      sendToDojo(rep, scoreData, seatData, 'mistakes', items, 'original');
-    };
-    uiRefs.sendAllMistakesToDojo = sendAllMistakesToDojo;
-
     uiRefs.drawerMistakes.addEventListener('click', () => {
       const uuid = state.activeReviewUuid;
       const rep = uuid ? state.replays.get(uuid) : null;
       const scoreRec = uuid ? state.aiScores.get(uuid) : null;
       sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
     });
-
     uiRefs.drawerExpandAll.addEventListener('click', () => {
       const uuid = state.activeReviewUuid;
       const rep = uuid ? state.replays.get(uuid) : null;
@@ -1919,6 +1982,102 @@
       state.expandedDetailRounds.clear();
       if (!allOpen) badRoundIdxs.forEach((i) => state.expandedDetailRounds.add(i));
       renderReviewDrawer();
+    });
+
+    // Delegated listeners for dynamic lists (zero per-render listener churn)
+    uiRefs.drawerTabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('.d-tab');
+      if (!btn) return;
+      const seat = Number(btn.getAttribute('data-tab-seat'));
+      const uuid = state.activeReviewUuid;
+      const rep = uuid ? state.replays.get(uuid) : null;
+      const scoreRec = uuid ? state.aiScores.get(uuid) : null;
+      const curSeatData = getPovSeatData(rep, scoreRec && scoreRec.data);
+      if (Number.isFinite(seat) && (!curSeatData || seat !== curSeatData.seat)) {
+        state.activeReviewSeat = seat;
+        state.expandedDetailRounds.clear();
+        renderUi();
+      }
+    });
+
+    uiRefs.drawerBody.addEventListener('click', (e) => {
+      const btn = e.target.closest('.bm-btn');
+      if (btn) {
+        e.stopPropagation();
+        const uuid = state.activeReviewUuid;
+        const rep = uuid ? state.replays.get(uuid) : null;
+        const scoreRec = uuid ? state.aiScores.get(uuid) : null;
+        const seatData = getPovSeatData(rep, scoreRec && scoreRec.data);
+        const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
+        const mode = btn.getAttribute('data-bm-act') === 'play' ? 'play' : 'puzzle';
+        const rdIdx = Number(btn.getAttribute('data-rd'));
+        const bi = Number(btn.getAttribute('data-bi'));
+        const rd = rounds.find((x) => x.idx === rdIdx);
+        const b = rd && rd.bad_moves ? rd.bad_moves[bi] : null;
+        if (!b || typeof b.ev_idx !== 'number') return;
+        sendToDojo(rep, scoreRec && scoreRec.data, seatData, mode, [{
+          round_idx: typeof b.round_idx === 'number' ? b.round_idx : rd.idx,
+          ev_idx: b.ev_idx,
+          label: rd.label,
+          turn: b.turn,
+          actual: b.actual_label || b.actual || '',
+          best: b.best_label || b.best || '',
+          q_loss: b.q_loss,
+        }], 'original');
+        return;
+      }
+      const row = e.target.closest('.rd-row.clickable');
+      if (row) {
+        const idx = Number(row.getAttribute('data-rd'));
+        if (state.expandedDetailRounds.has(idx)) state.expandedDetailRounds.delete(idx);
+        else state.expandedDetailRounds.add(idx);
+        renderReviewDrawer();
+      }
+    });
+
+    uiRefs.replayList.addEventListener('change', (e) => {
+      const selEl = e.target.closest('[data-act="switch-rep"]');
+      if (!selEl) return;
+      state.activeReplayUuid = selEl.value;
+      if (state.activeReviewUuid) {
+        state.activeReviewUuid = selEl.value;
+        state.activeReviewSeat = null;
+        state.expandedDetailRounds.clear();
+      }
+      renderUi();
+    });
+
+    uiRefs.replayList.addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-seat]');
+      if (!tr || !state.activeReplayUuid) return;
+      const seat = Number(tr.getAttribute('data-seat'));
+      if (Number.isFinite(seat)) toggleDetailReview(state.activeReplayUuid, seat);
+    });
+
+    uiRefs.footer.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn || btn.disabled) return;
+      const act = btn.getAttribute('data-act');
+      const rep = state.activeReplayUuid ? state.replays.get(state.activeReplayUuid) : null;
+      const scoreRec = rep ? state.aiScores.get(rep.uuid) : null;
+      if (act === 'json' && rep) {
+        const fname = replayFileName(rep);
+        downloadBlob(fname, JSON.stringify(rep, null, 2));
+        showToast(`已导出 ${fname}`);
+      } else if (act === 'clear') {
+        state.replays.clear();
+        state.aiScores.clear();
+        state.activeReplayUuid = null;
+        state.activeReviewUuid = null;
+        state.activeReviewSeat = null;
+        state.expandedDetailRounds.clear();
+        renderUi();
+        showToast('已清空缓存');
+      } else if (act === 'mistakes' && rep) {
+        sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
+      } else if (act === 'detail' && rep) {
+        toggleDetailReview(rep.uuid);
+      }
     });
 
     // Drag header to reposition (persisted in localStorage; double-click header to reset)
@@ -1957,75 +2116,12 @@
       clearPanelPos();
       showToast('面板已复位至右上角');
     });
-
-    // 8-direction border & corner resizing for both shell and drawer
-    function attachEdgeResizer(el, opts) {
-      let resizing = false, dir = '', sx = 0, sy = 0, sw = 0, sh = 0, origRight = 14, origTop = 14;
-      el.querySelectorAll('.rz').forEach((handle) => {
-        handle.addEventListener('mousedown', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          resizing = true;
-          dir = handle.getAttribute('data-dir') || '';
-          const rect = el.getBoundingClientRect();
-          const hRect = host.getBoundingClientRect();
-          sx = e.clientX; sy = e.clientY;
-          sw = rect.width; sh = rect.height;
-          origRight = window.innerWidth - hRect.right;
-          origTop = hRect.top;
-          document.body.style.userSelect = 'none';
-        });
-      });
-      window.addEventListener('mousemove', (e) => {
-        if (!resizing) return;
-        const dx = e.clientX - sx;
-        const dy = e.clientY - sy;
-        const maxW = Math.max(opts.minW, window.innerWidth - 24);
-        const maxH = Math.max(opts.minH, window.innerHeight - 24);
-
-        if (dir.includes('w')) {
-          const nw = Math.max(opts.minW, Math.min(maxW, sw - dx));
-          el.style.width = `${Math.round(nw)}px`;
-        }
-        if (dir.includes('e')) {
-          const nw = Math.max(opts.minW, Math.min(maxW, sw + dx));
-          el.style.width = `${Math.round(nw)}px`;
-          if (opts.adjustRightOnEast) {
-            const nr = Math.max(4, Math.min(window.innerWidth - 120, origRight - (nw - sw)));
-            host.style.left = 'auto';
-            host.style.right = `${Math.round(nr)}px`;
-          }
-        }
-        if (dir.includes('s')) {
-          const nh = Math.max(opts.minH, Math.min(maxH, sh + dy));
-          el.style.height = `${Math.round(nh)}px`;
-          el.style.maxHeight = '92vh';
-        }
-        if (dir.includes('n')) {
-          const nh = Math.max(opts.minH, Math.min(maxH, sh - dy));
-          const nt = Math.max(4, Math.min(window.innerHeight - 60, origTop - (nh - sh)));
-          el.style.height = `${Math.round(nh)}px`;
-          el.style.maxHeight = '92vh';
-          host.style.top = `${Math.round(nt)}px`;
-        }
-      });
-      window.addEventListener('mouseup', () => {
-        if (!resizing) return;
-        resizing = false;
-        document.body.style.userSelect = '';
-      });
-    }
-
-    attachEdgeResizer(uiRefs.shell, { minW: 372, minH: 220, adjustRightOnEast: true });
-
-    // Clicking anywhere on collapsed pill header opens it immediately
     uiRefs.drag.addEventListener('click', (e) => {
       if (moved || e.target.closest('button')) return;
       if (!state.uiExpanded) toggleExpand();
     });
 
-    uiRefs.showToast = showToast;
-    renderUi();
+    attachEdgeResizer(host, uiRefs.shell, { minW: 372, minH: 220, adjustRightOnEast: true });
   }
 
   function renderScoreTable(rep, scoreRec) {
@@ -2149,7 +2245,7 @@
     const selfSeat = resolveSelfSeat(rep, scoreRec.data);
     uiRefs.drawerSub.textContent = `· ${seatData.name}${seatData.seat === selfSeat ? ' (我)' : ''}`;
 
-    // Render 4-player quick switcher tabs
+    // Render 4-player quick switcher tabs (click handled via delegation in bindPanelEvents)
     uiRefs.drawerTabs.className = 'drawer-tabs show';
     uiRefs.drawerTabs.innerHTML = scoreRec.data.seats.map((s) => {
       const active = s.seat === seatData.seat ? 'active' : '';
@@ -2157,16 +2253,6 @@
       const meMark = s.seat === selfSeat ? '·我' : '';
       return `<button class="d-tab ${active}" data-tab-seat="${s.seat}" title="切换到 ${escHtml(String(s.name || `席${s.seat}`))} 的详细复盘"><span class="d-tab-rk">${s.rank}位</span><span class="d-tab-nm">${label}${meMark}</span></button>`;
     }).join('');
-    uiRefs.drawerTabs.querySelectorAll('.d-tab').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const seat = Number(btn.getAttribute('data-tab-seat'));
-        if (Number.isFinite(seat) && seat !== seatData.seat) {
-          state.activeReviewSeat = seat;
-          state.expandedDetailRounds.clear();
-          renderUi();
-        }
-      });
-    });
     const badRoundIdxs = rounds.filter((r) => r.bad_moves && r.bad_moves.length > 0).map((r) => r.idx);
     const totalImportableBads = rounds.reduce((acc, r) => acc + (r.bad_moves || []).filter((b) => typeof b.ev_idx === 'number').length, 0);
     const allOpen = badRoundIdxs.length > 0 && badRoundIdxs.every((i) => state.expandedDetailRounds.has(i));
@@ -2247,36 +2333,6 @@
       </div>
       ${itemsHtml}
     `;
-
-    uiRefs.drawerBody.querySelectorAll('.rd-row.clickable').forEach((row) => {
-      row.addEventListener('click', () => {
-        const idx = Number(row.getAttribute('data-rd'));
-        if (state.expandedDetailRounds.has(idx)) state.expandedDetailRounds.delete(idx);
-        else state.expandedDetailRounds.add(idx);
-        renderReviewDrawer();
-      });
-    });
-
-    uiRefs.drawerBody.querySelectorAll('.bm-btn').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const mode = btn.getAttribute('data-bm-act') === 'play' ? 'play' : 'puzzle';
-        const rdIdx = Number(btn.getAttribute('data-rd'));
-        const bi = Number(btn.getAttribute('data-bi'));
-        const rd = rounds.find((x) => x.idx === rdIdx);
-        const b = rd && rd.bad_moves ? rd.bad_moves[bi] : null;
-        if (!b || typeof b.ev_idx !== 'number') return;
-        uiRefs.sendToDojo(rep, scoreRec && scoreRec.data, seatData, mode, [{
-          round_idx: typeof b.round_idx === 'number' ? b.round_idx : rd.idx,
-          ev_idx: b.ev_idx,
-          label: rd.label,
-          turn: b.turn,
-          actual: b.actual_label || b.actual || '',
-          best: b.best_label || b.best || '',
-          q_loss: b.q_loss,
-        }], 'original');
-      });
-    });
   }
 
   function renderUi() {
@@ -2351,25 +2407,6 @@
       </div>
     `;
 
-    const selEl = card.querySelector('[data-act="switch-rep"]');
-    if (selEl) {
-      selEl.addEventListener('change', () => {
-        state.activeReplayUuid = selEl.value;
-        if (state.activeReviewUuid) {
-          state.activeReviewUuid = selEl.value;
-          state.activeReviewSeat = null;
-          state.expandedDetailRounds.clear();
-        }
-        renderUi();
-      });
-    }
-    card.querySelectorAll('tr[data-seat]').forEach((tr) => {
-      tr.addEventListener('click', () => {
-        const seat = Number(tr.getAttribute('data-seat'));
-        if (Number.isFinite(seat)) toggleDetailReview(rep.uuid, seat);
-      });
-    });
-
     if (footerEl) {
       footerEl.className = 'shell-footer show';
       footerEl.innerHTML = `
@@ -2379,30 +2416,6 @@
         ${povBadCnt > 0 ? `<button class="btn gold" data-act="mistakes" title="一键将本场恶手导入魂天道场何切连刷">错题(${povBadCnt})</button>` : ''}
         <button class="btn primary" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
       `;
-      footerEl.querySelector('[data-act="json"]').addEventListener('click', () => {
-        const fname = replayFileName(rep);
-        downloadBlob(fname, JSON.stringify(rep, null, 2));
-        uiRefs.showToast(`已导出 ${fname}`);
-      });
-      footerEl.querySelector('[data-act="clear"]').addEventListener('click', () => {
-        state.replays.clear();
-        state.aiScores.clear();
-        state.activeReplayUuid = null;
-        state.activeReviewUuid = null;
-        state.activeReviewSeat = null;
-        state.expandedDetailRounds.clear();
-        renderUi();
-        uiRefs.showToast('已清空缓存');
-      });
-      const mkBtn = footerEl.querySelector('[data-act="mistakes"]');
-      if (mkBtn) {
-        mkBtn.addEventListener('click', () => {
-          if (uiRefs.sendAllMistakesToDojo) uiRefs.sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
-        });
-      }
-      footerEl.querySelector('[data-act="detail"]').addEventListener('click', () => {
-        toggleDetailReview(rep.uuid);
-      });
     }
 
     container.appendChild(card);
