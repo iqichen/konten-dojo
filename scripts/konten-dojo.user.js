@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      2.8
+// @version      2.9
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -25,20 +25,25 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '2.8';
+  const VERSION = '2.9';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
   const STORAGE_ACC_KEY = 'kd_self_account_id';
   const STORAGE_NICK_KEY = 'kd_self_nickname';
-  const STORAGE_GHOST_KEY = 'kd_ghost_mode';
+  const STORAGE_OPACITY_KEY = 'kd_panel_opacity';
   const STORAGE_POS_KEY = 'kd_panel_pos';
 
-  function loadGhostMode() {
-    try { return localStorage.getItem(STORAGE_GHOST_KEY) === '1'; } catch { return false; }
+  function loadPanelOpacity() {
+    try {
+      const raw = localStorage.getItem(STORAGE_OPACITY_KEY);
+      if (raw === null) return 90;
+      const v = parseInt(raw, 10);
+      return Number.isFinite(v) ? Math.max(25, Math.min(100, v)) : 90;
+    } catch { return 90; }
   }
-  function saveGhostMode(on) {
-    try { localStorage.setItem(STORAGE_GHOST_KEY, on ? '1' : '0'); } catch {}
+  function savePanelOpacity(pct) {
+    try { localStorage.setItem(STORAGE_OPACITY_KEY, String(pct)); } catch {}
   }
   function loadPanelPos() {
     try {
@@ -1095,43 +1100,56 @@
           box-shadow: 0 8px 24px rgba(0,0,0,0.65), 0 0 0 1px rgba(245, 197, 66, 0.55);
         }
         .shell.expanded {
-          width: 424px; height: 418px;
-          min-width: 372px; min-height: 220px; max-width: 92vw; max-height: 92vh;
+          width: 432px; height: auto;
+          min-width: 380px; min-height: 200px; max-width: 92vw; max-height: 84vh;
+          opacity: var(--kd-opacity, 1);
         }
         .shell.expanded.in-review {
-          height: min(620px, 84vh);
-        }
-        .shell.expanded.ghost-mode {
-          opacity: 0.22;
-        }
-        .shell.expanded.ghost-mode:hover,
-        .shell.expanded.ghost-mode:focus-within {
-          opacity: 1;
+          height: auto;
+          max-height: 78vh;
         }
         .shell.collapsed .rz,
-        .shell.collapsed .drawer { display: none !important; }
+        .shell.collapsed .drawer,
+        .shell.collapsed .shell-footer { display: none !important; }
         .shell.in-review .url-bar,
-        .shell.in-review .body { display: none !important; }
-        .hdr-btn.ghost-toggle {
-          background: rgba(255, 255, 255, 0.06);
-          border-color: rgba(148, 163, 184, 0.28);
-          color: #9fb8af;
+        .shell.in-review .body,
+        .shell.in-review .shell-footer { display: none !important; }
+        .shell-footer {
+          display: none; align-items: center; gap: 6px;
+          padding: 7px 10px; flex-shrink: 0;
+          background: rgba(6, 18, 14, 0.84);
+          border-top: 1px solid rgba(255,255,255,0.09);
         }
-        .hdr-btn.ghost-toggle:hover { color: #eef5f2; border-color: rgba(245, 197, 66, 0.5); }
-        .hdr-btn.ghost-toggle.active {
-          background: rgba(245, 197, 66, 0.2);
-          border-color: rgba(245, 197, 66, 0.65);
-          color: #fde68a;
+        .shell-footer.show { display: flex; }
+        .footer-spacer { flex: 1; min-width: 8px; }
+        .op-ctrl {
+          position: relative;
+          width: 164px; height: 12px;
+          flex: 0 1 164px; min-width: 72px;
+          border-radius: 999px;
+          background: rgba(6, 20, 15, 0.82);
+          border: 1px solid rgba(148, 163, 184, 0.26);
+          box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+          overflow: hidden;
+          cursor: ew-resize;
+          transition: border-color 0.14s ease;
+        }
+        .op-ctrl:hover { border-color: rgba(245, 197, 66, 0.52); }
+        .op-fill {
+          height: 100%; width: 90%;
+          border-radius: 999px;
+          background: linear-gradient(90deg, rgba(52, 211, 153, 0.55), rgba(245, 197, 66, 0.78));
+          pointer-events: none;
         }
         .hdr-btn.back-btn {
-          background: rgba(30, 52, 44, 0.85);
-          border-color: rgba(148, 163, 184, 0.35);
-          color: #e2f2ec;
+          background: rgba(20, 44, 36, 0.82);
+          border-color: rgba(148, 163, 184, 0.26);
+          color: #cfe3dc;
           padding: 2px 8px;
         }
         .hdr-btn.back-btn:hover {
-          background: rgba(42, 74, 62, 0.95);
-          border-color: #f5c542;
+          background: rgba(34, 66, 54, 0.95);
+          border-color: rgba(245, 197, 66, 0.55);
           color: #fde68a;
         }
         .shell.collapsed .hdr {
@@ -1144,6 +1162,7 @@
         .shell.collapsed .hdr-ver,
         .shell.collapsed .hdr-cnt,
         .shell.collapsed .hdr-spacer,
+        .shell.collapsed .op-ctrl,
         .shell.collapsed .hdr-btn { display: none !important; }
         .shell.collapsed .dot {
           position: absolute; bottom: 3px; right: 3px;
@@ -1303,10 +1322,10 @@
         .bm-btn.play { border-color: rgba(52,211,153,0.42); color: #a7f3d0; }
         .bm-btn.play:hover { background: rgba(22,101,52,0.55); }
         .hdr-btn.mistake {
-          border-color: rgba(245,197,66,0.48); color: #fde68a;
-          background: rgba(180,83,9,0.28);
+          border-color: rgba(245, 197, 66, 0.52); color: #fde68a;
+          background: rgba(245, 197, 66, 0.13);
         }
-        .hdr-btn.mistake:hover { background: rgba(180,83,9,0.55); }
+        .hdr-btn.mistake:hover { background: rgba(245, 197, 66, 0.25); border-color: #fde047; }
         .bm-turn { color: #8fb8aa; font-weight: 700; width: 38px; flex-shrink: 0; }
         .bm-act { display: inline-flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
         .bm-arrow { color: #64748b; font-weight: 700; }
@@ -1370,14 +1389,23 @@
         }
         .hdr-btn:hover { color: #fff; border-color: #60a5fa; background: rgba(42, 74, 62, 0.95); }
         .hdr-btn.ghost {
-          background: transparent; border-color: rgba(148,163,184,0.22); color: #9fbdb2;
+          background: rgba(20, 44, 36, 0.72); border-color: rgba(148,163,184,0.24); color: #9ec0b3;
         }
-        .hdr-btn.ghost:hover { color: #fff; border-color: rgba(148,163,184,0.5); background: rgba(255,255,255,0.08); }
-        .hdr-btn.toggle {
-          border-color: rgba(245, 197, 66, 0.42); color: #fde68a;
-          background: rgba(245, 197, 66, 0.12); padding: 3px 10px;
+        .hdr-btn.ghost:hover { color: #eef5f2; border-color: rgba(245, 197, 66, 0.45); background: rgba(34, 66, 54, 0.9); }
+        .hdr-btn.collapse-icon {
+          width: 28px; height: 28px; padding: 0;
+          display: inline-flex; align-items: center; justify-content: center;
+          background: transparent; border-color: transparent;
+          color: #9ec0b3; border-radius: 7px; flex-shrink: 0;
         }
-        .hdr-btn.toggle:hover { background: rgba(245, 197, 66, 0.24); border-color: #fde047; }
+        .hdr-btn.collapse-icon svg {
+          width: 17px; height: 17px; display: block;
+          transition: transform 0.16s ease;
+        }
+        .hdr-btn.collapse-icon:hover {
+          background: rgba(255, 255, 255, 0.08);
+          border-color: transparent; color: #fde68a;
+        }
 
         .offline-bar {
           display: none; align-items: center; justify-content: space-between; gap: 10px;
@@ -1425,7 +1453,7 @@
         .shell.expanded .toast.show { padding: 6px 12px 2px; max-height: 36px; }
 
         .body {
-          display: none; padding: 10px 12px 14px; overflow-y: auto; flex: 1;
+          display: none; padding: 8px 10px 10px; overflow-y: auto; flex: 1 1 auto; min-height: 0;
           flex-direction: column; gap: 10px;
         }
         .shell.expanded .body { display: flex; }
@@ -1449,30 +1477,32 @@
         .card-head:hover { background: rgba(16, 46, 36, 0.65); }
         .card-room { font-weight: 700; font-size: 13px; color: #f8fafc; }
         .card-time { font-size: 11.5px; color: #8fb8aa; font-variant-numeric: tabular-nums; }
-        .card-body { padding: 9px 12px; }
+        .card-body { padding: 8px 10px; }
 
         .ai-msg { font-size: 12.5px; color: #9ec4b6; padding: 6px 2px; }
         .ai-msg.err { color: #fca5a5; }
 
         .ai-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
         .ai-tbl th {
-          font-size: 11.5px; font-weight: 600; color: #8fb8aa; text-align: left;
-          padding: 0 6px 6px; border-bottom: 1px solid rgba(255,255,255,0.12);
+          font-size: 11px; font-weight: 600; color: #8fb8aa; text-align: left;
+          padding: 0 4px 6px; border-bottom: 1px solid rgba(255,255,255,0.12);
+          white-space: nowrap;
         }
         .ai-tbl th.num, .ai-tbl td.num { text-align: center; }
         .ai-tbl td {
-          padding: 6px 6px; border-bottom: 1px solid rgba(255,255,255,0.07);
+          padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,0.07);
           vertical-align: middle;
         }
         .ai-tbl tr:last-child td { border-bottom: none; }
-        .ai-tbl tr.r1 td:first-child { border-left: 3px solid #facc15; padding-left: 7px; }
-        .ai-tbl tr.r4 td:first-child { border-left: 3px solid #f87171; padding-left: 7px; }
+        .ai-tbl tr.r1 td:first-child { border-left: 3px solid #facc15; padding-left: 6px; }
+        .ai-tbl tr.r4 td:first-child { border-left: 3px solid #f87171; padding-left: 6px; }
         .ai-tbl tr.clickable { cursor: pointer; transition: background 0.12s; }
         .ai-tbl tr.clickable:hover { background: rgba(56, 189, 248, 0.09); }
         .ai-tbl tr.viewing { background: rgba(245, 197, 66, 0.12); box-shadow: inset -2px 0 0 rgba(245, 197, 66, 0.72); }
         .ai-tbl tr.viewing:hover { background: rgba(245, 197, 66, 0.16); }
 
-        .p-name { font-size: 13px; font-weight: 700; color: #f8fafc; display: flex; align-items: center; gap: 5px; }
+        .p-name { font-size: 12.5px; font-weight: 700; color: #f8fafc; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+        .p-name-txt { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
         .me-tag {
           font-size: 10px; font-weight: 800; padding: 0 4px; line-height: 15px;
           border-radius: 4px; background: rgba(245, 197, 66, 0.2);
@@ -1490,7 +1520,7 @@
         }
         .rk-pill.r1 { background: rgba(250, 204, 21, 0.22); color: #fde047; }
         .rk-pill.r4 { background: rgba(248, 113, 113, 0.22); color: #fca5a5; }
-        .p-pts { font-size: 11.5px; color: #94a3b8; margin-top: 2px; padding-left: 24px; }
+        .p-pts { font-size: 11.5px; color: #94a3b8; margin-top: 2px; padding-left: 23px; white-space: nowrap; }
 
         .big-num { font-size: 15px; font-weight: 800; line-height: 1.15; }
         .sub-meta { font-size: 11px; color: #94a3b8; margin-top: 2px; white-space: nowrap; }
@@ -1501,8 +1531,9 @@
         .mb-tag.pos { background: rgba(22, 101, 52, 0.65); color: #86efac; }
         .mb-tag.neg { background: rgba(153, 27, 27, 0.65); color: #fecaca; }
 
-        .wl-win { color: #4ade80; font-weight: 700; font-size: 12.5px; }
-        .wl-lose { color: #fca5a5; font-weight: 700; font-size: 12.5px; }
+        .wl-win { color: #4ade80; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+        .wl-lose { color: #fca5a5; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+        .ai-tbl td.num { white-space: nowrap; }
 
         .rep-select {
           width: 100%; height: 28px; padding: 0 8px;
@@ -1512,23 +1543,35 @@
         }
         .rep-select:hover, .rep-select:focus { border-color: #f5c542; }
         .rep-select option { background: #0b241c; color: #eef5f2; }
-        .card-actions {
-          display: flex; align-items: center; gap: 6px;
-          margin-top: 8px; padding-top: 8px;
-          border-top: 1px solid rgba(255,255,255,0.08);
-        }
         .btn {
-          flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-          border: 1px solid rgba(148,163,184,0.28); background: rgba(30, 52, 44, 0.85);
-          color: #eef5f2; border-radius: 7px; padding: 6px 6px; font-size: 12px; font-weight: 700;
-          cursor: pointer; transition: all 0.12s; white-space: nowrap; min-width: 0;
+          display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+          border: 1px solid rgba(148,163,184,0.26); background: rgba(24, 46, 38, 0.85);
+          color: #dcebe5; border-radius: 7px; padding: 5px 11px; font-size: 12px; font-weight: 700;
+          cursor: pointer; transition: all 0.12s; white-space: nowrap; flex-shrink: 0;
         }
-        .btn:hover:not(:disabled) { background: rgba(42, 74, 62, 0.95); border-color: #60a5fa; }
-        .btn.danger { background: rgba(153, 27, 27, 0.28); border-color: rgba(248, 113, 113, 0.42); color: #fecaca; }
-        .btn.danger:hover:not(:disabled) { background: rgba(185, 28, 28, 0.55); border-color: #f87171; color: #fff; }
-        .btn.gold { background: rgba(146, 64, 14, 0.65); border-color: rgba(245, 197, 66, 0.62); color: #fef3c7; }
-        .btn.gold:hover:not(:disabled) { background: rgba(180, 83, 9, 0.88); border-color: #fde047; }
-        .btn.active { background: rgba(30, 122, 86, 0.48); border-color: #34d399; color: #d1fae5; }
+        .btn:hover:not(:disabled) { background: rgba(36, 68, 56, 0.95); border-color: rgba(245, 197, 66, 0.45); color: #fff; }
+        .btn.link {
+          border-color: transparent; background: transparent;
+          color: #7ea396; padding: 5px 8px; font-weight: 600;
+        }
+        .btn.link:hover:not(:disabled) {
+          background: rgba(255, 255, 255, 0.06); border-color: transparent; color: #dcebe5;
+        }
+        .btn.link.danger-hover:hover:not(:disabled) {
+          background: rgba(185, 28, 28, 0.22); color: #fca5a5;
+        }
+        .btn.gold {
+          background: rgba(245, 197, 66, 0.13); border-color: rgba(245, 197, 66, 0.52); color: #fde68a;
+        }
+        .btn.gold:hover:not(:disabled) { background: rgba(245, 197, 66, 0.25); border-color: #fde047; color: #fef9c3; }
+        .btn.primary {
+          background: linear-gradient(135deg, rgba(22, 130, 88, 0.92), rgba(15, 95, 65, 0.96));
+          border-color: rgba(52, 211, 153, 0.56); color: #ecfdf5; padding: 5px 13px;
+        }
+        .btn.primary:hover:not(:disabled) {
+          background: linear-gradient(135deg, rgba(26, 150, 102, 0.98), rgba(18, 112, 76, 0.98));
+          border-color: #6ee7b7; color: #fff;
+        }
         .btn:disabled { opacity: 0.45; cursor: not-allowed; }
       </style>
 
@@ -1564,8 +1607,14 @@
             <span class="hdr-ver">v${VERSION}</span>
             <span class="hdr-cnt" id="qh-cnt"></span>
             <span class="hdr-spacer"></span>
-            <button class="hdr-btn ghost-toggle" id="qh-ghost" title="开启后鼠标移出面板自动半透明，不挡牌桌">透视</button>
-            <button class="hdr-btn toggle" id="qh-toggle" title="收起为迷你图标">收起 ▴</button>
+            <div class="op-ctrl" id="qh-op-ctrl" title="拖动或滚轮调节面板透明度 (25%–100%)">
+              <div class="op-fill" id="qh-op-fill"></div>
+            </div>
+            <button class="hdr-btn collapse-icon" id="qh-toggle" title="收起为迷你图标">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="18 15 12 9 6 15"></polyline>
+              </svg>
+            </button>
           </div>
           <span class="mini-badge" id="qh-mini-badge"></span>
           <div class="offline-bar" id="qh-offline-bar">
@@ -1578,6 +1627,7 @@
           </div>
           <div class="toast" id="qh-toast"></div>
           <div class="body" id="qh-replay-list"></div>
+          <div class="shell-footer" id="qh-footer"></div>
           <div class="drawer" id="qh-drawer">
             <div class="drawer-hdr">
               <button class="hdr-btn back-btn" id="qh-drawer-close" title="返回四家总览">← 总览</button>
@@ -1609,7 +1659,8 @@
       dot: $('qh-dot'),
       cnt: $('qh-cnt'),
       drag: $('qh-drag'),
-      ghostBtn: $('qh-ghost'),
+      opCtrl: $('qh-op-ctrl'),
+      opFill: $('qh-op-fill'),
       toggle: $('qh-toggle'),
       miniBadge: $('qh-mini-badge'),
       offlineBar: $('qh-offline-bar'),
@@ -1618,6 +1669,7 @@
       urlBtn: $('qh-url-btn'),
       toast: $('qh-toast'),
       replayList: $('qh-replay-list'),
+      footer: $('qh-footer'),
     };
 
     const showToast = (msg, isErr = false) => {
@@ -1662,7 +1714,18 @@
       } catch {}
     }
 
-    state.ghostMode = loadGhostMode();
+    state.panelOpacity = loadPanelOpacity();
+    const applyOpacity = (pct) => {
+      const clamped = Math.round(Math.max(25, Math.min(100, Number(pct) || 100)));
+      state.panelOpacity = clamped;
+      uiRefs.shell.style.setProperty('--kd-opacity', String(clamped / 100));
+      if (uiRefs.opFill) {
+        uiRefs.opFill.style.width = `${clamped}%`;
+      }
+      if (uiRefs.opCtrl) uiRefs.opCtrl.title = `透明度 ${clamped}%（拖动或滚轮调节）`;
+    };
+    applyOpacity(state.panelOpacity);
+
     const applySavedPos = () => {
       const pos = loadPanelPos();
       if (!pos) return;
@@ -1674,12 +1737,33 @@
     };
     applySavedPos();
 
-    uiRefs.ghostBtn.addEventListener('click', () => {
-      state.ghostMode = !state.ghostMode;
-      saveGhostMode(state.ghostMode);
-      renderUi();
-      showToast(state.ghostMode ? '已开启透视：鼠标移开面板自动半透明' : '已关闭透视模式');
-    });
+    if (uiRefs.opCtrl) {
+      let opDragging = false;
+      const updateFromClientX = (clientX) => {
+        const rect = uiRefs.opCtrl.getBoundingClientRect();
+        if (!rect.width) return;
+        const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        applyOpacity(25 + ratio * 75);
+        savePanelOpacity(state.panelOpacity);
+      };
+      uiRefs.opCtrl.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        opDragging = true;
+        updateFromClientX(e.clientX);
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!opDragging) return;
+        updateFromClientX(e.clientX);
+      });
+      window.addEventListener('mouseup', () => { opDragging = false; });
+      uiRefs.opCtrl.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 5 : -5;
+        applyOpacity(state.panelOpacity + delta);
+        savePanelOpacity(state.panelOpacity);
+      }, { passive: false });
+    }
     uiRefs.toggle.addEventListener('click', toggleExpand);
     uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
     const importUrlFromPanel = async () => {
@@ -1840,7 +1924,7 @@
     // Drag header to reposition (persisted in localStorage; double-click header to reset)
     let dragging = false, moved = false, startX = 0, startY = 0, origRight = 14, origTop = 14, lastRight = 14, lastTop = 14;
     uiRefs.drag.addEventListener('mousedown', (e) => {
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button, input, .op-ctrl')) return;
       dragging = true;
       moved = false;
       const rect = host.getBoundingClientRect();
@@ -1866,7 +1950,7 @@
       dragging = false;
     });
     uiRefs.drag.addEventListener('dblclick', (e) => {
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button, input, .op-ctrl')) return;
       host.style.left = 'auto';
       host.style.right = '14px';
       host.style.top = '14px';
@@ -1965,7 +2049,7 @@
           : '';
         return `<tr class="${rCls} clickable ${vCls}" data-seat="${s.seat}" title="点击查看 ${escHtml(String(s.name || `席${s.seat}`))} 的详细复盘">
           <td>
-            <div class="p-name"><span class="rk-pill ${rCls}">${s.rank}</span><span>${escHtml(String(s.name || `席${s.seat}`).slice(0, 8))}</span>${meHtml}</div>
+            <div class="p-name"><span class="rk-pill ${rCls}">${s.rank}</span><span class="p-name-txt">${escHtml(String(s.name || `席${s.seat}`))}</span>${meHtml}</div>
             <div class="p-pts">${fmtPts(s.score)} 点</div>
           </td>
           <td class="num">
@@ -2208,21 +2292,21 @@
       'shell',
       state.uiExpanded ? 'expanded' : 'collapsed',
       inReview ? 'in-review' : '',
-      state.ghostMode ? 'ghost-mode' : '',
     ].filter(Boolean).join(' ');
-    if (uiRefs.ghostBtn) {
-      uiRefs.ghostBtn.className = state.ghostMode ? 'hdr-btn ghost-toggle active' : 'hdr-btn ghost-toggle';
-      uiRefs.ghostBtn.textContent = state.ghostMode ? '透视中' : '透视';
-    }
     uiRefs.drag.title = state.uiExpanded
       ? '拖拽移动位置 · 双击复位至右上角 · 边缘可缩放'
       : '点击展开「魂天道场」· 可拖拽移动';
-    uiRefs.toggle.textContent = state.uiExpanded ? '收起 ▴' : '展开 ▾';
+    uiRefs.toggle.title = state.uiExpanded ? '收起为迷你图标' : '展开面板';
     uiRefs.offlineBar.className = state.dojoOffline ? 'offline-bar show' : 'offline-bar';
     renderReviewDrawer();
 
     const container = uiRefs.replayList;
+    const footerEl = uiRefs.footer;
     container.innerHTML = '';
+    if (footerEl) {
+      footerEl.innerHTML = '';
+      footerEl.className = 'shell-footer';
+    }
     const replays = Array.from(state.replays.values()).reverse();
     if (replays.length === 0) {
       state.activeReplayUuid = null;
@@ -2264,12 +2348,6 @@
       ${headHtml}
       <div class="card-body">
         ${renderScoreTable(rep, scoreRec)}
-        <div class="card-actions">
-          <button class="btn" data-act="json" title="导出当前牌谱 JSON">导出牌谱</button>
-          <button class="btn danger" data-act="clear" title="清空所有已捕获牌谱缓存">清空记录</button>
-          ${povBadCnt > 0 ? `<button class="btn gold" data-act="mistakes" title="一键将本场恶手导入魂天道场何切连刷">错题(${povBadCnt})</button>` : ''}
-          <button class="btn ${isReviewOpen ? 'active' : ''}" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
-        </div>
       </div>
     `;
 
@@ -2291,30 +2369,41 @@
         if (Number.isFinite(seat)) toggleDetailReview(rep.uuid, seat);
       });
     });
-    card.querySelector('[data-act="json"]').addEventListener('click', () => {
-      const fname = replayFileName(rep);
-      downloadBlob(fname, JSON.stringify(rep, null, 2));
-      uiRefs.showToast(`已导出 ${fname}`);
-    });
-    card.querySelector('[data-act="clear"]').addEventListener('click', () => {
-      state.replays.clear();
-      state.aiScores.clear();
-      state.activeReplayUuid = null;
-      state.activeReviewUuid = null;
-      state.activeReviewSeat = null;
-      state.expandedDetailRounds.clear();
-      renderUi();
-      uiRefs.showToast('已清空缓存');
-    });
-    const mkBtn = card.querySelector('[data-act="mistakes"]');
-    if (mkBtn) {
-      mkBtn.addEventListener('click', () => {
-        if (uiRefs.sendAllMistakesToDojo) uiRefs.sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
+
+    if (footerEl) {
+      footerEl.className = 'shell-footer show';
+      footerEl.innerHTML = `
+        <button class="btn link" data-act="json" title="导出当前牌谱 JSON">导出</button>
+        <button class="btn link danger-hover" data-act="clear" title="清空所有已捕获牌谱缓存">清空</button>
+        <span class="footer-spacer"></span>
+        ${povBadCnt > 0 ? `<button class="btn gold" data-act="mistakes" title="一键将本场恶手导入魂天道场何切连刷">错题(${povBadCnt})</button>` : ''}
+        <button class="btn primary" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
+      `;
+      footerEl.querySelector('[data-act="json"]').addEventListener('click', () => {
+        const fname = replayFileName(rep);
+        downloadBlob(fname, JSON.stringify(rep, null, 2));
+        uiRefs.showToast(`已导出 ${fname}`);
+      });
+      footerEl.querySelector('[data-act="clear"]').addEventListener('click', () => {
+        state.replays.clear();
+        state.aiScores.clear();
+        state.activeReplayUuid = null;
+        state.activeReviewUuid = null;
+        state.activeReviewSeat = null;
+        state.expandedDetailRounds.clear();
+        renderUi();
+        uiRefs.showToast('已清空缓存');
+      });
+      const mkBtn = footerEl.querySelector('[data-act="mistakes"]');
+      if (mkBtn) {
+        mkBtn.addEventListener('click', () => {
+          if (uiRefs.sendAllMistakesToDojo) uiRefs.sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
+        });
+      }
+      footerEl.querySelector('[data-act="detail"]').addEventListener('click', () => {
+        toggleDetailReview(rep.uuid);
       });
     }
-    card.querySelector('[data-act="detail"]').addEventListener('click', () => {
-      toggleDetailReview(rep.uuid);
-    });
 
     container.appendChild(card);
   }
