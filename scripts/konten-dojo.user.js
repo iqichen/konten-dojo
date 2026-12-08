@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      3.0
+// @version      3.1
 // @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -25,7 +25,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '3.0';
+  const VERSION = '3.1';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
 
@@ -1615,6 +1615,7 @@
           padding: 1px 5px; border-radius: 4px; margin-top: 2px; white-space: nowrap;
         }
         .mb-tag.pos { background: rgba(22, 101, 52, 0.65); color: #86efac; }
+        .mb-tag.neu { background: rgba(51, 65, 85, 0.72); color: #cbd5e1; }
         .mb-tag.neg { background: rgba(153, 27, 27, 0.65); color: #fecaca; }
 
         .wl-win { color: #4ade80; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
@@ -2140,8 +2141,14 @@
         const rCls = s.rank === 1 ? 'r1' : (s.rank === 4 ? 'r4' : '');
         const vCls = s.seat === viewingSeat ? 'viewing' : '';
         const meHtml = s.seat === selfSeat ? `<span class="me-tag">我</span>` : '';
-        const mbHtml = s.macro_bonus
-          ? `<div class="mb-tag ${s.macro_bonus > 0 ? 'pos' : 'neg'}">${escHtml(s.macro_tag)}${s.macro_bonus > 0 ? '+' : ''}${s.macro_bonus}</div>`
+        const POS_TAGS = new Set(['逆天改命', '绝境连对', '艰难避四', '稳扎稳打', '势如破竹', '顺风夺魁']);
+        const NEG_TAGS = new Set(['遗憾吃四', '得势未收']);
+        const mbCls = s.macro_bonus > 0 || POS_TAGS.has(s.macro_tag)
+          ? 'pos'
+          : (s.macro_bonus < 0 || NEG_TAGS.has(s.macro_tag) ? 'neg' : 'neu');
+        const mbNum = s.macro_bonus ? `${s.macro_bonus > 0 ? '+' : ''}${s.macro_bonus}` : '';
+        const mbHtml = s.macro_tag
+          ? `<div class="mb-tag ${mbCls}">${escHtml(s.macro_tag)}${mbNum}</div>`
           : '';
         return `<tr class="${rCls} clickable ${vCls}" data-seat="${s.seat}" title="点击查看 ${escHtml(String(s.name || `席${s.seat}`))} 的详细复盘">
           <td>

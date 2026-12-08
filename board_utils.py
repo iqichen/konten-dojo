@@ -690,8 +690,28 @@ def aggregate_game_luck(round_lucks: List[int]) -> int:
 
 
 def compute_macro_play_bonus(overall_luck: int, rank: int, final_score: int, deal_ins: int) -> Tuple[int, str]:
-    """Macro adjustment disabled: Mortal-S42 already encodes rank/scores, keeping Skill Score 100% pure."""
-    return 0, ""
+    """Macro narrative tag with zero score distortion (Skill Score stays 100% pure Mortal Q-loss)."""
+    if overall_luck < 60:
+        if rank == 1:
+            return 0, "逆天改命"
+        if rank == 2:
+            return 0, "绝境连对"
+        if rank == 3:
+            return 0, "艰难避四"
+        return 0, "无铳吃四" if deal_ins == 0 else "负重前行"
+    if overall_luck >= 75:
+        if rank == 1:
+            return 0, "势如破竹" if final_score >= 45000 else "顺风夺魁"
+        if rank == 2:
+            return 0, "顺水推舟"
+        return 0, "得势未收"
+    if rank == 1:
+        return 0, "稳扎稳打"
+    if rank == 2:
+        return 0, "守二有度"
+    if rank == 3:
+        return 0, "平稳过关"
+    return 0, "防铳失利" if deal_ins == 0 else "遗憾吃四"
 
 
 def decision_leverage_weight(q_all: Any, mask: Any, num_legal: int) -> float:
