@@ -295,17 +295,17 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
 
 function scoreToRankMeta(displayScore) {
   let title = "雀杰以下", color = "#94a3b8", barBg = "#94a3b8";
-  let nextTitle = "雀杰", baseCut = 0, nextCut = 60, isMax = false;
-  if (displayScore >= 95) {
+  let nextTitle = "雀杰", baseCut = 0, nextCut = 48, isMax = false;
+  if (displayScore >= 94) {
     title = "魂天·极"; color = "#fde047"; barBg = "linear-gradient(90deg,#eab308,#fde047)"; isMax = true;
-  } else if (displayScore >= 80) {
-    title = "魂天"; color = "#fde047"; barBg = "linear-gradient(90deg,#eab308,#fde047)"; nextTitle = "魂天·极"; baseCut = 80; nextCut = 95;
-  } else if (displayScore >= 74) {
-    title = "雀圣"; color = "#f472b6"; barBg = "linear-gradient(90deg,#ec4899,#f472b6)"; nextTitle = "魂天"; baseCut = 74; nextCut = 80;
-  } else if (displayScore >= 68) {
-    title = "雀豪"; color = "#fb923c"; barBg = "linear-gradient(90deg,#ea580c,#fb923c)"; nextTitle = "雀圣"; baseCut = 68; nextCut = 74;
+  } else if (displayScore >= 82) {
+    title = "魂天"; color = "#fde047"; barBg = "linear-gradient(90deg,#eab308,#fde047)"; nextTitle = "魂天·极"; baseCut = 82; nextCut = 94;
+  } else if (displayScore >= 70) {
+    title = "雀圣"; color = "#f472b6"; barBg = "linear-gradient(90deg,#ec4899,#f472b6)"; nextTitle = "魂天"; baseCut = 70; nextCut = 82;
   } else if (displayScore >= 60) {
-    title = "雀杰"; color = "#38bdf8"; barBg = "linear-gradient(90deg,#0284c7,#38bdf8)"; nextTitle = "雀豪"; baseCut = 60; nextCut = 68;
+    title = "雀豪"; color = "#fb923c"; barBg = "linear-gradient(90deg,#ea580c,#fb923c)"; nextTitle = "雀圣"; baseCut = 60; nextCut = 70;
+  } else if (displayScore >= 48) {
+    title = "雀杰"; color = "#38bdf8"; barBg = "linear-gradient(90deg,#0284c7,#38bdf8)"; nextTitle = "雀豪"; baseCut = 48; nextCut = 60;
   }
   const pctInTier = isMax ? 100 : Math.max(4, Math.min(100, Math.round(((displayScore - baseCut) / (nextCut - baseCut)) * 100)));
   const nextGap = isMax ? 0 : Math.max(1, nextCut - displayScore);
