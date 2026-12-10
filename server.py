@@ -59,7 +59,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes, round_label
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.8.3"
+APP_VERSION = "3.8.4"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -106,13 +106,13 @@ class GameSession:
         difficulties: Optional[List[str]] = None,
         auto_riichi_tsumogiri: bool = True,
         seed: Optional[int] = None,
-        human_seat: int = 0,
+        human_seat: Optional[int] = None,
         init_state: Optional[dict] = None,
     ):
         self.lock = threading.Lock()
         self.model = MortalModel.get()
         self.game_mode = game_mode if game_mode in ("4p-red-half", "4p-red-east") else "4p-red-half"
-        self.human_seat = int(human_seat) % 4
+        self.human_seat = (int(human_seat) % 4) if human_seat is not None else random.randint(0, 3)
         diffs = difficulties or ["saint", "saint", "saint"]
         self.difficulties = ["saint"] * 4
         self.names = [""] * 4
