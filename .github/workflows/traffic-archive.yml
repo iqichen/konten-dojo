@@ -2,7 +2,8 @@ name: Daily GitHub Traffic Archive
 
 on:
   schedule:
-    - cron: '15 2 * * *'
+    # 16:00 UTC = 00:00 Beijing Time (UTC+8)
+    - cron: '0 16 * * *'
   workflow_dispatch:
 
 permissions:
@@ -12,19 +13,15 @@ jobs:
   archive-traffic:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main script
+      - name: Checkout main
         uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            scripts/fetch_traffic.py
-          sparse-checkout-cone-mode: false
 
       - name: Fetch traffic into traffic-data branch
         env:
           TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
         run: |
           if [ -z "$TRAFFIC_TOKEN" ]; then
-            echo "::error::Missing secret TRAFFIC_TOKEN (GitHub PAT with repo or Administration:Read permission)"
+            echo "::error::Missing secret TRAFFIC_TOKEN (GitHub PAT with Administration:Read permission)"
             exit 1
           fi
           git config user.name "github-actions[bot]"
