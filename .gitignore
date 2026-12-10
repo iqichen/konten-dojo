@@ -18,6 +18,7 @@ replays/
 难题/
 近7局/
 _tmp*
+traffic/
 *.log
 .DS_Store
 Thumbs.db

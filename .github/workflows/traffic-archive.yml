@@ -1,0 +1,49 @@
+name: Daily GitHub Traffic Archive
+
+on:
+  schedule:
+    - cron: '15 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  archive-traffic:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/fetch_traffic.py
+          sparse-checkout-cone-mode: false
+
+      - name: Fetch traffic into traffic-data branch
+        env:
+          TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+        run: |
+          if [ -z "$TRAFFIC_TOKEN" ]; then
+            echo "::error::Missing secret TRAFFIC_TOKEN (GitHub PAT with repo or Administration:Read permission)"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          cp scripts/fetch_traffic.py /tmp/fetch_traffic.py
+          if git ls-remote --exit-code --heads origin traffic-data >/dev/null 2>&1; then
+            git fetch origin traffic-data
+            git checkout -B traffic-data origin/traffic-data
+          else
+            git checkout --orphan traffic-data
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          python3 /tmp/fetch_traffic.py ./traffic
+          git add traffic/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(traffic): archive $(date -u +%Y-%m-%d)"
+            git push origin traffic-data
+          else
+            echo "No traffic changes to commit."
+          fi
