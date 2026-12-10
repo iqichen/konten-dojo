@@ -27,7 +27,7 @@ async function importPaipuFromUrl() {
     paipuPendingRefreshOnFocus = true;
     window.open(targetUrl, "_blank", "noopener");
     if (input) input.value = "";
-    showToast("已打开雀魂回放，加载后油猴将自动算分并归档至此");
+    showToast("已打开雀魂回放（需在当前浏览器登录一次并关闭无痕模式），加载后自动入库");
     return;
   }
 
