@@ -1421,6 +1421,7 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
             ev_idx=int(it["ev_idx"]),
             pov_seat=int(job["pov_seat"]),
             wall_mode=w_mode,
+            game_mode=("4p-red-east" if "东风" in str(game.get("room", "")) else "4p-red-half"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
