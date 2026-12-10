@@ -1,9 +1,11 @@
-# <img src="logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 · 零基础萌新保姆级安装教程（Windows）
+# <img src="logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v3.8.4` · 零基础萌新保姆级安装教程（Windows）
 
 > 就算你从来没写过代码、没装过 Python，跟着下面 **5 步** 一步步点鼠标、复制粘贴，大概 **5-10 分钟** 就能跑起来！  
-> 也可以直接跟着看视频操作：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/)
+> 也可以直接跟着看视频操作：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/) ｜ [**返回项目首页**](../README.md)
 >
 > **UP主推荐**：如已安装本地 AI 工具（如 Codex / Claude Code / DeepSeek Harness / Antigravity 等），直接把本仓库地址交给本地 AI 自动完成部署与排错最省心。
+
+> **当前版本 `v3.8.4`（配套油猴脚本 `v3.2`）**：**全局对战初始席位随机化**——将 1v3 人机实战开局与重开从固定东家改为东 / 南 / 西 / 北四家随机落座，牌桌旋转、导题接管与终局四家复盘全链路保持视角一致。
 
 ---
 
