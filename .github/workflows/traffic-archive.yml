@@ -2,8 +2,8 @@ name: Daily GitHub Traffic Archive
 
 on:
   schedule:
-    # 16:00 UTC = 00:00 Beijing Time (UTC+8)
-    - cron: '0 16 * * *'
+    # 00:30 UTC = 08:30 Beijing Time (right after GitHub UTC daily rollover)
+    - cron: '30 0 * * *'
   workflow_dispatch:
 
 permissions:
