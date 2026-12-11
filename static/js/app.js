@@ -706,7 +706,7 @@ async function loadMajsoulMistakeItem(idx) {
     prewarmNextMajsoulMistake(msJob.job_id, idx + 1, pzNumChoices);
   } catch (e) {
     console.error(e);
-    showToast("雀魂局面还原失败：" + (e.message || e));
+    showToast("局面还原失败：" + (e.message || e));
   } finally {
     pzLoading = false;
     if (btn) {
@@ -724,7 +724,7 @@ async function loadMajsoulPlayTurn(jobId, itemIndex, wallMode = "original") {
     document.getElementById("diff2").value || "konten",
     document.getElementById("diff3").value || "konten",
   ];
-  showToast(wallMode === "random" ? "正在以新牌山还原雀魂局面…" : "正在以原牌山还原雀魂局面…");
+  showToast(wallMode === "random" ? "正在以新牌山还原局面…" : "正在以原牌山还原局面…");
   try {
     const res = await fetch("/api/majsoul_load_turn", {
       method: "POST",
@@ -743,10 +743,10 @@ async function loadMajsoulPlayTurn(jobId, itemIndex, wallMode = "original") {
     switchTab("play");
     renderMajsoulPlayBar();
     await afterStateUpdate();
-    showToast(`已接管雀魂 ${msPlayContext.label || ""} 第${msPlayContext.turn || "?"}巡（${wallMode === "random" ? "新牌山" : "原牌山"}）`);
+    showToast(`已接管 ${msPlayContext.label || ""} 第${msPlayContext.turn || "?"}巡（${wallMode === "random" ? "新牌山" : "原牌山"}）`);
   } catch (e) {
     console.error(e);
-    showToast("雀魂接管失败：" + (e.message || e));
+    showToast("接管失败：" + (e.message || e));
   }
 }
 

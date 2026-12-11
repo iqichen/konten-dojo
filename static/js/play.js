@@ -395,6 +395,12 @@ function render() {
           </div>
         </div>`;
       }
+      if (r.dora_markers && r.dora_markers.length > 0) {
+        body += `<div style="margin-bottom:6px;font-size:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="dora-lbl">宝指</span>${r.dora_markers.map(t => tileHtmlForBoard(t, sumDora, "sm", "", "", true)).join("")}
+          <span class="dora-lbl gold" style="margin-left:6px;">宝牌</span>${(r.dora_tiles || []).map(t => tileHtmlForBoard(t, sumDora, "sm", "dora", "", true)).join("")}
+        </div>`;
+      }
       if (r.ura_markers && r.ura_markers.length > 0) {
         body += `<div style="margin-bottom:10px;font-size:12px;display:flex;align-items:center;gap:6px;">
           <span class="dora-lbl">里指</span>${r.ura_markers.map(t => tileHtmlForBoard(t, sumDora, "sm", "", "", true)).join("")}

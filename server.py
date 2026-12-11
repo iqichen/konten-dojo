@@ -59,7 +59,7 @@ from review_paipu import evaluate_all_seats, load_paipu_bytes, round_label
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-APP_VERSION = "3.9"
+APP_VERSION = "3.9.1"
 
 
 def _normalize_diffs(diffs: List[str]) -> List[str]:
@@ -139,6 +139,8 @@ class GameSession:
         self.states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
         self.mjai_cursor = 0
         self.kyoku_start_idx = 0
+        self._pending_round_end_idx: Optional[int] = None
+        self._pending_next_kyoku_idx: Optional[int] = None
         self.pending_round_summary: Optional[dict] = None
         self.last_hint: Optional[dict] = None
         self._full_review_cache = None
@@ -451,13 +453,13 @@ class GameSession:
                 "game_over": self.env.done(),
             }
 
-            # Advance kyoku_start_idx to the next start_kyoku if it's already in log
+            # Hold kyoku_start_idx on the finished round while settlement modal is open
+            self._pending_round_end_idx = end_idx_in_log
+            self._pending_next_kyoku_idx = None
             for offset, ev in enumerate(new_evs):
                 abs_idx = self.mjai_cursor + offset
                 if abs_idx > end_idx_in_log and ev.get("type") == "start_kyoku":
-                    self.kyoku_start_idx = abs_idx
-                    self._round_flags = {"riichi": False, "call": False}
-                    self.human_stats["rounds"] += 1
+                    self._pending_next_kyoku_idx = abs_idx
                     break
 
         self.mjai_cursor = len(log)
@@ -563,6 +565,12 @@ class GameSession:
     def continue_next_round(self):
         with self.lock:
             self.pending_round_summary = None
+            if self._pending_next_kyoku_idx is not None:
+                self.kyoku_start_idx = self._pending_next_kyoku_idx
+                self._round_flags = {"riichi": False, "call": False}
+                self.human_stats["rounds"] += 1
+            self._pending_round_end_idx = None
+            self._pending_next_kyoku_idx = None
             self._undo_stack.clear()
             return self.get_ui_state()
 
@@ -614,7 +622,10 @@ class GameSession:
         h = self.human_seat
         order = self._ui_order()
         log = self.env.mjai_log
-        kyoku_evs = log[self.kyoku_start_idx:]
+        if self.pending_round_summary is not None and self._pending_round_end_idx is not None:
+            kyoku_evs = log[self.kyoku_start_idx : self._pending_round_end_idx + 1]
+        else:
+            kyoku_evs = log[self.kyoku_start_idx:]
         snap = reconstruct_kyoku_state(kyoku_evs)
         rot = rotate_kyoku_state(snap, h)
 
