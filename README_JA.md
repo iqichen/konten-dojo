@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="Konten Dojo" />
-  <h1>魂天道場 (Konten Dojo) <code>v3.8.4</code></h1>
+  <h1>魂天道場 (Konten Dojo) <code>v3.9</code></h1>
   <p>Mortal-S42 をベースにした、完全無料のローカル日本麻雀 AI 学習・1v3 CPU 対戦・雀魂 / 天鳳牌譜検討ワークベンチ</p>
   <p>
     <a href="README.md">简体中文</a> ·

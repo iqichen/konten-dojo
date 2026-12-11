@@ -640,15 +640,16 @@ class MortalModel:
             self.dqn.to(self.device)
 
         if self.is_cuda:
-            dummy_obs = np.zeros((1, OBS_CHANNELS, OBS_WIDTH), dtype=np.float32)
-            dummy_mask = np.ones((1, ACTION_SPACE), dtype=np.bool_)
-            self._forward_q_cpu(dummy_obs, dummy_mask)
             if os.environ.get("MORTAL_NO_CUDAGRAPH", "").strip() != "1":
                 threading.Thread(
                     target=self._init_cuda_graphs,
                     daemon=True,
                     name="mortal-cudagraph-init",
                 ).start()
+            else:
+                dummy_obs = np.zeros((1, OBS_CHANNELS, OBS_WIDTH), dtype=np.float32)
+                dummy_mask = np.ones((1, ACTION_SPACE), dtype=np.bool_)
+                self._forward_q_cpu(dummy_obs, dummy_mask)
 
         print(f"[Mortal-S42] 模型已就绪 -> {self.device_label} (Rust v4 并行编码: {self._enc_workers} 线程)", flush=True)
 
