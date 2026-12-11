@@ -1,3 +1,5 @@
+**简体中文** ｜ [**日本語**](README_JA.md)
+
 # <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 (Konten Dojo) `v3.8.4`
 
 本地日麻决策训练、1v3 人机对弈与雀魂/天凤赛后复盘工作台（基于 Mortal-S42）。
