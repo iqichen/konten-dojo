@@ -60,7 +60,7 @@ python -m venv .venv
 > 体积约 2GB，下载需要几分钟，耐心等待进度条走完即可。
 > - **RTX 20 / 30 / 40 系及常规 N 卡**运行：
 >   ```powershell
->   ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
+>   ./.venv/Scripts/python.exe -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu128
 >   ```
 > - **RTX 50 系显卡**（如 5060/5070/5080/5090）把末尾换成 `cu130`：
 >   ```powershell

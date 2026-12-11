@@ -26,7 +26,7 @@
 
 - **GPU 版（NVIDIA 独显 10× 加速；RTX 50 系可将 `cu128` 换为 `cu130`）**
   ```powershell
-  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple; ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
+  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; ./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
   ```
   *(默认全程走国内镜像：`ghfast.top` + 清华源 + `hf-mirror.com`；若使用 Python 3.11 请把命令中的 `cp312` 改为 `cp311`。如一键命令中途报错，建议改按 [**保姆级图文教程**](docs/GUIDE.md) 逐条运行，更容易定位具体卡在哪一步。)*
 
