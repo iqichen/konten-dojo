@@ -1,11 +1,17 @@
-[![简体中文](https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-10b981?style=for-the-badge)](README.md) [![日本語](https://img.shields.io/badge/%E8%A8%80%E8%AA%9E-%E6%97%A5%E6%9C%AC%E8%AA%9E-334155?style=for-the-badge)](README_JA.md)
+<div align="center">
+  <img src="docs/logo.svg" width="54" alt="魂天道场" />
+  <h1>魂天道场 (Konten Dojo) <code>v3.8.4</code></h1>
+  <p>本地日麻决策训练、1v3 人机对弈与雀魂 / 天凤赛后复盘工作台（基于 Mortal-S42）</p>
+  <p>
+    <strong>简体中文</strong> ·
+    <a href="README_JA.md">日本語</a>
+    &nbsp;|&nbsp;
+    <a href="https://iqichen.github.io/konten-dojo/">官网主页</a> ·
+    <a href="docs/GUIDE.md">零基础图文教程</a> ·
+    <a href="https://www.bilibili.com/video/BV1L1Cuz1EJL/">B 站视频教程</a>
+  </p>
+</div>
 
-# <img src="docs/logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 (Konten Dojo) `v3.8.4`
-
-本地日麻决策训练、1v3 人机对弈与雀魂/天凤赛后复盘工作台（基于 Mortal-S42）。
-
-> 零基础安装指引：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/) ｜ [**保姆级图文教程（从安装 Python 开始）**](docs/GUIDE.md) ｜ [**官网主页**](https://iqichen.github.io/konten-dojo/)
->
 > **UP主推荐**：如已安装本地 AI 工具（如 Codex / Claude Code / DeepSeek Harness / Antigravity 等），直接把本仓库地址交给本地 AI 自动完成部署与排错最省心。
 
 > **v3.8.4 更新摘要**：**全局对战初始席位随机化**——将 1v3 人机实战开局与重开从固定东家改为 **东 / 南 / 西 / 北四家随机落座**，牌桌旋转、导题接管与终局四家复盘全链路保持视角一致。

@@ -1,11 +1,16 @@
-[![简体中文](https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-334155?style=for-the-badge)](README.md) [![日本語](https://img.shields.io/badge/%E8%A8%80%E8%AA%9E-%E6%97%A5%E6%9C%AC%E8%AA%9E-10b981?style=for-the-badge)](README_JA.md)
+<div align="center">
+  <img src="docs/logo.svg" width="54" alt="Konten Dojo" />
+  <h1>魂天道場 (Konten Dojo) <code>v3.8.4</code></h1>
+  <p>Mortal-S42 をベースにした、完全無料のローカル日本麻雀 AI 学習・1v3 CPU 対戦・雀魂 / 天鳳牌譜検討ワークベンチ</p>
+  <p>
+    <a href="README.md">简体中文</a> ·
+    <strong>日本語</strong>
+    &nbsp;|&nbsp;
+    <a href="https://iqichen.github.io/konten-dojo/">公式サイト</a> ·
+    <a href="https://www.bilibili.com/video/BV1L1Cuz1EJL/">Bilibili 解説動画</a>
+  </p>
+</div>
 
-# <img src="docs/logo.svg" width="26" align="absmiddle" alt="Konten Dojo" /> 魂天道場 (Konten Dojo) `v3.8.4`
-
-Mortal-S42 をベースにした、完全無料のローカル日本麻雀 AI 学習・1v3 CPU 対戦・雀魂 / 天鳳牌譜検討ワークベンチ。
-
-> 公式サイト：[**iqichen.github.io/konten-dojo**](https://iqichen.github.io/konten-dojo/) ｜ 動画解説（Bilibili）：[**インストール動画ガイド**](https://www.bilibili.com/video/BV1L1Cuz1EJL/)
->
 > **ローカル AI 導入のヒント**：Codex / Claude Code / Antigravity などのローカル AI ツールをお使いの場合、このリポジトリ URL を渡して自動セットアップを任せるのが最も手軽です。
 
 ---
