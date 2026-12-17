@@ -40,7 +40,9 @@
 
 ### 2. 启动与自动更新
 - 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 自动检查更新（断网 5 秒跳过，不阻塞启动）并打开 `http://127.0.0.1:8765`。
+- **macOS**：双击 [`启动魂天道场.command`](启动魂天道场.command)。首次遇到 Gatekeeper 安全提示时，右键文件选择“打开”；脚本会自动检测 Apple Silicon MPS 并在不可用时回退 CPU。
 - 仓库自带桌面快捷方式图标 [`static/icon.ico`](static/icon.ico)；默认加载 `weights/s42-inference.pth`，可设环境变量 `MORTAL_DEVICE=cpu` 强制走 CPU。
+- 也可显式设置 `MORTAL_DEVICE=mps`、`MORTAL_DEVICE=cpu` 或 `MORTAL_DEVICE=cuda`；自动选择顺序为 CUDA → MPS → CPU。
 
 ### 3. 雀魂复盘油猴脚本（当前 `v3.2.2`，支持自动更新）
 1. 浏览器安装 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)，进入扩展程序管理页 → 点开篡改猴 **「详细信息」** → 勾选开启 **「允许用户脚本」**（旧版 Chrome/Edge 为开启右上角「开发者模式」）。

@@ -575,16 +575,24 @@ class MortalModel:
 
     def __init__(self, weights_path: str = WEIGHTS_PATH):
         env_dev = os.environ.get("MORTAL_DEVICE", "").strip().lower()
+        mps_available = torch.backends.mps.is_available()
         if env_dev == "cpu":
             self.device = torch.device("cpu")
+        elif env_dev == "mps":
+            if not mps_available:
+                raise RuntimeError("MORTAL_DEVICE=mps，但当前 PyTorch/系统不支持 MPS")
+            self.device = torch.device("mps")
         elif env_dev.startswith("cuda") and torch.cuda.is_available():
             self.device = torch.device(env_dev)
         elif torch.cuda.is_available():
             self.device = torch.device("cuda")
+        elif mps_available:
+            self.device = torch.device("mps")
         else:
             self.device = torch.device("cpu")
 
         self.is_cuda = self.device.type == "cuda"
+        self.is_mps = self.device.type == "mps"
         self._infer_lock = threading.Lock()
         self._staging = LifoQueue(maxsize=2)
         cap = self._CUDA_GRAPH_BUCKETS[-1]
@@ -609,6 +617,13 @@ class MortalModel:
             "rollout_chunk_cap": 0 if self.is_cuda else 90,
         }
 
+        if self.is_mps:
+            self.hw_profile.update({
+                "batch_rounds": 24,
+                "prefetch_depth": 3,
+                "rollout_chunk_cap": 0,
+            })
+
         self.pure_bf16 = False
         if self.is_cuda:
             torch.backends.cudnn.benchmark = False
@@ -620,6 +635,10 @@ class MortalModel:
             gpu_name = torch.cuda.get_device_name(self.device)
             prec = ("BF16" if self.pure_bf16 else "FP16") if self.use_amp else "FP32"
             self.device_label = f"{gpu_name} (CUDA {prec})"
+        elif self.is_mps:
+            self.use_amp = False
+            self.amp_dtype = torch.float32
+            self.device_label = "Apple Silicon (MPS FP32)"
         else:
             self.use_amp = False
             self.amp_dtype = torch.float32
@@ -733,6 +752,9 @@ class MortalModel:
                 if self.is_cuda:
                     obs = obs.to(self.device, non_blocking=True)
                     mask = mask.to(self.device, non_blocking=True)
+                elif self.is_mps:
+                    obs = obs.to(self.device)
+                    mask = mask.to(self.device)
                 return self._forward_module(obs, mask).cpu()
             except BaseException:
                 if self.is_cuda:
