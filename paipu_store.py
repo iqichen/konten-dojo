@@ -15,9 +15,10 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from platformdirs import user_data_path
 
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = user_data_path(appname='konten-dojo', appauthor='iqichen')
 REPLAYS_DIR = BASE_DIR / "replays"
 SUBDIRS = {
     "majsoul": REPLAYS_DIR / "majsoul",
