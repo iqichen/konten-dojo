@@ -23,7 +23,7 @@ test("full review panel uses Satori scores and retries an expired import with th
     },
   });
   vm.runInContext(script.slice(0,script.indexOf("  ensureMounted();")) +
-    "globalThis.api = {state,requestDojoAllSeats,renderScoreTable,renderActionPill,sendToDojo};})();",context);
+    "globalThis.api = {state,requestDojoAllSeats,renderScoreTable,renderLuck,renderActionPill,sendToDojo};})();",context);
   const api = context.api;
   await api.requestDojoAllSeats(rep);
   assert.match(api.renderActionPill(126, "立直"), /立直切9索/);
@@ -32,6 +32,15 @@ test("full review panel uses Satori scores and retries an expired import with th
   const rec = api.state.aiScores.get(rep.uuid);
   assert.equal(rec.error,null);
   assert.match(api.renderScoreTable(rep,rec), /操作分[^]*运气分[^]*玩家[^]*1恶手/);
+  assert.equal(api.renderLuck({overall_luck:null}, true), "—");
+  assert.match(api.renderLuck({overall_luck:60, overall_luck_tag:"平常"}, true), /60[^]*平常/);
+  for (const [score,color] of [[80,"#fde047"],[79,"#4ade80"],[62,"#4ade80"],[61,"#cbd5e1"],
+                               [39,"#cbd5e1"],[38,"#fb923c"],[21,"#fb923c"],[20,"#f87171"]]) {
+    for (const overall of [true,false]) {
+      const html = api.renderLuck({overall_luck:score,luck_score:score,luck_summary:["里宝×2","<一发>"]},overall);
+      assert.ok(html.includes(color) && html.includes("里宝×2") && html.includes("&lt;一发&gt;"));
+    }
+  }
   for (const mode of ["puzzle","play","mistakes"]) {
     await api.sendToDojo(rep,rec.data,seat,mode,[{round_idx:1,ev_idx:12}]);
     const [[path,cached],[retry,full]] = requests.slice(-2);

@@ -1,4 +1,4 @@
-# <img src="logo.svg" width="26" alt="魂天道场" /> 魂天道场 4.2.1 · Windows 安装指南
+# <img src="logo.svg" width="26" alt="魂天道场" /> 魂天道场 4.3 · Windows 安装指南
 
 [返回项目说明](../README.md) · [纯文本步骤](Windows安装.txt)
 

@@ -324,7 +324,10 @@ function renderPaipuLibrary() {
                 <button class="pl-mini-btn green" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">接管</button>
               </div>`).join("")
           : `<div style="font-size:11px;color:#7fa699;padding:4px 2px;">该视角本场无恶手</div>`;
-        badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${rows}</div>`;
+        const luck = Number.isFinite(sObj.overall_luck) && (sObj.luck_version || sObj.overall_luck !== 50)
+          ? `<div style="font-size:12px;color:#cbd5e1;padding:4px 2px;">运气分 ${sObj.overall_luck} ${evidenceText(sObj.overall_luck_tag || (sObj.luck_version ? "" : "旧版"))}${sObj.luck_summary?.[0] ? " · " + evidenceText(sObj.luck_summary[0]) : ""}</div>`
+          : "";
+        badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${luck}${rows}</div>`;
       }
       const fullTip = `${e.room || badgeTxt} · ${e.rank}位 ${e.score} · Satori 操作分 ${e.overall_play} · 恶手 ${e.bad_count} · ${e.time_str || ""}`;
       return `<div class="pl-item pl-item-row${paipuCleanMode ? " clean-mode" : ""}" ${isOpen ? "data-expanded" : ""}>

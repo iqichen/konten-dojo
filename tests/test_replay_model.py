@@ -72,12 +72,15 @@ class ArchiveSourceTests(unittest.TestCase):
         # A fresh evaluator can have a different default POV and seat order.
         new = review(90, pov=0)
         new["seats"][2].update(name="different", rank=4, score=0, rounds=[], bad_moves=0)
+        new["seats"][2].update(overall_luck=50, luck_version=2, luck_summary=["里宝×2", "一发"])
         new["seats"].reverse()
         result = store.refresh_review(old["id"], RAW, new)
         self.assertEqual(store.list_entries(), [snapshot, result])
         self.assertEqual((result["model_tag"], result["overall_play"], result["bad_count"]),
                          (MODEL_TAG, 92, 0))
         self.assertEqual(result["seats"][2]["bads"], [])
+        seat = result["seats"][2]
+        self.assertEqual((seat["overall_luck"], seat["luck_version"], seat["luck_summary"]), (50, 2, ["里宝×2"]))
         for key in old.keys() - {"overall_play", "bad_count", "model_tag", "seats"}:
             self.assertEqual(result[key], old[key])
         for before, after in zip(old["seats"], result["seats"]):

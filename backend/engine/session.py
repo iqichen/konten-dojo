@@ -5,6 +5,7 @@ import uuid
 from typing import Dict, List, Optional, Tuple
 import riichienv
 from backend.engine.board_utils import (
+    LUCK_VERSION,
     aggregate_game_luck,
     compute_hand_shanten_waits,
     compute_kyoku_luck,
@@ -215,7 +216,7 @@ class GameSession:
                         "q_loss": round(q_loss, 2),
                     }
 
-    def _compute_round_ratings(self, kyoku_slice: List[dict], snap: dict, hora_evs: List[dict], total_deltas: List[int], ura_markers: List[str]) -> dict:
+    def _compute_round_ratings(self, kyoku_slice: List[dict], snap: dict, hora_evs: List[dict], total_deltas: List[int]) -> dict:
         ev = self._round_eval
         play_scores = []
         match_rates = []
@@ -230,18 +231,12 @@ class GameSession:
                 play_scores.append(compute_q_rating(ev["q_loss_sum"][s], ev["weight_sum"][s]))
                 match_rates.append(round(100.0 * mr, 0))
 
-        # Compute 5-dimension Process Luck Score v2 (10..99) + initial shanten per player
         init_shantens = [3, 3, 3, 3]
-        luck_scores = []
-        luck_tags = []
-        for s in range(4):
-            lk = compute_kyoku_luck(kyoku_slice, s, hora_evs, total_deltas, ura_markers)
+        luck = [compute_kyoku_luck(kyoku_slice, s, hora_evs, total_deltas) for s in range(4)]
+        for s, lk in enumerate(luck):
             init_shantens[s] = lk["init_shanten"]
-            sc_int = lk["score"]
-            luck_scores.append(sc_int)
-            luck_tags.append(lk["tag"])
             self._match_eval[s]["play"].append(play_scores[s])
-            self._match_eval[s]["luck"].append(sc_int)
+            self._match_eval[s]["luck"].append(lk)
 
         order = self._ui_order()
         try:
@@ -253,8 +248,11 @@ class GameSession:
             "play_scores": [play_scores[s] for s in order],
             "match_rates": [match_rates[s] for s in order],
             "decisions": [decisions[s] for s in order],
-            "luck_scores": [luck_scores[s] for s in order],
-            "luck_tags": [luck_tags[s] for s in order],
+            "luck_scores": [luck[s]["score"] for s in order],
+            "luck_tags": [luck[s]["tag"] for s in order],
+            "luck_version": LUCK_VERSION,
+            "luck_factors": [luck[s]["luck_factors"] for s in order],
+            "luck_summary": [luck[s]["luck_summary"] for s in order],
             "init_shantens": [init_shantens[s] for s in order],
             "human_worst_mistake": ev["human_worst"],
             "lesson": lesson,
@@ -444,7 +442,7 @@ class GameSession:
 
             new_scores = [snap["scores"][i] + total_deltas[i] for i in range(4)]
             ratings = None if skip_ratings else self._compute_round_ratings(
-                kyoku_slice, snap, hora_evs, total_deltas, ura_markers
+                kyoku_slice, snap, hora_evs, total_deltas
             )
             order = self._ui_order()
             self._round_eval = self._make_empty_round_eval()
@@ -809,7 +807,7 @@ class GameSession:
                 g_luck = aggregate_game_luck(self._match_eval[s]["luck"])
                 base_p = sum(self._match_eval[s]["play"]) / max(1, len(self._match_eval[s]["play"]))
                 d_ins = self.human_stats["deal_ins"] if s == h else 0
-                mb, mtag = compute_macro_play_bonus(g_luck, rks[s], sc[s], d_ins)
+                mb, mtag = compute_macro_play_bonus(g_luck["score"], rks[s], sc[s], d_ins)
                 standings.append({
                     "seat": (s - h) % 4,
                     "name": self.names[s],
@@ -817,7 +815,11 @@ class GameSession:
                     "score": sc[s],
                     "rank": rks[s],
                     "avg_play": round(max(0.0, min(100.0, base_p + mb)), 1),
-                    "avg_luck": g_luck,
+                    "avg_luck": g_luck["score"] if self._match_eval[s]["luck"] else None,
+                    "overall_luck_tag": g_luck["tag"],
+                    "luck_version": LUCK_VERSION,
+                    "luck_factors": g_luck["luck_factors"],
+                    "luck_summary": g_luck["luck_summary"],
                     "macro_tag": mtag,
                 })
             standings.sort(key=lambda x: x["rank"])
@@ -936,6 +938,7 @@ class GameSession:
                         "actor": int(ev.get("actor", 0)),
                         "target": int(ev.get("target", ev.get("actor", 0))),
                         "deltas": ev_deltas,
+                        "ura_markers": list(ev.get("ura_markers") or []),
                     })
                 elif et == "ryukyoku":
                     ev_deltas = [int(x) for x in (ev.get("deltas") or [0, 0, 0, 0])]

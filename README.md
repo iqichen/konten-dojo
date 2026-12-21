@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="魂天道场" />
-  <h1>魂天道场 4.2.1 (Konten Dojo)</h1>
+  <h1>魂天道场 4.3 (Konten Dojo)</h1>
   <p>用 Satori 2.0 练习日麻何切、进行四人对局、复盘雀魂与天凤牌谱</p>
   <p>
     <strong>简体中文</strong> · <a href="README_JA.md">日本語</a> ·
@@ -51,7 +51,7 @@ py -3.12 -m venv .venv
 
 导入已结束的雀魂或天凤牌谱，查看四家的操作分、运气分和需要复盘的选择。可以把某一巡转为何切，也可以接管牌局继续打。牌谱和存局保存在本机 `data/replays/` 目录。旧牌谱可用「Satori 重评」重新分析，原始牌谱保持不变。
 
-在浏览器中复盘雀魂历史对局时，可选装 [Tampermonkey](https://www.tampermonkey.net/)。启动道场后打开[本地脚本安装页](http://127.0.0.1:8765/konten-dojo.user.js)，或导入 [integrations/konten-dojo.user.js](integrations/konten-dojo.user.js)。雀魂联动脚本独立发布，当前版本为 **3.3**，配合魂天道场 **4.2.1** 与 **Satori 2.0** 使用。打开已结束的四麻回放后，浮动复盘面板会显示四家的操作分和运气分。点击玩家查看逐局恶手，可从某一巡进入「何切」或「接管」，也可把该玩家的恶手导入「错题集」。面板支持导出牌谱 JSON。离线时启动道场后点「刷新」。打开外部牌谱链接需要网络连接。
+在浏览器中复盘雀魂历史对局时，可选装 [Tampermonkey](https://www.tampermonkey.net/)。启动道场后打开[本地脚本安装页](http://127.0.0.1:8765/konten-dojo.user.js)，或导入 [integrations/konten-dojo.user.js](integrations/konten-dojo.user.js)。雀魂联动脚本独立发布，当前版本为 **3.3**，配合魂天道场 **4.3** 与 **Satori 2.0** 使用。打开已结束的四麻回放后，浮动复盘面板会显示四家的操作分和运气分。点击玩家查看逐局恶手，可从某一巡进入「何切」或「接管」，也可把该玩家的恶手导入「错题集」。面板支持导出牌谱 JSON。离线时启动道场后点「刷新」。打开外部牌谱链接需要网络连接。
 
 也可从项目根目录运行[逐局复盘](backend/replay/review_paipu.py)与[单巡比较](backend/analysis/sim_turn.py)工具。用 `--help` 查看可用参数。
 

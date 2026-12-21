@@ -127,21 +127,21 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.2.1 and userscript 3.3 share the Satori model", () => {
+test("dojo 4.3 and userscript 3.3 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.2.1 · " + MODEL));
+  assert.ok(page.includes("魂天道场 v4.3 · " + MODEL));
   assert.match(plugin, /@version\s+3\.3\s*$/m);
   assert.ok(plugin.includes("const VERSION = '3.3'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.2.1"));
+  assert.ok(assets.includes("js/table.js?v=4.3"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.2.1", file);
+    assert.equal(query, "v=4.3", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -573,10 +573,16 @@ test("review URL opens a saved replay on the requested seat", async () => {
   run("_applyDockModeUi=()=>{}");
   ui.document.querySelector = ()=>null;
   ui.fetch = async()=>ok({entries:[{category:"majsoul",id:"ms_demo",model_tag:MODEL,
-    seats:[{seat:0},{seat:2,name:"本家",bad_count:0}]}]});
+    seats:[{seat:0,overall_luck:null},{seat:1,overall_luck:50},
+      {seat:2,name:"本家",bad_count:0,overall_luck:50,luck_version:2,overall_luck_tag:"平常",luck_summary:["里宝×2"]}]}]});
   await ui.openPaipuReview("ms_demo","2");
   assert.match(list.innerHTML,/data-expanded/);
   assert.match(list.innerHTML,/pl-seat-pill active[^>]+>[^<]*本家/);
+  assert.match(list.innerHTML,/运气分 50 平常 · 里宝×2/);
+  for (const seat of [0,1]) {
+    ui.setPaipuSeat("ms_demo",seat);
+    assert.doesNotMatch(list.innerHTML,/运气分|里宝×2/);
+  }
 });
 
 const flush = () => new Promise(resolve => setImmediate(resolve));

@@ -37,7 +37,7 @@ from backend.engine.board_utils import (
     compute_macro_play_bonus,
     compute_play_score,
     decision_leverage_weight,
-    luck_tag_for,
+    LUCK_VERSION,
 )
 from backend.engine.seat_history import serialize_events_by_seat
 from backend.ai.satori_identity import MODEL_TAG
@@ -307,7 +307,7 @@ def _convert_majsoul(data: dict) -> dict:
                     li = [ms_to_mjai(x) for x in (hu.get("liDoras") or hu.get("li_doras") or [])]
                     if li:
                         ura_markers = li
-                    hora_info.append({"actor": w, "target": target, "deltas": deltas})
+                    hora_info.append({"actor": w, "target": target, "deltas": deltas, "ura_markers": li})
                     mjai_evs.append({"type": "hora", "actor": w, "target": target, "deltas": deltas, "ura_markers": li})
 
             elif et == "RecordNoTile":
@@ -503,7 +503,7 @@ def _convert_tenhou_xml(raw_bytes: bytes) -> dict:
             ura = [tile136_to_mjai(int(x)) for x in elem.attrib.get("doraHaiUra", "").split(",") if x]
             if ura:
                 cur_rd["ura_markers"] = ura
-            cur_rd["hora_info"].append({"actor": w, "target": from_w, "deltas": deltas})
+            cur_rd["hora_info"].append({"actor": w, "target": from_w, "deltas": deltas, "ura_markers": ura})
             cur_rd["events"].append({"type": "hora", "actor": w, "target": from_w, "deltas": deltas, "ura_markers": ura})
             if "owari" in elem.attrib:
                 ow = [float(x) for x in elem.attrib["owari"].split(",")]
@@ -683,8 +683,11 @@ def _convert_tenhou_json(data: dict) -> dict:
                     info = result[j + 1]
                     w, tgt = int(info[0]), int(info[1])
                     deltas = [deltas[i] + ds[i] for i in range(4)]
-                    hora_info.append({"actor": w, "target": tgt, "deltas": ds})
-                    mjai_evs.append({"type": "hora", "actor": w, "target": tgt, "deltas": ds, "ura_markers": uras})
+                    # Tenhou JSON only supplies one shared set of indicators.
+                    reached = any(e["type"] == "reach" and e["actor"] == w for e in mjai_evs)
+                    hora = {"actor": w, "target": tgt, "deltas": ds, "ura_markers": uras if reached else []}
+                    hora_info.append(hora)
+                    mjai_evs.append({"type": "hora", **hora})
         elif result and len(result) >= 2 and isinstance(result[1], list):
             deltas = [int(x) for x in result[1]]
             mjai_evs.append({"type": "ryukyoku", "deltas": deltas})
@@ -751,7 +754,7 @@ def _convert_dojo_mjai(data: dict) -> dict:
             "dora_markers": list(rd.get("dora_markers") or ([sk["dora_marker"]] if sk.get("dora_marker") else [])),
             "ura_markers": list(rd.get("ura_markers") or []),
             "deltas": [int(x) for x in (rd.get("deltas") or [0, 0, 0, 0])],
-            "hora_info": list(rd.get("hora_info") or []),
+            "hora_info": list(rd.get("hora_info") or [e for e in evs if e["type"] == "hora"]),
             "events": evs,
         })
     final_scores = [int(x) for x in (data.get("final_scores") or [25000, 25000, 25000, 25000])]
@@ -1018,7 +1021,7 @@ def _summarize_game(game, pov, decisions_by_round):
             tot_wins += 1
         elif pov in ron_losers:
             tot_deal_ins += 1
-        lk = compute_kyoku_luck(evs, pov, hora_info, rd["deltas"], rd["ura_markers"])
+        lk = compute_kyoku_luck(evs, pov, hora_info, rd["deltas"])
         luck_sc = lk["score"]
         tot_decs += n_dec
         tot_best += sum(1 for d in decs if d["is_best"])
@@ -1034,7 +1037,10 @@ def _summarize_game(game, pov, decisions_by_round):
             "delta": delta,
             "play_score": play_sc,
             "luck_score": luck_sc,
-            "luck_tag": luck_tag_for(luck_sc),
+            "luck_tag": lk["tag"],
+            "luck_version": LUCK_VERSION,
+            "luck_factors": lk["luck_factors"],
+            "luck_summary": lk["luck_summary"],
             "bad_moves": bads,
         })
 
@@ -1047,7 +1053,8 @@ def _summarize_game(game, pov, decisions_by_round):
         for i, s in enumerate(order)
     ]
 
-    overall_luck = aggregate_game_luck([r["luck_score"] for r in round_reports])
+    game_luck = aggregate_game_luck(round_reports)
+    overall_luck = game_luck["score"]
     base_play = compute_play_score(tot_q, tot_w)
     macro_bonus, macro_tag = compute_macro_play_bonus(overall_luck, pov_rank, game["final_scores"][pov], tot_deal_ins)
     overall_play = max(0, min(100, base_play + macro_bonus))
@@ -1065,7 +1072,10 @@ def _summarize_game(game, pov, decisions_by_round):
         "macro_bonus": macro_bonus,
         "macro_tag": macro_tag,
         "overall_luck": overall_luck,
-        "overall_luck_tag": luck_tag_for(overall_luck),
+        "overall_luck_tag": game_luck["tag"],
+        "luck_version": LUCK_VERSION,
+        "luck_factors": game_luck["luck_factors"],
+        "luck_summary": game_luck["luck_summary"],
         "match_rate": match_rate,
         "decisions": tot_decs,
         "bad_moves": tot_bad,
@@ -1094,6 +1104,9 @@ def evaluate_all_seats(raw_or_game, model: Optional[SatoriModel] = None) -> dict
             "macro_tag": rep["macro_tag"],
             "overall_luck": rep["overall_luck"],
             "overall_luck_tag": rep["overall_luck_tag"],
+            "luck_version": LUCK_VERSION,
+            "luck_factors": rep["luck_factors"],
+            "luck_summary": rep["luck_summary"],
             "match_rate": rep["match_rate"],
             "decisions": rep["decisions"],
             "bad_moves": rep["bad_moves"],
@@ -1109,6 +1122,7 @@ def evaluate_all_seats(raw_or_game, model: Optional[SatoriModel] = None) -> dict
         "pov_seat": game["pov_seat"],
         "num_rounds": len(game["rounds"]),
         "seats": seats_out,
+        "luck_version": LUCK_VERSION,
     }
 
 

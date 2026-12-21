@@ -91,7 +91,10 @@ def _compact_seats(seats: list) -> List[dict]:
             "rank": int(s.get("rank", 1)),
             "score": int(s.get("score", 25000)),
             "overall_play": int(s.get("overall_play", 0)),
-            "overall_luck": int(s.get("overall_luck", 50)),
+            "overall_luck": int(s["overall_luck"]) if s.get("overall_luck") is not None else None,
+            "luck_version": s.get("luck_version"),
+            "overall_luck_tag": s.get("overall_luck_tag"),
+            "luck_summary": (s.get("luck_summary") or [])[:1],
             "bad_count": len(bads_flat),
             "bads": bads_flat,
         })
@@ -200,7 +203,7 @@ def refresh_review(entry_id: str, raw_bytes: bytes, review_res: dict) -> dict:
             raise ValueError("存档含无效座位")
         for i, seat in updated.items():
             prior = saved.setdefault(i, seat)
-            for key in ("overall_play", "overall_luck", "bad_count", "bads"):
+            for key in ("overall_play", "overall_luck", "luck_version", "overall_luck_tag", "luck_summary", "bad_count", "bads"):
                 prior[key] = seat[key]
         entry.update(model_tag=MODEL_TAG, overall_play=pov["overall_play"],
                      bad_count=pov["bad_count"], seats=list(saved.values()))

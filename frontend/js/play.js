@@ -158,6 +158,15 @@ function lastMoveVerdict(d) {
   return `<span class="coach-inline coach-${d.grade}"><b>${grade}</b> 上手${evidenceText(d.pick.label)} · ${compare}${d.defensive_ok ? " · 防守合理" : ""}</span>`;
 }
 
+function luckCellHtml(score, tag, summary) {
+  if (!Number.isFinite(score)) return "—";
+  const color = score >= 80 ? "#fde047" : score >= 62 ? "#4ade80" :
+    score >= 39 ? "#cbd5e1" : score >= 21 ? "#fb923c" : "#f87171";
+  const reasons = Array.isArray(summary) ? summary : [];
+  const note = reasons.length ? `<br><small>${evidenceText(reasons[0])}</small>` : "";
+  return `<span title="${evidenceText(reasons.join(" · "))}"><b style="color:${color}">${score}</b> <small>${evidenceText(tag || "")}</small>${note}</span>`;
+}
+
 function render() {
   if (!gState) return;
   document.getElementById("modeSel").value = gState.game_mode;
@@ -290,10 +299,7 @@ function render() {
         const mr = rt.match_rates[s];
         const pColor = ps >= 85 ? "#4ade80" : (ps >= 68 ? "#f5c542" : "#f87171");
         playCell = `<b style="color:${pColor};">${ps}</b>` + (mr !== null && mr !== undefined ? ` <small style="color:#94a3b8;">(${mr}%)</small>` : "");
-        const ls = rt.luck_scores[s];
-        const lt = rt.luck_tags[s] || "";
-        const lColor = ls >= 90 ? "#fde047" : (ls >= 75 ? "#f5c542" : (ls >= 60 ? "#cbd5e1" : (ls >= 45 ? "#c084fc" : "#f87171")));
-        luckCell = `<b style="color:${lColor};">${ls}</b> <small style="color:#94a3b8;">${lt}</small>`;
+        luckCell = luckCellHtml(rt.luck_scores?.[s], rt.luck_tags?.[s], rt.luck_summary?.[s]);
       }
       body += `<tr style="${hl}"><td>${gState.names[s]}</td><td class="${dCls}">${d > 0 ? "+" + d : d}</td><td><b>${r.scores[s]}</b></td><td>${playCell}</td><td>${luckCell}</td></tr>`;
     }
@@ -336,17 +342,15 @@ function render() {
       for (const s of revSeats) {
         const hl = s.seat === povSeat ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
         const pColor = s.overall_play >= 85 ? "#4ade80" : (s.overall_play >= 72 ? "#fde68a" : "#fca5a5");
-        const lColor = s.overall_luck >= 90 ? "#fde047" : (s.overall_luck >= 75 ? "#f5c542" : (s.overall_luck >= 60 ? "#cbd5e1" : (s.overall_luck >= 45 ? "#c084fc" : "#f87171")));
         const mTag = s.macro_tag ? ` <small style="color:#7dd3fc;">${s.macro_tag}</small>` : "";
-        const lTag = s.overall_luck_tag ? ` <small style="color:#94a3b8;">${s.overall_luck_tag}</small>` : "";
-        body += `<tr style="${hl}"><td>第 ${s.rank} 位</td><td>${s.name}</td><td><b>${s.score}</b></td><td><b style="color:${pColor};">${s.overall_play}</b>${mTag}</td><td><b style="color:${lColor};">${s.overall_luck}</b>${lTag}</td><td>${s.bad_moves ?? 0}</td></tr>`;
+        body += `<tr style="${hl}"><td>第 ${s.rank} 位</td><td>${s.name}</td><td><b>${s.score}</b></td><td><b style="color:${pColor};">${s.overall_play}</b>${mTag}</td><td>${luckCellHtml(s.overall_luck, s.overall_luck_tag, s.luck_summary)}</td><td>${s.bad_moves ?? 0}</td></tr>`;
       }
       body += `</table>`;
     } else {
-      body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>场均操作分</th><th>场均运气分</th></tr>`;
+      body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>场均操作分</th><th>整场运气分</th></tr>`;
       for (const row of go.standings) {
         const hl = row.seat === 0 ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
-        body += `<tr style="${hl}"><td>第 ${row.rank} 位</td><td>${row.name}</td><td>${row.score}</td><td><b>${row.avg_play ?? "—"}</b></td><td><b>${row.avg_luck ?? "—"}</b></td></tr>`;
+        body += `<tr style="${hl}"><td>第 ${row.rank} 位</td><td>${row.name}</td><td>${row.score}</td><td><b>${row.avg_play ?? "—"}</b></td><td>${luckCellHtml(row.avg_luck, row.overall_luck_tag, row.luck_summary)}</td></tr>`;
       }
       body += `</table>`;
     }

@@ -359,17 +359,13 @@ def rotate_kyoku_state(snap: Dict[str, Any], pov_seat: int) -> Dict[str, Any]:
 
 
 def luck_tag_for(sc: int) -> str:
-    if sc >= 90:
+    if sc >= 80:
         return "天选"
-    if sc >= 75:
+    if sc >= 62:
         return "好调"
-    if sc >= 60:
+    if sc >= 39:
         return "平常"
-    if sc >= 45:
-        return "小背"
-    if sc >= 30:
-        return "恶调"
-    return "天谴"
+    return "小背" if sc >= 21 else "天谴"
 
 
 _T34_FROM_DEAKA: Dict[str, int] = {TILE_NAMES_37[i]: i for i in range(34)}
@@ -424,312 +420,202 @@ def _ukeire_for_hand(
     return sh, live, sum(4 - visible_cnt[t] for t in live)
 
 
-def _tile_hazard_against_riichi(pai: str, genbutsu: set, visible_cnt: List[int]) -> float:
-    """Estimated single-tile deal-in probability for a non-genbutsu discard against one riichi opponent."""
-    d = mjai_to_deaka(pai)
-    t34 = _T34_FROM_DEAKA.get(d, 33)
-    if t34 >= 27:  # Honor tile
-        return 0.015 if visible_cnt[t34] >= 2 else 0.035
-    num = (t34 % 9) + 1
-    suit = d[1]
-    # Check suji safety (1-4-7, 2-5-8, 3-6-9)
-    is_suji = False
-    if num in (1, 2, 3):
-        is_suji = f"{num + 3}{suit}" in genbutsu
-    elif num in (7, 8, 9):
-        is_suji = f"{num - 3}{suit}" in genbutsu
-    elif num in (4, 5, 6):
-        is_suji = (f"{num - 3}{suit}" in genbutsu) and (f"{num + 3}{suit}" in genbutsu)
-    if is_suji:
-        return 0.038 if num in (1, 9) else 0.050
-    if num in (4, 5, 6):
-        return 0.115
-    if num in (3, 7):
-        return 0.088
-    if num in (2, 8):
-        return 0.068
-    return 0.048
+LUCK_VERSION = 2
+
+
+def _luck_report(f: dict) -> dict:
+    # Keep full precision for pooling. Only the displayed score is rounded.
+    f["draw_z"] = f["draw_excess"] / math.sqrt(f["draw_variance"] + 1e-9)
+    f["draw"] = 9.5 * f["draw_z"]
+    score = max(5, min(99, round(50 + f["opening"] + f["draw"] + f["outcome"])))
+    reasons = []
+    if abs(f["opening"]) >= 4:
+        reasons.append((abs(f["opening"]), "配牌偏佳" if f["opening"] > 0 else "配牌偏差"))
+    if abs(f["draw"]) >= 4 and abs(f["draw_excess"]) >= .05:
+        label = "摸牌顺畅" if f["draw"] > 0 else "摸牌不顺"
+        reasons.append((abs(f["draw"]), f"{label}({f['draw_excess']:+.1f}进张)"))
+    if f["tsumo_loss"]:
+        reasons.append((abs(f["loss_points"]), f"被自摸 -{f['tsumo_loss']}"))
+    if f["tsumo_hits"]:
+        reasons.append((f["tsumo_points"], f"自摸×{f['tsumo_hits']}"))
+    for key, label, weight in (("ura_hits", "里宝", 1.5), ("ippatsu_hits", "一发", 2)):
+        if f[key]:
+            reasons.append((weight * f[key] / math.sqrt(f["rounds"]), f"{label}×{f[key]}"))
+    if abs(f["conversion"]) >= 4:
+        reasons.append((abs(f["conversion"]), "听牌兑现" if f["conversion"] > 0 else "听牌未和"))
+    reasons.sort(key=lambda item: -item[0])
+    return {"score": score, "tag": luck_tag_for(score), "luck_version": LUCK_VERSION,
+            "luck_factors": f, "luck_summary": [label for _, label in reasons[:3]]}
 
 
 def compute_kyoku_luck(
-    kyoku_events: List[dict],
-    seat: int,
-    hora_evs: List[dict],
-    deltas: List[int],
+    kyoku_events: List[dict], seat: int, hora_evs: List[dict], deltas: List[int],
     ura_markers: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """2-component universal process-based Luck Score (5..99, aligned mean ~66 平常):
-      1) Resource Luck (~35%): opening shanten, dora count, excess effective draws
-      2) Realized-vs-Expected Surprise (~65%): tenpai win vs dry vs expected prob,
-         dead-wall wait surprise, opponent win scarcity surprise (deal-in/tsumo AOE),
-         and non-genbutsu push survival.
-    """
-    hands: List[List[str]] = [[], [], [], []]
-    melds_tiles: List[List[str]] = [[], [], [], []]
-    visible_cnt = [0] * 34
-    unseen_wall = [4] * 34
-    dora_markers: List[str] = []
-    riichi_declared = [False, False, False, False]
-    genbutsu: List[set] = [set(), set(), set(), set()]
-    opp_turns = [0, 0, 0, 0]
-    live_left = 70
+    """Score one four-player MJAI round from the seat's information before each draw."""
+    hand, melds = [], []
+    visible = [0] * 34
+    cache, shanten_cache = {}, {}
+    init_shanten, init_dora = 3, 0
+    excess = variance = 0.0
+    draws = 0
+    snapshot = None
+    reached = ippatsu = declaration_discard = False
+    last_tile = None
+    wins = {}
 
-    init_shanten = 3
-    draw_excess = 0.0
-    tenpai_turn: Optional[int] = None
-    tenpai_is_riichi = False
-    tenpai_live_waits = 0
-    tenpai_vis_waits = 0
-    tenpai_live_left = 70
-    push_events: List[Tuple[float, str]] = []  # (p_tot, pai)
-    win_wait_real: Dict[int, int] = {}
+    def reveal(tile):
+        idx = _T34_FROM_DEAKA.get(mjai_to_deaka(tile)) if tile else None
+        if idx is not None:
+            visible[idx] += 1
 
-    def _consume_wall(pai: str):
-        if not pai or pai == "?":
-            return
-        t34 = _T34_FROM_DEAKA.get(mjai_to_deaka(pai))
-        if t34 is not None and unseen_wall[t34] > 0:
-            unseen_wall[t34] -= 1
+    def ukeire(waits_only=False):
+        return _ukeire_for_hand(hand, visible, cache=cache, shanten_cache=shanten_cache,
+                                waits_only=waits_only)
 
-    def _add_vis(pai: str):
-        if not pai or pai == "?":
-            return
-        t34 = _T34_FROM_DEAKA.get(mjai_to_deaka(pai))
-        if t34 is not None and visible_cnt[t34] < 4:
-            visible_cnt[t34] += 1
+    def check_tenpai():
+        nonlocal snapshot
+        sh, waits, remaining = ukeire(True)
+        if sh > 0:
+            snapshot = None
+        elif sh == 0 and snapshot is None:
+            snapshot = {"waits": [TILE_NAMES_37[i] for i in sorted(waits)],
+                        "remaining": remaining, "unknown": 136 - sum(visible)}
+        return sh
 
-    def _rm_hand(s: int, pai: str):
-        if pai in hands[s]:
-            hands[s].remove(pai)
+    def remove(tile):
+        if tile in hand:
+            hand.remove(tile)
         else:
-            d = mjai_to_deaka(pai)
-            for idx_h, x in enumerate(hands[s]):
-                if mjai_to_deaka(x) == d:
-                    hands[s].pop(idx_h)
-                    return
-            if hands[s]:
-                hands[s].pop()
-
-    hand_cache: Dict[Tuple[int, ...], Tuple[int, frozenset[int]]] = {}
-    # A tenpai check can know shanten before a draw needs the full effective set.
-    shanten_cache: Dict[Tuple[int, ...], int] = {}
-
-    def _ukeire(hand, *, waits_only=False):
-        return _ukeire_for_hand(
-            hand, visible_cnt, cache=hand_cache, shanten_cache=shanten_cache, waits_only=waits_only,
-        )
-
-    def _true_waits_for_hand(h_list: List[str]) -> Tuple[set, int, int]:
-        if len(h_list) % 3 != 1:
-            return set(), 0, 0
-        sh, eff_set, w_vis = _ukeire(h_list, waits_only=True)
-        if sh != 0 or not eff_set:
-            return set(), 0, 0
-        w_real = sum(max(0, unseen_wall[idx]) for idx in eff_set if 0 <= idx < 34)
-        return eff_set, w_vis, w_real
+            for i, other in enumerate(hand):
+                if mjai_to_deaka(other) == mjai_to_deaka(tile):
+                    hand.pop(i)
+                    break
 
     for ev in kyoku_events:
-        et = ev.get("type")
-        if et == "start_kyoku":
-            hands = [list(h) for h in ev.get("tehais", [[], [], [], []])]
-            melds_tiles = [[], [], [], []]
-            visible_cnt = [0] * 34
-            unseen_wall = [4] * 34
-            for s_idx, h in enumerate(hands):
-                for p in h:
-                    _consume_wall(p)
-                    if s_idx == seat:
-                        _add_vis(p)
-            dm = ev.get("dora_marker", "1m")
-            dora_markers = [dm]
-            _consume_wall(dm)
-            _add_vis(dm)
-            if hand_to_136(hands[seat]):
-                init_shanten, _, _ = _ukeire(hands[seat], waits_only=True)
+        kind = ev.get("type")
+        own = ev.get("actor") == seat
+        tile = ev.get("pai")
+        if kind == "start_kyoku":
+            hand = list(ev["tehais"][seat][:13])
+            marker = ev.get("dora_marker")
+            dora = dora_from_marker(marker) if marker and marker != "?" else None
+            reveal(marker)
+            for p in hand:
+                reveal(p)
+                init_dora += int(p.endswith("r")) + int(mjai_to_deaka(p) == dora)
+            init_shanten = check_tenpai()
+        elif kind == "dora":
+            reveal(ev.get("dora_marker"))
+        elif kind == "tsumo" and own:
+            if len(hand) % 3 == 1 and tile and tile != "?":
+                sh, effective, count = ukeire()
+                if sh >= 1 and count:
+                    # Includes concealed opponents and all unrevealed dead-wall tiles.
+                    p = count / (136 - sum(visible))
+                    excess += int(_T34_FROM_DEAKA.get(mjai_to_deaka(tile)) in effective) - p
+                    variance += p * (1 - p)
+                    draws += 1
+            hand.append(tile)
+            reveal(tile)
+        elif kind == "reach" and own:
+            reached = ippatsu = declaration_discard = True
+        elif kind == "reach_accepted" and own and not reached:
+            reached = ippatsu = True
+        elif kind == "dahai":
+            last_tile = tile
+            if own:
+                remove(tile)
+                if not declaration_discard:
+                    ippatsu = False
+                declaration_discard = False
+                check_tenpai()
             else:
-                init_shanten = 3
-            if init_shanten == 0:
-                tenpai_turn = 0
-                _, tenpai_vis_waits, tenpai_live_waits = _true_waits_for_hand(hands[seat])
-                tenpai_live_left = 70
-            live_left = 70
-        elif et == "dora":
-            dm = ev.get("dora_marker")
-            if dm:
-                dora_markers.append(dm)
-                _consume_wall(dm)
-                _add_vis(dm)
-        elif et == "tsumo":
-            a = ev["actor"]
-            p = ev["pai"]
-            _consume_wall(p)
-            live_left = max(0, live_left - 1)
-            opp_turns[a] += 1
-            if a == seat and len(hands[seat]) % 3 == 1:
-                sh_b, eff_set, u_rem = _ukeire(hands[seat])
-                any_opp_r = any(riichi_declared[o] for o in range(4) if o != seat)
-                if sh_b >= 1 and not (any_opp_r and sh_b >= 2) and eff_set:
-                    r_unseen = max(14, live_left + 1 + 39)
-                    prob = min(0.85, u_rem / float(r_unseen))
-                    drawn_t34 = _T34_FROM_DEAKA.get(mjai_to_deaka(p), -1)
-                    draw_excess += (1.0 - prob) if drawn_t34 in eff_set else (-prob)
-            hands[a].append(p)
-            if a == seat:
-                _add_vis(p)
-        elif et == "reach":
-            a = ev["actor"]
-            riichi_declared[a] = True
-            if a == seat:
-                tenpai_is_riichi = True
-        elif et == "dahai":
-            a = ev["actor"]
-            p = ev["pai"]
-            dp = mjai_to_deaka(p)
-            _rm_hand(a, p)
-            if a != seat:
-                _add_vis(p)
-            if a == seat:
-                surv_prob = 1.0
-                pushed = False
-                for o in range(4):
-                    if o != seat and riichi_declared[o] and dp not in genbutsu[o]:
-                        pushed = True
-                        surv_prob *= (1.0 - _tile_hazard_against_riichi(p, genbutsu[o], visible_cnt))
-                if pushed:
-                    push_events.append((1.0 - surv_prob, p))
-                if len(hands[seat]) % 3 == 1:
-                    _, w_vis, w_real = _true_waits_for_hand(hands[seat])
-                    if w_vis > 0 or w_real > 0:
-                        if tenpai_turn is None:
-                            tenpai_turn = opp_turns[seat]
-                            tenpai_live_left = max(1, live_left)
-                        tenpai_vis_waits = max(1, w_vis)
-                        tenpai_live_waits = w_real
-            genbutsu[a].add(dp)
-            for o in range(4):
-                if riichi_declared[o]:
-                    genbutsu[o].add(dp)
-        elif et in ("pon", "chi", "daiminkan"):
-            a = ev["actor"]
-            consumed = ev.get("consumed", [])
-            for c in consumed:
-                _rm_hand(a, c)
-                if a != seat:
-                    _add_vis(c)
-            melds_tiles[a].extend([ev["pai"]] + list(consumed))
-        elif et == "ankan":
-            a = ev["actor"]
-            consumed = ev.get("consumed", [])
-            for c in consumed:
-                _rm_hand(a, c)
-                if a != seat:
-                    _add_vis(c)
-            melds_tiles[a].extend(consumed)
-        elif et == "kakan":
-            a = ev["actor"]
-            p = ev["pai"]
-            _rm_hand(a, p)
-            if a != seat:
-                _add_vis(p)
-            melds_tiles[a].append(p)
-        elif et == "hora":
-            w_act = ev.get("actor", -1)
-            if 0 <= w_act < 4 and w_act not in win_wait_real:
-                h_w = list(hands[w_act])
-                if len(h_w) % 3 == 2:
-                    h_w.pop()
-                _, _, w_real = _true_waits_for_hand(h_w)
-                win_wait_real[w_act] = max(1, w_real)
+                reveal(tile)
+        elif kind in ("chi", "pon", "daiminkan", "ankan", "kakan"):
+            ippatsu = False
+            # Called discard was already exposed. Kakan only exposes the fourth tile.
+            consumed = [tile] if kind == "kakan" else ev["consumed"]
+            if kind in ("kakan", "ankan"):
+                last_tile = consumed[0]
+            if own:
+                for c in consumed:
+                    remove(c)
+                melds.extend(consumed)
+                if kind in ("chi", "pon", "daiminkan"):
+                    melds.append(tile)
+                if len(hand) % 3 == 1:
+                    check_tenpai()
+            else:
+                for c in consumed:
+                    reveal(c)
+        elif kind == "hora":
+            wins[ev["actor"]] = ev
 
-    # 1. Resource Luck (~35% weight): starting hand + dora + excess effective draws
-    res_luck = (3.0 - init_shanten) * 2.4
-    dora_tiles = [dora_from_marker(m) for m in dora_markers]
-    all_t = hands[seat] + melds_tiles[seat]
-    dora_cnt = sum(1 for t in all_t if t.endswith("r"))
-    for dt in dora_tiles:
-        dora_cnt += sum(1 for t in all_t if mjai_to_deaka(t) == dt)
-    res_luck += max(-4.0, min(9.0, (dora_cnt - 1.2) * 2.5))
-    res_luck += max(-10.0, min(10.0, draw_excess * 4.5))
-    res_luck = max(-14.0, min(16.0, res_luck))
-
-    # 2. Realized-vs-Expected Conversion & Surprise (~65% weight)
-    conv_luck = 0.0
-    tsumo_winners = {h["actor"] for h in hora_evs if h["actor"] == h["target"]}
-    ron_losers = {h["target"] for h in hora_evs if h["actor"] != h["target"]}
-    winners_set = {h["actor"] for h in hora_evs}
-
-    if tenpai_turn is not None:
-        exp_live = tenpai_vis_waits * (tenpai_live_left / float(tenpai_live_left + 39))
-        conv_luck += max(-6.0, min(6.0, (tenpai_live_waits - exp_live) * 2.2))
-
-        rem_self = max(1.0, (70 - tenpai_turn * 4) / 4.0)
-        rem_opp = rem_self * (3.0 if tenpai_is_riichi else 1.5)
-        p_per_tile = min(0.28, (rem_self + 0.55 * rem_opp) / max(24.0, float(tenpai_live_left + 14)))
-        p_win_exp = max(0.05, min(0.82, 1.0 - (1.0 - p_per_tile) ** max(0.5, float(tenpai_live_waits))))
-
-        if seat in winners_set:
-            conv_luck += 24.0 * (1.0 - p_win_exp) + (4.0 if seat in tsumo_winners else 0.0)
-            if ura_markers:
-                ura_tiles = [dora_from_marker(m) for m in ura_markers]
-                ura_hits = sum(sum(1 for t in all_t if mjai_to_deaka(t) == ut) for ut in ura_tiles)
-                conv_luck += min(16.0, max(0.0, ura_hits - 0.25) * 6.5)
-        else:
-            conv_luck -= (26.0 if tenpai_is_riichi else 18.0) * p_win_exp
-    elif seat in winners_set:
-        conv_luck += 16.0
-
-    # Opponent Win Surprise (deal-in or tsumo AOE, scaled by winner's remaining wait scarcity)
     for h in hora_evs:
-        w_act = h["actor"]
-        tgt = h["target"]
-        if w_act == seat:
-            continue
-        w_real = win_wait_real.get(w_act, 4)
-        p_opp_easy = min(0.85, w_real / 8.0)
-        scarcity_mult = 1.0 + 0.85 * (1.0 - p_opp_easy)
+        wins[h["actor"]] = {**wins.get(h["actor"], {}), **h}
+    win = wins.get(seat)
+    tsumo = bool(win and win["target"] == seat)
+    loss = 0
+    for actor, h in wins.items():
+        if actor != seat and h["target"] == actor:
+            payments = h.get("deltas") or deltas
+            loss = max(0, -payments[seat]) if len(payments) > seat else 0
 
-        if tgt == seat:
-            if not tenpai_is_riichi and push_events:
-                last_p, _ = push_events[-1]
-                base_pen = max(6.0, (1.0 - last_p * 3.5) * 14.0)
-            else:
-                base_pen = 12.0
-            conv_luck -= min(24.0, base_pen * scarcity_mult * 0.75)
-        elif w_act == tgt:
-            d_self = deltas[seat] if seat < len(deltas) else 0
-            if d_self < 0:
-                conv_luck -= min(22.0, (5.0 + abs(d_self) / 550.0) * scarcity_mult * 0.85)
+    ura_hits = ippatsu_hits = 0
+    rare = 0.0
+    if win and reached:
+        # Legacy single-winner logs can lack a per-hora field. An explicit [] wins.
+        markers = win.get("ura_markers", ura_markers if len(wins) == 1 else None) or []
+        tiles = hand + melds
+        ron = win.get("pai") or last_tile
+        if not tsumo and ron and len(hand) % 3 == 1:
+            tiles.append(ron)
+        for marker in markers:
+            ura = dora_from_marker(marker)
+            ura_hits += sum(mjai_to_deaka(t) == ura for t in tiles)
+        ippatsu_hits = int(ippatsu)
+        # Conditional reference rates per indicator and per riichi win.
+        rare = min(4.5, 1.5 * (ura_hits - .4 * len(markers))) + 2 * (ippatsu_hits - .2)
 
-    if push_events and seat not in ron_losers:
-        surv_bonus = sum(p_tot * 14.0 for p_tot, _ in push_events)
-        conv_luck += min(12.0, surv_bonus)
+    # Same mild conversion residual for dama and riichi. No penalty after folding.
+    conversion = 12 * (int(bool(win)) - .45) if snapshot is not None else 0.0
+    # Pair each payer's penalty with the winner's credit. This term sums to zero
+    # across seats and large hands have diminishing marginal impact.
+    loss_points = -2.0 * math.sqrt(loss / 500)
+    tsumo_points = 0.0
+    if tsumo:
+        payments = win.get("deltas") or deltas
+        tsumo_points = 2.0 * sum(math.sqrt(-d / 500) for i, d in enumerate(payments) if i != seat and d < 0)
+    f = dict(rounds=1, init_shanten=init_shanten, init_dora=init_dora,
+             opening=7 * (3.57 - init_shanten) + 4 * (init_dora - 0.68),
+             draw_count=draws, draw_excess=excess, draw_variance=variance,
+             tenpai_snapshot=snapshot, conversion=conversion, ura_hits=ura_hits,
+             ippatsu_hits=ippatsu_hits, tsumo_hits=int(tsumo), tsumo_loss=loss,
+             loss_points=loss_points, tsumo_points=tsumo_points, rare=rare,
+             outcome=conversion + rare + tsumo_points + loss_points)
+    return {**_luck_report(f), "init_shanten": init_shanten, "draw_excess": excess}
 
-    # Baseline 73.5 aligns empirical aggregate mean across normal games to ~66 (平常)
-    luck = 73.5 + res_luck + max(-38.0, min(32.0, conv_luck))
-    sc = int(round(max(5.0, min(99.0, luck))))
-    return {
-        "score": sc,
-        "tag": luck_tag_for(sc),
-        "init_shanten": init_shanten,
-        "draw_excess": round(draw_excess, 2),
-        "pushes": len(push_events),
-    }
 
-
-def aggregate_game_luck(round_lucks: List[int]) -> int:
-    """Whole-game luck score with sqrt(N) variance restoration around neutral midpoint 66.0."""
-    if not round_lucks:
-        return 66
-    n = len(round_lucks)
-    mean_s = sum(round_lucks) / float(n)
-    scale = min(2.2, math.sqrt(n / 2.2))
-    val = 66.0 + (mean_s - 66.0) * scale
-    return int(round(max(5.0, min(99.0, val))))
+def aggregate_game_luck(round_lucks: List[dict]) -> dict:
+    """Pool raw round statistics before standardization, clipping or rounding."""
+    rows = [r["luck_factors"] for r in round_lucks]
+    n = len(rows)
+    f = {"rounds": n}
+    for key in ("draw_count", "draw_excess", "draw_variance", "ura_hits", "ippatsu_hits",
+                "tsumo_hits", "tsumo_loss", "opening", "conversion", "loss_points", "tsumo_points", "rare", "outcome",
+                "init_shanten", "init_dora"):
+        f[key] = sum(row[key] for row in rows)
+    for key in ("opening", "conversion", "loss_points", "tsumo_points", "rare", "outcome"):
+        f[key] /= math.sqrt(max(1, n))
+    for key in ("init_shanten", "init_dora"):
+        f[key] = f[key] / n if n else None
+    return _luck_report(f)
 
 
 def compute_macro_play_bonus(overall_luck: int, rank: int, final_score: int, deal_ins: int) -> Tuple[int, str]:
     """Macro narrative tag with zero score distortion (Skill Score stays 100% pure Satori Q-loss)."""
-    if overall_luck < 60:
+    if overall_luck < 39:
         if rank == 1:
             return 0, "逆天改命"
         if rank == 2:
@@ -737,7 +623,7 @@ def compute_macro_play_bonus(overall_luck: int, rank: int, final_score: int, dea
         if rank == 3:
             return 0, "艰难避四"
         return 0, "无铳吃四" if deal_ins == 0 else "负重前行"
-    if overall_luck >= 75:
+    if overall_luck >= 62:
         if rank == 1:
             return 0, "势如破竹" if final_score >= 45000 else "顺风夺魁"
         if rank == 2:

@@ -1382,8 +1382,7 @@
         .rd-play.hi { color: #4ade80; }
         .rd-play.lo { color: #fda4af; }
         .rd-luck { text-align: center; font-size: 11.5px; font-weight: 600; color: #94a3b8; white-space: nowrap; }
-        .rd-luck.hi { color: #fde047; }
-        .rd-luck.lo { color: #f87171; }
+        .luck-note { display: block; font-size: 10.5px; color: #94a3b8; white-space: normal; overflow-wrap: anywhere; font-weight: 400; }
         .rd-luck small { font-size: 10.5px; margin-left: 2px; opacity: 0.85; }
         .rd-bad-col { text-align: right; font-size: 12px; font-weight: 700; color: #cbd5e1; padding-right: 2px; }
         .rd-bad-col.focus { color: #fda4af; }
@@ -2133,6 +2132,20 @@
     attachEdgeResizer(host, uiRefs.shell, { minW: 372, minH: 220, adjustRightOnEast: true });
   }
 
+  function renderLuck(row, overall) {
+    const score = overall ? row.overall_luck : row.luck_score;
+    if (!Number.isFinite(score)) return '—';
+    const color = score >= 80 ? '#fde047' : score >= 62 ? '#4ade80' :
+      score >= 39 ? '#cbd5e1' : score >= 21 ? '#fb923c' : '#f87171';
+    const tag = escHtml(overall ? row.overall_luck_tag : row.luck_tag);
+    const reasons = Array.isArray(row.luck_summary) ? row.luck_summary : [];
+    const note = reasons.length ? `<span class="luck-note">${escHtml(reasons[0])}</span>` : '';
+    const value = overall
+      ? `<div class="big-num">${score}</div><div class="sub-meta" style="color:inherit">${tag}</div>`
+      : `${score}<small>${tag}</small>`;
+    return `<div style="color:${color}" title="${escHtml(reasons.join(' · '))}">${value}${note}</div>`;
+  }
+
   function renderScoreTable(rep, scoreRec) {
     if (scoreRec && scoreRec.loading) {
       return `<div class="ai-msg">正在调用本地 Satori 计算四家操作分与运气分…</div>`;
@@ -2145,7 +2158,6 @@
         : -1;
       const rows = scoreRec.data.seats.map((s) => {
         const pCol = s.overall_play >= 85 ? '#4ade80' : (s.overall_play >= 70 ? '#38bdf8' : '#fda4af');
-        const lCol = s.overall_luck >= 90 ? '#fde047' : (s.overall_luck >= 75 ? '#f5c542' : (s.overall_luck >= 60 ? '#cbd5e1' : (s.overall_luck >= 45 ? '#c084fc' : '#f87171')));
         const rCls = s.rank === 1 ? 'r1' : (s.rank === 4 ? 'r4' : '');
         const vCls = s.seat === viewingSeat ? 'viewing' : '';
         const meHtml = s.seat === selfSeat ? `<span class="me-tag">我</span>` : '';
@@ -2168,8 +2180,7 @@
             ${mbHtml}
           </td>
           <td class="num">
-            <div class="big-num" style="color:${lCol};">${s.overall_luck}</div>
-            <div class="sub-meta" style="color:${lCol};">${escHtml(s.overall_luck_tag)}</div>
+            ${renderLuck(s, true)}
           </td>
           <td class="num">
             <div><span class="wl-win">${s.wins}和</span> <span class="wl-lose">${s.deal_ins}铳</span></div>
@@ -2300,7 +2311,6 @@
       const dtCls = dt >= 3000 ? 'pos' : (dt <= -3000 ? 'neg' : (dt === 0 ? 'zero' : ''));
       const dtStr = dt > 0 ? `+${fmtPts(dt)}` : (dt < 0 ? fmtPts(dt) : '±0');
       const pCls = r.play_score >= 80 ? 'hi' : (r.play_score < 60 ? 'lo' : '');
-      const lCls = r.luck_score >= 90 ? 'hi' : (r.luck_score < 30 ? 'lo' : '');
 
       let badsHtml = '';
       if (isOpen) {
@@ -2331,7 +2341,7 @@
           <div class="rd-lbl"><span class="rd-caret">${hasBads ? (isOpen ? '▾' : '▸') : '·'}</span><span>${escHtml(r.label)}</span></div>
           <div class="rd-delta ${dtCls}">${dtStr}</div>
           <div class="rd-play ${pCls}">${r.play_score}</div>
-          <div class="rd-luck ${lCls}">${r.luck_score}<small>${escHtml(r.luck_tag)}</small></div>
+          <div class="rd-luck">${renderLuck(r, false)}</div>
           <div class="rd-bad-col ${!hasBads ? 'none' : (isFocus ? 'focus' : '')}">${hasBads ? `${bads.length}手 ${isOpen ? '▴' : '▾'}` : '—'}</div>
         </div>
         ${badsHtml}
