@@ -7,8 +7,6 @@ const DIFF_OPTS = [
 ];
 
 let gState = null;
-let hoveredPlayPai = null;
-const playPanels = { ukeire: true, eval: true, hint: false };
 const SATORI_MODEL_TAG = "Satori 2.0";
 function checkedSatori(data) {
   if (data?.model_tag !== SATORI_MODEL_TAG) throw new Error("模型版本不匹配，请刷新后重试。");
@@ -323,13 +321,9 @@ function deakaPai(pai) {
 function syncRevealHandsBtn(btnId, hasHidden, isShown) {
   const btn = document.getElementById(btnId);
   if (!btn) return;
-  if (hasHidden) {
-    btn.style.display = "inline-flex";
-    btn.className = "fab-reveal" + (isShown ? " active" : "");
-    btn.textContent = isShown ? "隐暗牌" : "看暗牌";
-  } else {
-    btn.style.display = "none";
-  }
+  btn.disabled = !hasHidden;
+  btn.classList.toggle("active", hasHidden && isShown);
+  btn.setAttribute("aria-pressed", String(!!(hasHidden && isShown)));
 }
 
 function renderRecentPipsPill(pillId, recent10, buildTitle) {

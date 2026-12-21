@@ -16,7 +16,6 @@ async function run(browser) {
   const diagram = panel.locator(".pz-hand-diagram");
   const diagramRows = diagram.locator(".pz-diagram-row");
   const title = page.locator("#pzCardTitle");
-  const pill = page.locator("#pzVerdictPill");
 
   await page.goto(testOrigin + "/");
   await page.waitForFunction(() => pzData && !pzLoading);
@@ -59,7 +58,7 @@ async function run(browser) {
   async function answer(letter, expected, withDiagram = true) {
     assert.equal(await options.count(), 0);
     assert.equal(await diagram.count(), 0);
-    assert.equal(await pill.innerText(), "");
+    assert(await title.isVisible());
     const ranked = await page.evaluate(() => pzData.ranked.map(({letter, rel_prob, q}) => ({letter, rel_prob, q})));
     await page.keyboard.press(letter);
     if (withDiagram) {
@@ -72,9 +71,10 @@ async function run(browser) {
       await panel.getByText(/三索能防上家/).first().waitFor();
       assert.equal(await diagram.count(), 0);
     }
-    assert.equal(await pill.innerText(), grades[expected]);
-    assert.match(await title.innerText(),ranked[0].letter === letter ? /与首选一致/ : /首选/);
-    assert.match(await page.locator("#pzIntentHint").innerText(),/ΔQ [0-9.]+/);
+    assert(await title.isHidden());
+    assert.equal(await panel.locator(".mine .pz-score-grade").innerText(), grades[expected]);
+    assert.equal(await panel.locator(".pz-score-head b").innerText(), "Satori 2.0 推荐度");
+    assert.doesNotMatch(await panel.innerText(), /ΔQ|与首选一致/);
     assert.equal(await options.count(), ranked.length);
     assert.equal(await panel.locator(".pz-choice.mine").count(), 1);
     assert.equal(await panel.locator("details").count(),0);

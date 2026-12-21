@@ -1,5 +1,6 @@
 """Immediate teaching feedback for a completed decision. No lookahead or extra rollouts."""
 
+from backend.analysis.intent_analyzer import compute_discard_ukeire
 from backend.engine.board_utils import reconstruct_kyoku_state, rotate_kyoku_state
 from backend.teaching.live_calls import call_feedback
 from backend.teaching.discard_explanation import explain_discard
@@ -53,6 +54,9 @@ def _cut(view, first, other, evidence=None):
         return None
     c = explain_discard(view, a, b, evidence=evidence, ai_reach=first["mjai_type"] == "reach",
                         user_reach=other["mjai_type"] == "reach", details=False)
+    for move, side in ((first, "ai"), (other, "user")):
+        for key in ("shanten", "ukeire"):
+            move[key] = c[f"{side}_{key}"]
     return c["explanation"]
 
 
@@ -125,7 +129,7 @@ def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=Fa
     elif not result and mine["idx"] != 43:
         result = _explain(view, first, other, pick)
     if not result:
-        return None
+        result = ("行动取舍", f"这巡优先考虑{first['label']}。", "", None)
     topic, line, plan, diagram = result
     if pick["mjai_type"] in _CALLS and view["last_actor"] in (1, 2, 3):
         for move in (pick, alt):
@@ -138,6 +142,16 @@ def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=Fa
         return None
     pick["score"] = 100 * display_weight(loss)
     alt["score"] = 100 * display_weight(alt_loss)
+    for move, candidate in ((pick, mine), (alt, compare)):
+        if move["mjai_type"] in _CUTS and "shanten" not in move:
+            move.update(compute_discard_ukeire(view, move["pai"]))
+        move.update(action_idx=candidate["idx"], q=candidate["q"],
+                    disp_prob=candidate.get("prob"), components=candidate.get("components"),
+                    attribution_available=candidate.get("attribution_available", False),
+                    p_deal_in_now=candidate.get("p_deal_in_now"),
+                    shanten=move.get("shanten"), ukeire=move.get("ukeire"),
+                    grade=grade_q(best["q"], candidate["q"])[1],
+                    defensive_ok=move is pick and defensive_ok)
     return dict(turn=turn, topic=topic, grade=grade, agreed=agreed, pick=pick, other=alt,
                 defensive_ok=defensive_ok, text=line, plan=plan,
                 diagram=diagram, dora=view["dora_tiles"])

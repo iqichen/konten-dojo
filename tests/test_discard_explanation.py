@@ -36,7 +36,7 @@ class ExplanationTests(unittest.TestCase):
                     board=view, ai_pai=tiles[0], user_pai=tiles[1], evidence=options
                 ))["explanation"]
                 if name == "riichi-pressure":
-                    self.assertIn("即时放铳风险", exp["tip"]["follow"])
+                    self.assertNotIn("即时放铳风险", exp["tip"]["lead"] + exp["tip"]["follow"])
                 legal = [SimpleNamespace(action_type=ActionType.DISCARD, tile=t, consume_tiles=[])
                          for t in hand_to_136(tiles)]
                 candidates = [dict(o, idx=o["action_idx"], mjai=dict(type="dahai", pai=o["pai"]))

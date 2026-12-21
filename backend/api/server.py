@@ -200,7 +200,9 @@ def api_health():
 def api_public_rollout(req: PublicRolloutReq):
     try:
         bank = get_puzzle_bank()
-        return bank.start_analysis(*bank.public_inputs(req.puzzle_id), req.n, req.other_idx)
+        inputs = (get_session().live_public_inputs(req.puzzle_id, req.n, req.other_idx)
+                  if req.puzzle_id.startswith("live:") else bank.public_inputs(req.puzzle_id))
+        return bank.start_analysis(*inputs, req.n, req.other_idx)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -1,6 +1,7 @@
 """One hand plan and one reason for keeping or cutting a tile. Public view only."""
 from collections import Counter
 from math import isfinite
+from sys import float_info
 
 from backend.engine.board_utils import dora_from_marker
 from backend.analysis.intent_analyzer import count_visible_tiles
@@ -82,7 +83,7 @@ def model_note(c, topic, threats, evidence):
 
     a, b = TILE_CN[c["ai_pai"]], TILE_CN[c["user_pai"]]
     x, y = (o.get("p_deal_in_now") for o in evidence)
-    if all(number(p) and 0 <= p <= 1 for p in (x, y)) and (threats or abs(x - y) >= .03):
+    if all(number(p) and 0 <= p <= 1 for p in (x, y)) and abs(x - y) >= .02 - float_info.epsilon:
         return f"模型估计切{a}即时放铳风险约 {x:.1%}，切{b}约 {y:.1%}"
 
     if topic not in ("手牌路线", "牌效何切"):

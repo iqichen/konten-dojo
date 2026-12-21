@@ -156,6 +156,7 @@ class GameSession:
             "human_worst": None,
             "moments": [],
             "feedback": None,
+            "feedback_history": None,
             "reach_choice": None,
         }
 
@@ -312,6 +313,7 @@ class GameSession:
                 "human_worst": dict(ev["human_worst"]) if ev["human_worst"] else None,
                 "moments": list(ev["moments"]),
                 "feedback": ev["feedback"],
+                "feedback_history": ev["feedback_history"],
                 "reach_choice": ev["reach_choice"],
             },
             "human_match_eval": {
@@ -534,6 +536,7 @@ class GameSession:
         """Freeze the public position before stepping, even on the final discard."""
         h, ev = self.human_seat, self._round_eval
         ev["feedback"] = None
+        ev["feedback_history"] = None
         pending = ev["reach_choice"]
         ev["reach_choice"] = None
         if not pending and len(legal) <= 1:
@@ -558,6 +561,10 @@ class GameSession:
             ev["feedback"] = live_feedback(history, h, turn, before, chosen, options,
                                            declared=bool(pending),
                                            observation=None if pending else self.obs_map.get(h))
+            note = ev["feedback"]
+            if note and note["grade"] != "ok":
+                note["puzzle_id"] = "live:" + uuid.uuid4().hex
+                ev["feedback_history"] = history
         except Exception:
             logging.exception("Could not explain the last decision")
         if pending:
@@ -640,6 +647,16 @@ class GameSession:
             res = self.model.evaluate_state(self.states[seat], seat, "konten")
             self._eval_cache = (self._step_id, seat, res)
         return self._eval_cache[2]
+
+    def live_public_inputs(self, puzzle_id, n, other_idx):
+        with self.lock:
+            note = self._round_eval["feedback"]
+            if (not note or note.get("puzzle_id") != puzzle_id or n != 500
+                    or other_idx != note["pick"]["action_idx"]):
+                raise ValueError("上手复盘已失效或推演选项不匹配")
+            keys = ("action_idx", "mjai_type", "pai", "consumed")
+            actions = [{k: note[role][k] for k in keys} for role in ("other", "pick")]
+            return self._round_eval["feedback_history"], self.human_seat, actions
 
     def get_satori_hint(self):
         with self.lock:

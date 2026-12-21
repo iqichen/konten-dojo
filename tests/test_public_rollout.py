@@ -261,11 +261,11 @@ class PublicWorldTests(unittest.TestCase):
             PublicRolloutReq(puzzle_id="")
         with self.assertRaises(ValidationError):
             PublicRolloutReq(puzzle_id=DEMO,other_idx=1,n=4096)
-        for n in (64, 256, 40, 80, 200):
+        for n in (64, 256, 40, 100, 200):
             with self.assertRaises(ValidationError):
                 PublicRolloutReq(puzzle_id=DEMO, n=n)
         req = PublicRolloutReq(puzzle_id=PRESSURE)
-        self.assertEqual(req.n, 100)
+        self.assertEqual(req.n, 80)
         h,s,options = example(req.puzzle_id)
         self.assertEqual(h,public_history(h,s))
         self.assertEqual(options[1]["pai"],"9m")
@@ -332,9 +332,9 @@ class PublicJobs(unittest.TestCase):
             return {"n":run.n}
 
         with patch("backend.analysis.public_rollout.PublicRun.compute", compute):
-            job = bank.start_analysis(*self.inputs, 100)["job_id"]
+            job = bank.start_analysis(*self.inputs, 80)["job_id"]
             self.assertTrue(entered.wait(2))
-            self.assertEqual(bank.get_analysis(job), dict(job_id=job, status="computing", completed=20, n=100))
+            self.assertEqual(bank.get_analysis(job), dict(job_id=job, status="computing", completed=20, n=80))
             with self.assertRaises(ValueError):
                 bank.select_action(job, 20)
             bank.select_action(job, 8)
@@ -350,7 +350,7 @@ class PublicJobs(unittest.TestCase):
             self.assertFalse(bank.cancel_analysis(job)["ok"])
             self.assertTrue(done.wait(2))
             self.assertFalse(bank._jobs[deep].stop.is_set())
-            self.assertEqual(calls, [(100,20,None), (100,20,8), (500,20,8)])
+            self.assertEqual(calls, [(80,20,None), (80,20,8), (500,20,8)])
         with self.assertRaises(ValidationError):
             JobReq()
 

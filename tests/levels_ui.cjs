@@ -17,7 +17,7 @@ async function run(browser) {
   });
   const ready = level => page.waitForFunction(v => pzData?.level === v && !pzRevealed && !pzLoading, level);
   const answered = () => page.waitForFunction(() => {
-    const el = document.querySelector(".pz-scene");
+    const el = document.querySelector(".pz-ai-lead");
     return pzRevealed && el && !el.textContent.includes("正在核对");
   });
   const stats = () => page.evaluate(() => [pzStats.total, pzStats.correct, pzBestPick, puzzleGrade(getPickedOptionObj())]);
@@ -36,7 +36,7 @@ async function run(browser) {
   await answered();
   assert.equal(await page.locator(".pz-score-shape").getByText("1向听·16枚").count(), 2);
   assert.equal(await page.locator('.pz-ghost .tile[data-tile-key="4s"]').count(), 1);
-  assert.match(await page.locator(".pz-diff-bar-txt").innerText(), /四索.*三色同顺/);
+  assert.match(await page.locator(".pz-diff-bar-txt").innerText(), /四索[^]*三色同顺/);
   assert.deepEqual(await inView(), []);
   await open("discard-6m-vs-3p");
   await open("paired-eight");
@@ -45,8 +45,8 @@ async function run(browser) {
   assert.deepEqual(await stats(), [0,0,"D","mid"]);
   assert.equal(await page.locator(".pz-score-row.ok").count(), 1);
   assert.equal(await page.locator(".pz-score-row.mine .pz-score-grade").innerText(), "本手");
-  assert.match(await page.locator("#pzCardTitle").innerText(), /首选/);
-  assert.match(await page.locator(".pz-diff-bar-txt").innerText(), /七八九万.*雀头/);
+  assert.equal(await page.locator("#pzAnswerPanel .pz-score-head b").innerText(), "Satori 2.0 推荐度");
+  assert.match(await page.locator(".pz-diff-bar-txt").innerText(), /七八九万[^]*雀头/);
   assert.deepEqual(await inView(), []);
   const diagram = page.locator(".pz-diagram-groups").last();
   const highlighted = page.locator("#pzHumanHand .pz-hand-match");
@@ -87,7 +87,7 @@ async function run(browser) {
   await page.locator('[data-compare="28"]').press("Enter");
   assert.equal(explanations,count);
   await answered();
-  assert.match(await page.locator(".pz-diff-bar-txt").innerText(), /七八九万.*雀头/);
+  assert.match(await page.locator(".pz-diff-bar-txt").innerText(), /七八九万[^]*雀头/);
   assert.deepEqual(await inView(), []);
   console.log("PASS challenge comparisons preserve grade, pick and export");
 
@@ -135,7 +135,7 @@ async function run(browser) {
   assert.deepEqual(await inView(), []);
   await page.waitForFunction(() => ["ready","error"].includes(pzData.analysis_status), null, {timeout:150000});
   assert.equal(await page.evaluate(() => pzData.analysis_status), "ready");
-  assert(await page.evaluate(() => pzData.n_rollouts === 100 && Object.keys(pzData.analysis).length ===
+  assert(await page.evaluate(() => pzData.n_rollouts === 80 && Object.keys(pzData.analysis).length ===
     (puzzleGrade(getPickedOptionObj()) === "ok" ? 1 : 2)));
   console.log("PASS call tiles, teaching and full comparison rollout");
   assert.deepEqual(errors, []);

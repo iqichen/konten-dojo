@@ -21,9 +21,10 @@ const start = {
   pending_round_summary: null, last_decision: null,
 };
 const move = (pai, label, score, mjai_type = "dahai") =>
-  ({pai, label, score, mjai_type, consumed: []});
+  ({pai, label, score, mjai_type, consumed: [], action_idx:score === 100 ? 1 : 2,
+    q:Math.log(score / 100) * .85, p_deal_in_now:.012});
 const bad = {
-  turn: 1, grade: "bad", defensive_ok: true, agreed: false, topic: "手牌路线", dora: ["2m"],
+  puzzle_id:"live:bad", turn: 1, grade: "bad", defensive_ok: true, agreed: false, topic: "手牌路线", dora: ["2m"],
   pick: move("2m", "切二万", 0.25), other: move("1s", "切一索", 100),
   text: "切一索能保住这对宝牌。", plan: "保留门清立直的机会。",
   diagram: {kind: "shape", title: "保留对子", rows: [
@@ -131,14 +132,20 @@ async function run(browser) {
     assert.equal(await page.locator("#humanHand .hint-pick").count(), 0);
   }
   async function visible(d, grade) {
-    await coach.getByText(d.text, {exact:false}).first().waitFor();
+    const ok = d.grade === "ok";
+    await coach.getByText(ok ? d.pick.label : d.text, {exact:false}).first().waitFor();
     const text = await coach.innerText();
-    assert(text.includes(grade) && text.includes(d.pick.label) && text.includes(d.other.label), text);
+    assert(text.includes(grade) && text.includes(d.pick.label) && (ok || text.includes(d.other.label)), text);
     assert(!text.includes("本巡尚未选择"));
     assert.equal(await coach.locator("[data-hand-tiles]").count(), 0);
-    assert.equal(await coach.locator(".coach-option").count(), 2);
+    assert.equal(await coach.locator(".pz-score-row").count(), ok ? 1 : 2);
+    assert.equal(await coach.locator(".pz-score-head b").innerText(), "Satori 2.0 推荐度");
+    assert(await coach.locator(".pz-diff-card").evaluate(el =>
+      getComputedStyle(el).borderLeftWidth === "0px" && el.querySelector(".pz-scores").clientWidth === el.clientWidth));
+    assert.equal(await coach.locator(".pz-comparison").count(), ok ? 0 : 1);
+    assert.equal(await coach.locator("#playDeepBtn").count(), ok ? 0 : 1);
     const overflow = await coach.evaluate(root => [root, ...root.querySelectorAll(
-      ".coach-heading,.coach-option,.pz-diagram-row"
+      ".pz-score-row,.pz-diagram-row"
     )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.id || el.className));
     assert.deepEqual(overflow, []);
   }

@@ -42,6 +42,11 @@ class DecisionTipTests(unittest.TestCase):
         under_riichi = explanation()
         self.assertIn("现物一万能防对家", under_riichi)
         self.assertIn(comparison, under_riichi)
+        pair[1]["p_deal_in_now"] = .02499
+        self.assertNotIn("即时放铳风险", explanation())
+        pair[1]["p_deal_in_now"] = .025
+        self.assertIn("即时放铳风险", explanation())
+        pair[1]["p_deal_in_now"] = .052
         b["riichi_declared"][2] = False
         self.assertIn(comparison, explanation())
         pair[1].clear()

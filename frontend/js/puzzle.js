@@ -207,8 +207,13 @@ function stopRollout() {
   if (!job) return;
   rollout = null;
   // The start may still be in flight. Cancel its own ID even after navigation.
-  job.id.then(job_id => rolloutPost("cancel_analysis", {job_id})).catch(() => {});
+  const cancel = job_id => rolloutPost("cancel_analysis", {job_id});
+  (job.job_id ? cancel(job.job_id) : job.id.then(cancel)).catch(() => {});
   job.target.analysis_status = job.target.analysis ? "ready" : "cancelled";
+  if (job.target.live) {
+    job.target.analysis_total = null;
+    drawLiveCard();
+  }
 }
 
 function pickedAlternative() {
@@ -216,13 +221,17 @@ function pickedAlternative() {
   return puzzleGrade(pick) === "ok" ? undefined : pick?.action_idx;
 }
 
-function startRollout(n = 100) {
-  if (!pzData || activeTab !== "puzzle" || !pzData.puzzle_id) return;
+function startRollout(n = 80) {
+  if (libraryOpen || !pzData || activeTab !== "puzzle" || !pzData.puzzle_id) return;
   const other_idx = pzRevealed ? pickedAlternative() : undefined;
-  if (n === 100 && (rollout || (pzRevealed && pzData.analysis?.[other_idx ?? pzData.ranked[0].action_idx]))) return;
+  if (n === 80 && (rollout || (pzRevealed && pzData.analysis?.[other_idx ?? pzData.ranked[0].action_idx]))) return;
   stopRollout();
-  const id = rolloutPost("public_rollout", {puzzle_id: pzData.puzzle_id, n, other_idx: n === 500 ? other_idx : undefined});
-  rollout = {target: pzData, id, n, other_idx};
+  launchRollout(pzData, n, other_idx);
+}
+
+function launchRollout(target, n, other_idx) {
+  const id = rolloutPost("public_rollout", {puzzle_id: target.puzzle_id, n, other_idx: n === 500 ? other_idx : undefined});
+  rollout = {target, id, n, other_idx};
   watchRollout(rollout);
 }
 
@@ -236,14 +245,19 @@ function submitRolloutPick() {
 
 async function watchRollout(job) {
   const {target, other_idx} = job;
-  const current = () => rollout === job && target === pzData && job.other_idx === other_idx;
+  const current = () => rollout === job && target === (target.live ? liveCard : pzData) && job.other_idx === other_idx;
+  const refresh = () => {
+    if (target.live) drawLiveCard();
+    else if (pzRevealed) renderPuzzleAnswer();
+  };
   target.analysis_status = "computing";
   target.analysis_total = job.n;
   target.analysis_completed = 0;
   try {
     const job_id = await job.id;
     if (!current()) return;
-    if (other_idx !== undefined && job.n === 100) {
+    job.job_id = job_id;
+    if (other_idx !== undefined && job.n === 80) {
       const id = await rolloutPost("select_action", {job_id, other_idx});
       if (id !== job_id) throw new Error("推演任务不匹配");
     }
@@ -254,8 +268,9 @@ async function watchRollout(job) {
       if (!res.ok || data.job_id !== job_id) throw new Error("推演任务不匹配");
       if (data.status === "computing") {
         target.analysis_completed = data.completed ?? 0;
-        if (pzRevealed) {
-          const status = document.querySelector(".pz-public-box [role=status]");
+        if (target.live || pzRevealed) {
+          const panel = target.live ? "#playCoach" : "#pzAnswerPanel";
+          const status = document.querySelector(panel + " .pz-public-head [role=status]");
           if (status) status.textContent = rolloutStatus(target);
         }
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -265,23 +280,33 @@ async function watchRollout(job) {
       target.analysis = data.data;
       target.n_rollouts = data.n;
       target.analysis_status = "ready";
-      if (pzRevealed) renderPuzzleAnswer();
+      if (target.live) rollout = null;
+      refresh();
       return;
     }
   } catch (err) {
     if (!current()) return;
     stopRollout();
     target.analysis_status = "error";
-    if (pzRevealed) renderPuzzleAnswer();
+    refresh();
     showToast(err.message);
   }
 }
 
-function triggerDeepRollout() {
+function triggerDeepRollout(live = false) {
+  if (live) {
+    if (libraryOpen || activeTab !== "play" || !liveCard?.puzzle_id || liveCard.n_rollouts === 500) return;
+    if (rollout?.target === liveCard) return stopRollout();
+    if (busy && !gState?.waiting_for_bots) return;
+    launchRollout(liveCard, 500, liveCard.pick.action_idx);
+    drawLiveCard();
+    return;
+  }
   if (!pzRevealed || pzLoading) return;
-  if (rollout?.n === 500 && pzData.analysis_status === "computing") {
+  if (rollout?.target === pzData && pzData.analysis_status === "computing") {
+    const resume = rollout.n === 500;
     stopRollout();
-    startRollout();
+    if (resume) startRollout();
   } else startRollout(500);
   renderPuzzleAnswer();
 }
@@ -330,8 +355,8 @@ function restorePuzzleFromHistory(idx) {
   pzBestPick = entry.bestPick;
   pzRevealed = entry.revealed;
   pzShowHiddenHands = false;
-  renderPuzzle();
   startRollout();
+  renderPuzzle();
 }
 
 function prevPuzzle() {
@@ -374,14 +399,7 @@ async function loadPuzzle(forceNew = false) {
   document.getElementById("pzAnswerPanel").textContent = {
     guided:"正在挑选适合看图练习的题目…", challenge:"正在挑选需要权衡的局面…", standard:"正在出题…",
   }[pzLevel];
-  const title = document.getElementById("pzCardTitle");
-  delete title.dataset.grade;
-  document.getElementById("pzDefense").hidden = true;
-  title.textContent = "准备下一题";
-  document.getElementById("pzVerdictPill").className = "verdict-pill";
-  document.getElementById("pzVerdictPill").textContent = "";
-  document.getElementById("pzIntentHint").textContent = "";
-  document.getElementById("pzDeepBtn").style.display = "none";
+  document.getElementById("pzCardTitle").textContent = "准备下一题";
   try {
     const res = await fetch("/api/puzzle", {
       method: "POST",
@@ -634,18 +652,9 @@ function renderPuzzleAnswer() {
   const dt = pzData.board.dora_tiles;
   const ansEl = document.getElementById("pzAnswerPanel");
   const oldFocus = document.activeElement?.closest("#pzAnswerPanel [data-hand-tiles]");
-  const hintLbl = document.getElementById("pzIntentHint");
-  const deepBtn = document.getElementById("pzDeepBtn");
-  const verdictEl = document.getElementById("pzVerdictPill");
-  const title = document.getElementById("pzCardTitle");
   syncRevealHandsBtn("pzRevealBtn", !!pzData.hidden_hands, pzShowHiddenHands);
   if (!pzRevealed) {
-    delete title.dataset.grade;
-    document.getElementById("pzDefense").hidden = true;
     ansEl.closest(".pz-scroll-wrap").scrollTop = 0;
-    if (hintLbl) hintLbl.textContent = "";
-    if (deepBtn) deepBtn.style.display = "none";
-    if (verdictEl) { verdictEl.className = "verdict-pill"; verdictEl.textContent = ""; }
     if (freeMode) {
       ansEl.innerHTML = `<div style="color:#9cc2b4;line-height:1.65;padding:6px 2px;">
         点击手牌或上方的动作作答。
@@ -664,23 +673,6 @@ function renderPuzzleAnswer() {
         ${term ? `<div class="pz-meaning">${term.term} · ${evidenceText(term.meaning)}</div>` : ""}</div>`);
     }
   } else {
-    const {grade, q_loss, defensive_ok} = assessPuzzleChoice(pzData, pickedObj);
-    const first = pzData.ranked[0];
-    title.dataset.grade = grade;
-    title.textContent = first.action_idx === pickedObj.action_idx ? "与首选一致"
-      : `首选 ${puzzleActionName(first)}`;
-    document.getElementById("pzDefense").hidden = !defensive_ok;
-    verdictEl.className = "verdict-pill " + ({ok:"ok", mid:"partial", bad:"no"}[grade] || "");
-    verdictEl.textContent = puzzleGradeLabel(grade);
-    hintLbl.textContent = "ΔQ " + puzzleQText(q_loss);
-    const running = rollout?.n === 500 && pzData.analysis_status === "computing";
-    const available = pzData.puzzle_id;
-    deepBtn.style.display = "inline-flex";
-    deepBtn.disabled = !available || pzData.n_rollouts >= 500;
-    deepBtn.classList.toggle("running", running);
-    deepBtn.textContent = running ? "取消推演" : "500 推演";
-    deepBtn.title = !available ? "此存档缺少推演所需的局面" : running ? "取消本次推演"
-      : deepBtn.disabled ? "已完成 500 盘" : "按公开信息重新推演 500 盘";
     if (!ansEl.querySelector(".pz-diff-card")) ansEl.closest(".pz-scroll-wrap").scrollTop = 0;
     const focus = document.activeElement?.closest("[data-compare], [data-term]");
     ansEl.innerHTML = puzzleDiffCard(pzData, pickedObj, dt, pzData._evidence);

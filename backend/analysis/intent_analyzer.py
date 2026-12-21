@@ -603,7 +603,7 @@ def analyze_puzzle_options(
     pov_seat: int,
     board: dict,
     ranked_options: List[dict],
-    n_rollouts: int = 100,
+    n_rollouts: int = 80,
     cancel_check: Optional[Callable[[], bool]] = None,
     on_partial: Optional[Callable[[Dict[int, Dict[str, Any]], int, int], None]] = None,
     force_all_options: bool = False,

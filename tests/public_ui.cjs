@@ -26,15 +26,17 @@ async function run(browser) {
   const generated = () => page.waitForFunction(() => pzData?.puzzle_id && !pzLoading && !pzRevealed);
   await page.goto(testOrigin + "/?level=challenge");
   await generated();
-  await done(100);
+  await done(80);
   const [id,first] = await page.evaluate(() => [pzData.puzzle_id,pzData.ranked[0]]);
-  assert.deepEqual(requests, [{puzzle_id:id,n:100}]);
+  assert.deepEqual(requests, [{puzzle_id:id,n:80}]);
   assert.deepEqual(await page.evaluate(()=>Object.keys(pzData.analysis)), [String(first.action_idx)]);
   await page.keyboard.press(first.letter);
-  assert.match(await box.innerText(), /公开推演\s*100 盘/);
+  assert.match(await box.innerText(), /80盘模拟/);
   assert.equal(await box.locator(".pz-public-track").count(),2);
   assert.match(await box.innerText(),/和牌率[^]*放铳率[^]*局均收支/);
-  assert.equal(await card.locator(".pz-cut-risk").count(),4);
+  const risks = await page.evaluate(() => pzData.ranked.slice(0,4).map(o => o.p_deal_in_now));
+  assert.equal(await card.locator(".pz-cut-risk").count(),
+    Math.max(...risks) - Math.min(...risks) >= .02 - Number.EPSILON ? risks.length : 0);
   assert.equal(await card.locator(".pz-comparison > .pz-radar + .pz-public-box").count(),1);
   await page.evaluate(() => {
     Object.assign(pzData.ranked[2], {mjai_type:"reach", attribution_available:false});
@@ -44,8 +46,8 @@ async function run(browser) {
   assert(await box.evaluate(el => el.offsetWidth === el.parentElement.clientWidth));
   await card.locator(".pz-score-row").nth(1).click();
   assert.equal(await card.locator(".pz-radar").count(),1);
-  assert.equal(await deep.innerText(),"500 推演");
-  assert.equal(await deep.evaluate(el=>el.nextElementSibling.id),"genPuzzleBtn");
+  assert.equal(await deep.innerText(),"500盘");
+  assert.equal(await box.locator(".pz-public-head #pzDeepBtn").count(),1);
   await deep.click();
   await done(500);
   assert.deepEqual(requests[1], {puzzle_id:id,n:500});
@@ -56,8 +58,8 @@ async function run(browser) {
     pzData.ranked.find(o => puzzleGrade(o) !== "ok")]);
   assert(other, "need a distinct alternative");
   await page.keyboard.press(other.letter);
-  await done(100);
-  assert.match(await box.innerText(), /公开推演\s*100 盘/);
+  await done(80);
+  assert.match(await box.innerText(), /80盘模拟/);
   assert.equal(await box.locator(".pz-public-track").count(),4);
   assert.match(await box.innerText(), /和牌率[^]*放铳率[^]*局均收支[^]* vs /);
   assert.match(await box.getAttribute("aria-label"), /你选/);
@@ -65,13 +67,13 @@ async function run(browser) {
   await deep.click();
   await done(500);
   assert.deepEqual(requests[3], {puzzle_id:next,n:500,other_idx:other.action_idx});
-  assert.match(await box.innerText(),/公开推演\s*500 盘/);
+  assert.match(await box.innerText(),/500盘模拟/);
   assert(await box.evaluate(el => el.scrollWidth <= el.clientWidth+1));
   await page.locator("#prevPzBtn").click();
-  assert.match(await box.innerText(), /公开推演\s*500 盘/);
+  assert.match(await box.innerText(), /500盘模拟/);
   assert.equal(requests.length,4);
   assert.deepEqual(errors,[]);
-  console.log("PASS public 100 and 500, single and paired results, history and request targets");
+  console.log("PASS public 80 and 500, single and paired results, history and request targets");
 }
 
 (async()=>{

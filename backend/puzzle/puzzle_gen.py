@@ -108,7 +108,7 @@ class PuzzleBank:
             return public_history(meta["kyoku_events"], seat), seat, actions
 
     def start_analysis(self, events, seat, options, n, other_idx=None):
-        if n not in (100, 500) or (n == 100 and other_idx is not None):
+        if n not in (80, 500) or (n == 80 and other_idx is not None):
             raise ValueError("普通推演从首选开始，深度推演为 500 盘")
         self.start_worker()
         job = Job(PublicRun(events, seat, n, self.model), options)
@@ -138,7 +138,7 @@ class PuzzleBank:
             if job_id not in self._jobs:
                 raise ValueError("推演任务已失效")
             job = self._jobs[job_id]
-            if job.run.n != 100:
+            if job.run.n != 80:
                 raise ValueError("深度推演不可追加动作")
             self._select(job, idx)
             self._worker_cv.notify_all()

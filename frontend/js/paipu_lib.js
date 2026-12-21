@@ -237,8 +237,8 @@ function renderPaipuLibrary() {
 
   const cleanBtn = document.getElementById("plCleanBtn");
   if (cleanBtn) {
-    cleanBtn.className = "fab-clean" + (paipuCleanMode ? " active" : "");
-    cleanBtn.textContent = paipuCleanMode ? "完成" : "清理";
+    cleanBtn.classList.toggle("active", paipuCleanMode);
+    cleanBtn.setAttribute("aria-pressed", String(paipuCleanMode));
     cleanBtn.title = paipuCleanMode ? "退出清理模式" : "进入清理模式删除不需要的牌谱";
   }
 
@@ -270,7 +270,7 @@ function renderPaipuLibrary() {
   if (!shown.length) {
     listEl.innerHTML = `<div class="pl-empty">
       暂无此类牌谱。<br>
-      · 点击右下角 <b>存局</b> 可保存当前何切或全局进度<br>
+      · 点击右下角 <b>保存牌谱</b> 可保存当前何切或全局进度<br>
       · 雀魂 / 天凤复盘牌谱时会自动归档至此<br>
       · 支持直接拖入 JSON 文件导入
     </div>`;

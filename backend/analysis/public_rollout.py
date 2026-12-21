@@ -157,7 +157,7 @@ class PublicRun:
         return dict(data=data, report=report, n=self.n)
 
 
-def public_rollout(events, seat, first, other, *, n=100, seed=51423, condition=True, cancelled=None,
+def public_rollout(events, seat, first, other, *, n=80, seed=51423, condition=True, cancelled=None,
                    model=None):
     run = PublicRun(events, seat, n, model or SatoriModel.get(), seed, condition)
     options = _legal_pair(run.position, first, other)

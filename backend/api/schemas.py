@@ -43,7 +43,7 @@ class PublicRolloutReq(BaseModel):
     model_config = {"extra": "forbid"}
     puzzle_id: str = Field(min_length=1)
     other_idx: Optional[int] = None
-    n: Literal[100, 500] = 100
+    n: Literal[80, 500] = 80
 
 
 class JobReq(BaseModel):

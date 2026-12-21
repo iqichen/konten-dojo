@@ -18,7 +18,10 @@ function toggleDockPopover(popId) {
   if (el) el.classList.toggle("show");
 }
 
+let libraryOpen = false;
 function _applyDockModeUi(dockMode) {
+  libraryOpen = dockMode === "paipu";
+  if (libraryOpen) stopRollout();
   closeAllDockPopovers();
 
   const seg = document.getElementById("modeSeg");
@@ -99,13 +102,16 @@ window.addEventListener("pageshow", event => {
 });
 
 function switchTab(tab, autoload = true) {
-  if (tab !== "puzzle") stopRollout();
+  if (tab !== activeTab) stopRollout();
   activeTab = tab;
   _applyDockModeUi(tab);
   if (tab === "puzzle") {
     renderPuzzleStats();
     if (autoload && !pzData && !pzLoading) loadPuzzle();
-    else if (autoload && !pzLoading) startRollout();
+    else if (autoload && !pzLoading) {
+      startRollout();
+      if (pzRevealed) renderPuzzleAnswer();
+    }
   } else if (tab === "play") {
     updatePlayCfgSummary();
   }
@@ -383,6 +389,7 @@ async function loadReplayIntoPlay(replayObj, toastMsg) {
     alert("该牌局文件缺少读档种子，无法切入实战。");
     return;
   }
+  stopRollout();
   clearBotTimer();
   const res = await fetch("/api/import_game", {
     method: "POST",
@@ -739,6 +746,7 @@ async function loadMajsoulMistakeItem(idx) {
 }
 
 async function loadMajsoulPlayTurn(jobId, itemIndex, wallMode = "original") {
+  stopRollout();
   clearBotTimer();
   const diffs = [
     document.getElementById("diff1").value || "konten",

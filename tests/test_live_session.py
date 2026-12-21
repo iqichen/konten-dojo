@@ -45,6 +45,27 @@ def _choose(session, state, kind, tile=None):
 
 
 class DecisionGradeTests(unittest.TestCase):
+    def test_live_public_inputs_only_allow_current_pair(self):
+        from threading import Lock
+        from backend.engine.session import GameSession
+
+        session = GameSession.__new__(GameSession)
+        session.lock = Lock()
+        session.human_seat = 2
+        history = [{"type": "start_kyoku"}]
+        first = dict(action_idx=0, mjai_type="dahai", pai="1m", consumed=[])
+        picked = dict(action_idx=1, mjai_type="dahai", pai="2m", consumed=[])
+        note = dict(puzzle_id="live:test", other=first, pick=picked)
+        session._round_eval = dict(feedback=note, feedback_history=history)
+        self.assertEqual(session.live_public_inputs("live:test", 500, 1),
+                         (history, 2, [first, picked]))
+        for args in (("live:test", 80, 1), ("live:test", 500, 0), ("live:old", 500, 1)):
+            with self.assertRaises(ValueError):
+                session.live_public_inputs(*args)
+        session._round_eval = session._make_empty_round_eval()
+        with self.assertRaises(ValueError):
+            session.live_public_inputs("live:test", 500, 1)
+
     def test_invalid_values_are_ungraded(self):
         from backend.ai.satori_engine import grade_q
 
@@ -91,6 +112,14 @@ class DecisionGradeTests(unittest.TestCase):
                 review = _score_decision(row, qs, None)
                 self.assertTrue(feedback["defensive_ok"])
                 self.assertEqual(feedback["grade"], expected)
+                for role, index in (("other", 0), ("pick", 1)):
+                    move = feedback[role]
+                    self.assertEqual(move["action_idx"], index)
+                    self.assertEqual(move["q"], qs[index])
+                    self.assertEqual(move["grade"], expected if index else "ok")
+                    self.assertEqual(move["defensive_ok"], bool(index))
+                    self.assertTrue({"disp_prob", "components", "attribution_available",
+                                     "p_deal_in_now", "shanten", "ukeire"} <= move.keys())
                 self.assertEqual(session._human_match_eval["recent"][-1], expected)
                 self.assertEqual(options[1]["is_best"], expected == "ok")
                 self.assertEqual(review["q_loss"], loss)

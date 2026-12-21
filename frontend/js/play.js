@@ -155,161 +155,33 @@ function renderLiveEvalPanel() {
   }
 }
 
-function togglePlayPanel(key) {
-  playPanels[key] = !playPanels[key];
-  const cardMap = { ukeire: "cardUkeire", hint: "cardHint" };
-  const chevMap = { ukeire: "chevUkeire", hint: "chevHint" };
-  const isOpen = playPanels[key];
-  const card = document.getElementById(cardMap[key]);
-  if (card) card.classList.toggle("collapsed", !isOpen);
-  const chev = document.getElementById(chevMap[key]);
-  if (chev) chev.textContent = isOpen ? "▾" : "▴";
-
-  if (key === "ukeire") {
-    if (isOpen) renderUkeirePanel();
-  } else if (key === "hint") {
-    if (isOpen) {
-      if (
-        gState &&
-        !gState.pending_round_summary &&
-        !gState.game_over &&
-        gState.legal_actions &&
-        gState.legal_actions.length > 0 &&
-        (!gState.hint || !gState.hint.available)
-      ) {
-        askHint();
-      } else {
-        render();
-      }
-    } else {
-      render();
-    }
-  }
-}
-
-function previewUkeire(pai) {
-  if (!playPanels.ukeire) return;
-  hoveredPlayPai = pai;
-  renderUkeirePanel();
-}
-
-function renderUkeirePanel() {
-  const el = document.getElementById("ukeirePanel");
-  if (!gState || !playPanels.ukeire) return;
-  let html = "";
-  const umap = gState.ukeire_map || {};
-  const keys = Object.keys(umap);
-  const waits = gState.wait_counts || [];
-
-  if (keys.length > 0) {
-    let targetPai = (hoveredPlayPai && umap[hoveredPlayPai]) ? hoveredPlayPai : null;
-    if (!targetPai) {
-      // Default to the best-shanten, highest-ukeire discard
-      targetPai = keys.slice().sort((a, b) => (umap[a].shanten - umap[b].shanten) || (umap[b].ukeire - umap[a].ukeire))[0];
-    }
-    const info = umap[targetPai];
-    const shTxt = info.shanten === 0 ? "听牌" : `${info.shanten} 向听`;
-    const isHover = hoveredPlayPai === targetPai;
-    html += `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-      <span style="display:inline-flex;align-items:center;gap:5px;color:#eef5f2;font-weight:700;">
-        ${isHover ? "悬停切" : "最大牌效切"} ${tileHtml(targetPai, "xs")}
-      </span>
-      <span class="uke-tag">${shTxt} · 进张 ${info.ukeire} 枚</span>
-    </div>`;
-    if (info.tiles && info.tiles.length > 0) {
-      const showTiles = info.tiles.slice(0, 14);
-      html += `<div class="mini-tiles-grid">` + showTiles.map(t =>
-        `<div class="mini-tile-item">${tileHtml(t.pai, "xs")}<span class="mini-tile-cnt">×${t.rem}</span></div>`
-      ).join("") + (info.tiles.length > 14 ? `<span style="font-size:10px;color:#8fb8aa;">+${info.tiles.length - 14}种</span>` : "") + `</div>`;
-    } else {
-      html += `<div style="color:#8fb8aa;margin-top:4px;">无有效进张。</div>`;
-    }
-  } else if (waits.length > 0) {
-    const totalRem = waits.reduce((s, w) => s + w.rem, 0);
-    html += `<div style="display:flex;justify-content:space-between;align-items:center;">
-      <b style="color:#f5c542;">听牌中</b>
-      <span class="uke-tag">剩余 ${totalRem} 枚</span>
-    </div>`;
-    html += `<div class="mini-tiles-grid">` + waits.map(w =>
-      `<div class="mini-tile-item">${tileHtml(w.pai, "xs")}<span class="mini-tile-cnt ${w.rem === 0 ? 'zero' : ''}">剩${w.rem}</span></div>`
-    ).join("") + `</div>`;
-  } else {
-    const shDesc = gState.shanten < 0 ? "可和牌" : (gState.shanten === 0 ? "0 向听 (可听牌)" : `当前 ${gState.shanten} 向听`);
-    html += `<div style="color:#89aba0;">${shDesc}（轮到你切牌时悬停手牌看进张）。</div>`;
-  }
-
-  // Always show Riichi Genbutsu (现物) defense quick-check when any opponent is in Riichi!
-  const rs = gState.riichi_safe || [];
-  if (rs.length > 0) {
-    html += `<div class="safe-banner">`;
-    for (const r of rs) {
-      html += `<div class="safe-head">对 ${r.label}(${r.wind}) 立直现物：</div>`;
-      if (r.safe_tiles && r.safe_tiles.length > 0) {
-        html += `<div class="mini-tiles-grid" style="margin-top:2px;margin-bottom:5px;">` +
-          r.safe_tiles.map(p => tileHtml(p, "xs")).join("") + `</div>`;
-      } else {
-        html += `<div style="font-size:11px;color:#fca5a5;margin-bottom:4px;">手牌中无现物安牌！</div>`;
-      }
-    }
-    html += `</div>`;
-  }
-
-  el.innerHTML = html;
-}
-
-function renderHintPanel() {
-  const el = document.getElementById("hintPanel");
-  const h = gState && gState.hint;
-  if (!h || !h.available || !h.top || h.top.length === 0) {
-    el.innerHTML = `<span style="color:#89aba0;">轮到你时显示 Satori 最推荐的五手及评分。</span>`;
-    return;
-  }
-  el.innerHTML = h.top.map((item, i) => `
-    <div class="hint-item">
-      <div style="flex:1;">
-        <div style="display:flex;justify-content:space-between;">
-          <b>${i === 0 ? "★ " : ""}${item.label}</b>
-          <span style="color:#7dd3fc;">${item.prob}% <small style="color:#94a3b8;">(Q=${puzzleQText(item.q)})</small></span>
-        </div>
-        <div class="hint-bar-bg"><div class="hint-bar-fill" style="width:${Math.min(100, item.prob)}%"></div></div>
-      </div>
-    </div>
-  `).join("");
-}
-
 // Review the completed move, even while the table advances. The current hand
 // and future dora must never replace the tiles from the decision being shown.
+let liveCard = null;
+
+function drawLiveCard() {
+  if (!liveCard) return;
+  const d = liveCard;
+  const lesson = d.grade === "ok" ? null : {
+    topic:d.topic, tip:{lead:d.text, follow:d.plan}, diagram:d.diagram,
+  };
+  document.getElementById("playCoach").innerHTML =
+    puzzleDiffCard(d, d.pick, d.dora || [], {explanation:lesson});
+}
+
 function renderPlayCoach(d) {
   const box = document.getElementById("playCoach");
   const key = d ? JSON.stringify(d) : "";
   if (box._lastDecision === key) return;
+  if (rollout?.target.live) stopRollout();
   box._lastDecision = key;
   box.hidden = !d;
   box.replaceChildren();
+  liveCard = null;
   if (!d) return;
-  const verdict = d.grade === "ok" ? (d.agreed ? "妙手 · 选对了" : "妙手 · 两手都好")
-    : d.grade === "mid" ? "本手 · 看取舍" : "恶手 · 建议调整";
-  const option = (move, label) => {
-    const score = Math.max(0, Math.min(100, move.score));
-    const value = score < 1 ? "&lt;1" : Math.round(score);
-    const tile = move.pai ? tileHtmlForBoard(move.pai, d.dora || [], "xs") : "";
-    return `<div class="coach-option">
-      <div><small>${label}</small><strong>${value}<small> 分</small></strong></div>
-      <div class="coach-face">${tile}<b>${evidenceText(move.label)}</b></div>
-      <div class="coach-track"><i style="width:${score}%"></i></div>
-    </div>`;
-  };
-  box.className = "coach-" + d.grade;
-  box.innerHTML = `<div class="coach-heading">
-      <b>上手复盘 <span>第 ${d.turn} 巡</span></b><strong>${verdict}</strong>
-    </div>
-    <div class="coach-options" title="Satori 相对评分，首选为 100 分，不能换算成和牌率">
-      ${option(d.pick, d.agreed ? "同选" : "你选")}
-      ${option(d.other, d.agreed ? "另一手" : "Satori 首选")}
-    </div>
-    <div class="coach-reason"><b>${evidenceText(d.topic)}</b>${d.defensive_ok ? "<small>防守合理</small> · " : ""}${evidenceText(d.text)}</div>
-    ${d.plan ? `<p>${evidenceText(d.plan)}</p>` : ""}
-    ${puzzleDiagram(d.diagram, d.dora || [], [], false)}`;
+  liveCard = {...d, live:true, mode:"free", model_tag:SATORI_MODEL_TAG,
+    board:{human_hand:[]}, ranked:d.grade === "ok" ? [d.pick] : [d.other, d.pick]};
+  drawLiveCard();
   const side = document.getElementById("playSideBody");
   if (side.scrollTop > box.offsetHeight / 2) side.scrollTop = 0;
 }
@@ -347,29 +219,19 @@ function render() {
     }
   }
 
-  // Highlight the first discard only while the suggestion panel is expanded.
-  let hintPai = null;
-  if (playPanels.hint && gState.hint && gState.hint.available && gState.hint.top && gState.hint.top[0]) {
-    const m = gState.hint.top[0].mjai;
-    if (m && m.type === "dahai") hintPai = m.pai;
-  }
-
   // Render human hand
   const hand = gState.human_hand || [];
   const ronSet = (playShowHiddenHands && Array.isArray(gState.ron_tiles))
     ? new Set(gState.ron_tiles)
     : null;
-  hoveredPlayPai = null;
   document.getElementById("humanHand").innerHTML = hand.map((pai, i) => {
     const isLastDrawn = gState.has_drawn_gap && i === hand.length - 1;
     const actIdx = discardMap[pai];
     const canPlay = actIdx !== undefined && !busy;
     let extra = isLastDrawn ? "drawn-gap " : "";
     extra += canPlay ? "playable " : "disabled ";
-    if (hintPai && pai === hintPai && canPlay) extra += "hint-pick ";
     if (ronSet && ronSet.has(deakaPai(pai))) extra += "ron-danger ";
-    const htmlTile = tileHtml(pai, "lg", extra, canPlay ? `doAction(${actIdx})` : "");
-    return canPlay ? htmlTile.replace("<div ", `<div onmouseenter="previewUkeire('${pai}')" `) : htmlTile;
+    return tileHtml(pai, "lg", extra, canPlay ? `doAction(${actIdx})` : "");
   }).join("");
 
   // Render action buttons (win / riichi / call / pass), ordered so 跳过 is always last
@@ -414,11 +276,8 @@ function render() {
   // Render right sidebar panels
   const undoBtn = document.getElementById("undoPlayBtn");
   if (undoBtn) undoBtn.disabled = busy || !gState.can_undo;
-  if (undoBtn) undoBtn.classList.toggle("coach-retry", gState.last_decision?.grade === "bad");
   renderPlayCoach(gState.last_decision);
-  if (playPanels.hint) renderHintPanel();
   renderLiveEvalPanel();
-  renderUkeirePanel();
 
   // Modals
   const modalBg = document.getElementById("summaryModal");
@@ -570,16 +429,6 @@ async function afterStateUpdate() {
     botTimer = setTimeout(stepBotOnce, botSpeedMs);
     return;
   }
-  if (
-    gState &&
-    playPanels.hint &&
-    !gState.pending_round_summary &&
-    !gState.game_over &&
-    gState.legal_actions &&
-    gState.legal_actions.length > 0
-  ) {
-    await askHint();
-  }
 }
 
 async function stepBotOnce() {
@@ -623,6 +472,7 @@ async function fetchState() {
 
 async function doAction(idx) {
   if (busy) return;
+  if (rollout?.target.live) stopRollout();
   clearBotTimer();
   playShowHiddenHands = false;
   busy = true;
@@ -655,6 +505,7 @@ async function requestPlayUpdate(url, body, failure, onSuccess) {
     showToast("操作处理中，请稍后重试");
     return;
   }
+  if (rollout?.target.live) stopRollout();
   const waiting = gState?.waiting_for_bots;
   clearBotTimer();
   busy = true;
@@ -716,25 +567,6 @@ async function updateDifficultiesLive() {
     document.getElementById("diff3").value,
   ];
   await requestPlayUpdate("/api/set_difficulty", { difficulties: diffs }, "难度更新失败");
-}
-
-let playHintGen = 0;
-async function askHint() {
-  if (!gState) return;
-  const state = gState;
-  const gen = ++playHintGen;
-  const key = () => JSON.stringify([gState?.round_label, gState?.replay?.steps?.length]);
-  const reqKey = key();
-  try {
-    const res = await fetch("/api/hint", { method: "POST" });
-    if (!res.ok) throw new Error(String(res.status));
-    const hint = await res.json();
-    if (gen !== playHintGen || state !== gState || key() !== reqKey) return;
-    gState.hint = hint.available ? checkedSatori(hint) : hint;
-    if (playPanels.hint) render();
-  } catch (err) {
-    console.error(err);
-  }
 }
 
 /* ==================== 一念之间 (Puzzle Mode) ==================== */
