@@ -82,13 +82,13 @@
     color: #eef5f2;
     padding: 5px 10px;
     cursor: pointer;
-    transition: all 0.15s;
+    transition: background-color 0.14s, color 0.14s, border-color 0.14s;
     white-space: nowrap;
   }
   select { padding: 4px 7px; }
-  button:hover { background: #214a3e; border-color: rgba(255,255,255,0.35); }
+  button:hover:not(:disabled) { background: #214a3e; border-color: rgba(255,255,255,0.35); }
   button.primary { background: #1e7a56; border-color: #34d399; font-weight: 600; }
-  button.primary:hover { background: #25966a; }
+  button.primary:hover:not(:disabled) { background: #25966a; }
 
   .side-card {
     background: rgba(255,255,255,0.03);
@@ -599,7 +599,7 @@
     cursor: pointer;
     transition: color 0.16s;
   }
-  .mode-seg-btn:hover { color: #eef5f2; background: transparent; }
+  .mode-seg-btn:hover { color: #eef5f2; background: transparent; border-color: transparent; }
   .mode-seg-btn.active { color: #f6fcf9; }
 
   /* Unified Compact Row-2 Toolbar & Collapsible Stats Bar */
@@ -622,9 +622,10 @@
     display:block; width:100%; border:0; background:transparent; text-align:left;
     padding:6px 10px; border-radius:5px; font-size:12px; color:#c7dfd5;
   }
-  .tb-menu button:hover { background:rgba(255,255,255,.06); color:#f4fbf8; }
-  .tb-menu button[aria-pressed="true"] {
-    background:rgba(53,196,139,.16); color:#7ae5b8; font-weight:600;
+  .tb-menu button:hover { background:rgba(255,255,255,.06); color:#f4fbf8; border-color:transparent; }
+  .tb-menu button[aria-pressed="true"],
+  .tb-menu button[aria-pressed="true"]:hover {
+    background:rgba(53,196,139,.16); color:#7ae5b8; font-weight:600; border-color:transparent;
   }
   .tb-group {
     display: inline-flex;
@@ -909,7 +910,18 @@
   }
   .fab-ghost:hover:not(:disabled):not(.active) {
     background: rgba(255, 255, 255, 0.06);
+    border-color: transparent;
     color: #eef8f4;
+  }
+  .dock-fab .fab-ghost.active:hover:not(:disabled) {
+    background: rgba(52, 211, 153, 0.18);
+    border-color: transparent;
+    color: #6ee7b7;
+  }
+  #plCleanBtn.active:hover:not(:disabled) {
+    background: rgba(248, 113, 113, 0.18);
+    border-color: transparent;
+    color: #ff9191;
   }
   .dock-fab button:disabled {
     opacity: 0.46;
@@ -924,6 +936,12 @@
     border-radius: 7px;
     box-shadow: 0 2px 8px rgba(33, 150, 101, 0.28);
     white-space: nowrap;
+    transition: filter 0.14s ease, opacity 0.14s ease;
+  }
+  .dock-fab .fab-primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, #2fb880 0%, #219665 100%);
+    border-color: rgba(110, 231, 183, 0.5);
+    filter: brightness(1.08);
   }
   .dock-fab .fab-ghost.active {
     background: rgba(52, 211, 153, 0.12);
@@ -1020,7 +1038,7 @@
   width:24px; height:22px; padding:0; border:0; border-radius:5px;
   background:transparent; color:#8ab3a3; font-size:14px;
 }
-.live-fold:hover { background:rgba(255,255,255,.06); color:#c7dfd5; }
+.live-fold:hover { background:rgba(255,255,255,.06); color:#c7dfd5; border-color:transparent; }
 .pz-score-row {
   display:grid; grid-template-columns: minmax(0,42%) minmax(0,1fr); gap: 6px; align-items:center;
   padding: 3px 4px; border:1px solid transparent; border-radius:6px;
