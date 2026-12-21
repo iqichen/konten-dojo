@@ -106,14 +106,11 @@ test("Satori 2.0 starts its own history and leaves the previous key untouched", 
   const keys = {[old]: JSON.stringify({total:30, correct:17, history:[{modeN:4, qLoss:0.4}]})};
   const localStorage = {getItem:key => keys[key], setItem:(key,value) => { keys[key] = value; }};
   const session = loadUi({localStorage}, "puzzle.js");
-  assert.equal(vm.runInContext("pzStats.total", session), 0);
-  assert.equal(session.getRankEligibleHistory().length, 0);
-  session.savePuzzleStats();
+  assert.equal(vm.runInContext("recentGrades.length", session), 0);
   assert.equal(JSON.parse(keys[old]).total,30);
-  assert.equal(JSON.parse(keys["konten_dojo_pz_stats_Satori 2.0_v1"]).model_tag,"Satori 2.0");
 });
 
-test("answer counts, recent grades and continuous Q loss agree after a reload", () => {
+test("recent grades migrate and persist only the last ten answers", () => {
   const model_tag = "Satori 2.0";
   let stored = JSON.stringify({model_tag,total: 1, correct: 0, history: [{model_tag,modeN: 4, qLoss: 0.2,grade:"mid"}]});
   const localStorage = {getItem: () => stored, setItem: (_, value) => { stored = value; }};
@@ -123,15 +120,17 @@ test("answer counts, recent grades and continuous Q loss agree after a reload", 
   const session = loadUi({localStorage, lesson}, "puzzle.js");
   vm.runInContext("pzData = lesson; renderPuzzleStats = () => {};", session);
   for (const option of options.slice(1)) session.recordPuzzleAnswer(option);
+  assert.deepEqual(JSON.parse(stored).history.map(r => r.grade), ["mid","ok","bad","bad"]);
+  for (let i = 0; i < 8; i++) session.recordPuzzleAnswer(best);
   const saved = JSON.parse(stored);
-  assert.equal(saved.total, 4);
-  assert.equal(saved.correct, 1);
-  assert.deepEqual(saved.byStage.defense, {t: 3, c: 1});
-  const reloaded = loadUi({localStorage}, "puzzle.js");
-  const records = Array.from(reloaded.getRankEligibleHistory());
-  assert.deepEqual(records.map(r => r.qLoss), [0.2, 0.1, 1.5, 1.7]);
-  assert.deepEqual(records.map(r => r.grade), ["mid", "ok", "bad", "bad"]);
-  assert(records.every(r => r.model_tag === model_tag));
+  assert.equal(saved.model_tag, model_tag);
+  assert.equal(saved.history.length, 10);
+  const pill = {};
+  const reloaded = loadUi({localStorage, document:{getElementById: () => pill}}, "puzzle.js");
+  reloaded.renderPuzzleStats();
+  assert.deepEqual([...pill.innerHTML.matchAll(/class="pz-pip (\w+)"/g)].map(m => m[1]),
+    ["bad", "bad", ...Array(8).fill("ok")]);
+  assert.doesNotMatch(pill.innerHTML, /▾|button/);
 });
 
 test("missing scores and incomplete public records cannot earn a defensive tag", () => {

@@ -46,7 +46,8 @@ async function run(browser) {
   await page.goto(testOrigin + "/");
   await ready();
   if (await page.locator("#pzScenarioSel").inputValue() !== "efficiency") {
-    await page.selectOption("#pzScenarioSel", "efficiency");
+    await page.click('[aria-controls="pzScenarioSelMenu"]');
+    await page.click('#pzScenarioSelMenu button[value="efficiency"]');
     await ready();
   }
   const first = await page.evaluate(() => pzData.ranked[0].letter);
@@ -162,7 +163,8 @@ async function run(browser) {
   await checkWidth();
   console.log("PASS riichi vs dama");
 
-  await page.selectOption("#pzChoiceSel", "0");
+  await page.click('[aria-controls="pzChoiceSelMenu"]');
+  await page.click('#pzChoiceSelMenu button[value="0"]');
   await ready();
   const outside = await page.evaluate(() => pzData.all_legal.find(o =>
     o.mjai_type === "dahai" && puzzleGrade(o) !== "ok" && !pzData.ranked.some(x => x.action_idx === o.action_idx)));

@@ -1,28 +1,86 @@
-const DOCK_POPOVERS = [
-  { pop: "playCfgPop", btn: "playCfgBtn" },
-  { pop: "pzStatsPop", btn: "pzStatsPill" },
-  { pop: "playStatsPop", btn: "playStatsPill" },
-];
+let openPicker = null;
 
-function closeAllDockPopovers(exceptId = null) {
-  for (const item of DOCK_POPOVERS) {
-    if (item.pop === exceptId) continue;
-    const el = document.getElementById(item.pop);
-    if (el) el.classList.remove("show");
+function closePicker() {
+  if (openPicker) {
+    openPicker.menu.hidden = true;
+    openPicker.button.setAttribute("aria-expanded", "false");
+    openPicker = null;
   }
 }
 
-function toggleDockPopover(popId) {
-  closeAllDockPopovers(popId);
-  const el = document.getElementById(popId);
-  if (el) el.classList.toggle("show");
+function initPickers() {
+  const native = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+  let sequence = 0;
+  function attach(sel) {
+    if (sel.parentElement?.classList.contains("tb-picker")) return;
+    const label = sel.previousElementSibling;
+    const wrap = document.createElement("div");
+    wrap.className = "tb-picker";
+    sel.before(wrap);
+    wrap.innerHTML = '<button type="button" class="dock-select tb-sel" aria-expanded="false"></button><div class="tb-menu" hidden></div>';
+    const [button, menu] = wrap.children;
+    sel.hidden = true;
+    wrap.append(sel);
+    button.title = sel.title || (label?.matches("label") ? label.textContent : "");
+    menu.id = (sel.id || "picker" + ++sequence) + "Menu";
+    button.setAttribute("aria-controls", menu.id);
+    function makeItem(option) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.value = option.value;
+      item.disabled = option.disabled;
+      item.textContent = option.label;
+      item.onclick = () => {
+        closePicker();
+        button.focus();
+        if (sel.value === item.value) return;
+        sel.value = item.value;
+        sel.dispatchEvent(new Event("change", {bubbles: true}));
+      };
+      return item;
+    }
+    function sync() {
+      button.textContent = sel.selectedOptions[0]?.label ?? "";
+      for (const item of menu.children) item.setAttribute("aria-pressed", String(item.value === sel.value));
+    }
+    // Direct value assignments during history navigation do not emit change.
+    Object.defineProperty(sel, "value", {...native, set(value) { native.set.call(sel, value); sync(); }});
+    sel.addEventListener("change", sync);
+    function rebuild() {
+      button.disabled = sel.disabled;
+      menu.replaceChildren(...Array.from(sel.options, makeItem));
+      sync();
+    }
+    rebuild();
+    new MutationObserver(rebuild).observe(sel, {
+      childList:true, subtree:true, characterData:true,
+      attributeFilter:["disabled", "selected", "value", "label"],
+    });
+    button.onclick = () => {
+      const opening = menu.hidden;
+      closePicker();
+      if (!opening) return;
+      openPicker = {button, menu};
+      menu.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+    };
+  }
+  document.querySelectorAll("select").forEach(attach);
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node.nodeType !== 1 || !node.isConnected) continue;
+      if (node.matches("select")) attach(node);
+      else if (node.childElementCount) node.querySelectorAll("select").forEach(attach);
+    }
+  }).observe(document.body, {childList:true, subtree:true});
 }
 
 let libraryOpen = false;
 function _applyDockModeUi(dockMode) {
   libraryOpen = dockMode === "paipu";
   if (libraryOpen) stopRollout();
-  closeAllDockPopovers();
+  closePicker();
+  document.getElementById("playCfgPop").classList.remove("show");
 
   const seg = document.getElementById("modeSeg");
   if (seg) {
@@ -68,7 +126,7 @@ function onMainModeChange(val) {
 }
 
 function togglePlayCfgPop() {
-  toggleDockPopover("playCfgPop");
+  document.getElementById("playCfgPop").classList.toggle("show");
 }
 
 function updatePlayCfgSummary() {
@@ -576,6 +634,12 @@ window.addEventListener("drop", async (e) => {
 
 
 document.addEventListener("keydown", (e) => {
+  if (openPicker && e.key === "Escape") {
+    openPicker.button.focus();
+    closePicker();
+    return;
+  }
+  if (e.target.closest?.(".tb-picker") && (e.key === " " || e.key === "Enter")) return;
   if (activeTab === "play") {
     if (e.key === "Escape" && gState && !busy && !gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
       const passAct = (gState.legal_actions || []).find(a => a.kind === "pass");
@@ -818,13 +882,8 @@ async function initMajsoulImportFromUrl() {
 }
 
 document.addEventListener("click", (e) => {
-  for (const item of DOCK_POPOVERS) {
-    const pop = document.getElementById(item.pop);
-    const btn = document.getElementById(item.btn);
-    if (pop && pop.classList.contains("show") && !pop.contains(e.target) && (!btn || !btn.contains(e.target))) {
-      pop.classList.remove("show");
-    }
-  }
+  if (!e.target.closest(".tb-picker")) closePicker();
+  if (!e.target.closest("#playCfgPop, #playCfgBtn")) document.getElementById("playCfgPop").classList.remove("show");
 });
 
 mountTableStage("playTableWrap", "");
@@ -832,6 +891,7 @@ mountTableStage("pzTableWrap", "pz");
 initTableStageScaler();
 initTileBack();
 initSelectors();
+initPickers();
 updatePlayCfgSummary();
 initHandHoverHighlight("humanHand", "playTableWrap");
 initHandHoverHighlight("pzHumanHand", "pzTableWrap");

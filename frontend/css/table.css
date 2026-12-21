@@ -183,6 +183,20 @@
     border-color: rgba(56,189,248,0.7);
     color: #bae6fd;
   }
+  #playTableWrap .seat-chip.riichi-on {
+    background:linear-gradient(115deg,#66241de8,#351813f5);
+    border-color:#edbf72;
+    color:#fff0c5;
+    box-shadow:inset 0 0 8px #ff805322, 0 0 11px #d34c324d;
+  }
+  .seat-chip .riichi-tag { background:none; color:#fde68a; font:inherit; padding:0; letter-spacing:normal; }
+  #pzTableWrap .seat-chip .riichi-tag::before { content:"· "; }
+  #playTableWrap .seat-chip.riichi-on .riichi-tag {
+    display:inline-block; padding:1px 4px; border-radius:3px;
+    background:#a52f20; color:#ffedb3; border:1px solid #efbc68;
+    font-size:11px; font-weight:800; letter-spacing:1px;
+  }
+  #playTableWrap .riichi-on.active-turn { border-color:#ffe7a1; }
 
   /* Side melds (symmetric 3-slot flex: bottom-left for 上家, top-right for 下家) */
   .side-melds { display: flex; flex-direction: column; gap: 6px; flex: 1 1 0; min-height: max-content; }
@@ -325,6 +339,10 @@
     z-index: 2;
   }
   .riichi-bar.show { display: block; }
+  #playTableWrap .riichi-bar.show {
+    border-color:#ffdfac;
+    box-shadow:0 0 5px #ffd08ba6, 0 0 14px #ef442fc9;
+  }
   .riichi-bar::after {
     content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
     width: 5px; height: 5px; border-radius: 50%; background: #ef4444;
@@ -335,6 +353,37 @@
   .riichi-bar.on-left   { left: -6px; top: 50%; transform: translateY(-50%) rotate(90deg); }
 
   /* 4 Rotated 6-per-Row Rivers hugging the Center Box */
+  /* The square core scales with the table. Keep seals outside the rotated rivers. */
+  .opponent-seal {
+    position:absolute; z-index:8; pointer-events:none;
+    display:grid; place-items:center; width:62px; height:62px;
+    border:2px solid #eeb667; border-radius:7px;
+    outline:1px solid #f7cd828c; outline-offset:-6px;
+    color:#ffe4a0; background:linear-gradient(145deg,#226352,#0a352e);
+    box-shadow:0 5px 16px #0009,inset 0 0 12px #f6c66d29;
+    font:900 32px/1 "STKaiti","KaiTi","Songti SC",serif;
+    text-shadow:0 2px 3px #0008;
+    animation:opponent-stamp 950ms ease-out both;
+  }
+  .opponent-seal.riichi {
+    background:linear-gradient(145deg,#c53724,#751812);
+    color:#fff0ba; border-color:#ffda82; font-size:23px;
+  }
+  .opponent-seal.seat-1 { left:calc(100% + 204px); top:calc(50% - 31px); }
+  .opponent-seal.seat-2 { left:calc(100% + 18px); bottom:calc(100% + 62px); }
+  .opponent-seal.seat-3 { right:calc(100% + 204px); top:calc(50% - 31px); }
+  @keyframes opponent-stamp {
+    0% { opacity:0; transform:scale(.74) rotate(-8deg); }
+    15% { opacity:1; transform:scale(1.06) rotate(-3deg); }
+    25%,66% { opacity:1; transform:scale(1) rotate(-3deg); }
+    100% { opacity:0; transform:translateY(-7px) rotate(-3deg); }
+  }
+  #playTableWrap .opponent-pulse { animation:opponent-glow 1s ease-in-out; }
+  @keyframes opponent-glow {
+    0%,100% { filter:none; }
+    18%,62% { filter:brightness(1.18) drop-shadow(0 0 8px #ffbf48); }
+    42% { filter:brightness(1.04) drop-shadow(0 0 3px #ffca67); }
+  }
   .river-box {
     position: absolute;
     display: flex;

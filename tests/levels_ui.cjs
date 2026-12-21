@@ -20,7 +20,13 @@ async function run(browser) {
     const el = document.querySelector(".pz-ai-lead");
     return pzRevealed && el && !el.textContent.includes("正在核对");
   });
-  const stats = () => page.evaluate(() => [pzStats.total, pzStats.correct, pzBestPick, puzzleGrade(getPickedOptionObj())]);
+  const stats = () => page.evaluate(() => [[...recentGrades], pzBestPick, puzzleGrade(getPickedOptionObj())]);
+  const trigger = id => page.locator(`[aria-controls="${id}Menu"]`);
+  async function choose(id, value) {
+    await trigger(id).click();
+    await page.locator(`#${id}Menu button[value="${value}"]`).click();
+    assert.equal(await page.inputValue("#" + id), value);
+  }
   const inView = () => page.evaluate(() =>
     [...document.querySelectorAll("#subPuzzle, .pz-stats-pill,.pz-glossary,.pz-comparison,.pz-public-box,.pz-score-weight,.pz-diff-card,.pz-diagram-row")]
       .filter(el => el.scrollWidth > el.clientWidth+1).map(el => el.className));
@@ -42,7 +48,7 @@ async function run(browser) {
   await open("paired-eight");
   await page.keyboard.press("D");
   await answered();
-  assert.deepEqual(await stats(), [0,0,"D","mid"]);
+  assert.deepEqual(await stats(), [[],"D","mid"]);
   assert.equal(await page.locator(".pz-score-row.ok").count(), 1);
   assert.equal(await page.locator(".pz-score-row.mine .pz-score-grade").innerText(), "本手");
   assert.equal(await page.locator("#pzAnswerPanel .pz-score-head b").innerText(), "Satori 2.0 推荐度");
@@ -92,9 +98,14 @@ async function run(browser) {
   console.log("PASS challenge comparisons preserve grade, pick and export");
 
   await page.setViewportSize({width:1280,height:720});
-  await page.selectOption("#pzScenarioSel","efficiency");
+  await trigger("pzLevelSel").click();
+  await trigger("pzChoiceSel").click();
+  assert.equal(await page.locator(".tb-menu:visible").count(), 1);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".tb-menu:visible").count(), 0);
+  await choose("pzScenarioSel","efficiency");
   await ready("challenge");
-  await page.selectOption("#pzLevelSel","guided");
+  await choose("pzLevelSel","guided");
   await ready("guided");
   assert.equal(await page.locator(".pz-lesson-goal").count(), 1);
   assert.equal(await page.locator(".pz-scores").count(), 0);
@@ -103,7 +114,7 @@ async function run(browser) {
   await answered();
   assert.equal(await page.locator(".pz-glossary").count(), 1);
   assert.equal(await page.locator(".pz-compare-select").count(), 0);
-  await page.selectOption("#pzLevelSel","challenge");
+  await choose("pzLevelSel","challenge");
   await ready("challenge");
   await page.keyboard.press(await page.evaluate(() => pzData.ranked[1].letter));
   await answered();
@@ -112,19 +123,19 @@ async function run(browser) {
   const saved = await selected.getAttribute("data-compare");
   await answered();
   assert.deepEqual(await stats(), original);
-  assert.equal(original[0], 2);
+  assert.equal(original[0].length, 2);
   await page.click("#prevPzBtn");
-  assert.equal(await page.locator("#pzLevelSel").inputValue(), "guided");
+  assert.equal(await trigger("pzLevelSel").textContent(), "入门");
   await page.click("#genPuzzleBtn");
   assert.equal(await page.locator("#pzLevelSel").inputValue(), "challenge");
   assert.equal(await selected.getAttribute("data-compare"), saved);
-  await page.selectOption("#pzLevelSel","standard");
+  await choose("pzLevelSel","standard");
   await ready("standard");
   assert.equal(await page.locator(".pz-lesson-goal").count(), 0);
   console.log("PASS generated levels, pick and grade persistence, no extra stats");
-  await page.selectOption("#pzLevelSel","guided");
+  await choose("pzLevelSel","guided");
   await ready("guided");
-  await page.selectOption("#pzScenarioSel","call");
+  await choose("pzScenarioSel","call");
   await page.waitForFunction(() => !pzLoading && pzData?.stage === "call" && !pzRevealed);
   const option = page.locator(".pz-call-option").first();
   assert([3,4].includes(await option.locator(".tile").count()));

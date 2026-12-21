@@ -59,21 +59,89 @@ function session() {
   return {ui:context,run,list};
 }
 
-test("dojo 4.2 and userscript 3.3 share the Satori model", () => {
+test("only new opponent calls and declarations in a forward step add one pause", async () => {
+  const {ui,run} = session();
+  const base = {round_label:"东1局",honba:0,oya:0,turn:3,live_left:58,
+    waiting_for_bots:true,riichi_declared:[false,false,false,false],melds:[[],[],[],[]]};
+  const cues = [], delays = [];
+  ui.setTimeout = (_, delay) => delays.push(delay);
+  ui.clearTimeout = () => {};
+  ui.render = () => {};
+  ui.showOpponentCue = action => cues.push(copy(action));
+  ui.document.querySelectorAll = () => [];
+  run("botSpeedMs = 400");
+  async function advance(before, now, expected) {
+    ui.frame = now;
+    run("gState = frame");
+    await ui.afterStateUpdate(before);
+    assert.deepEqual(cues.splice(0), expected);
+    assert.deepEqual(delays.splice(0), [expected.length ? 900 : 400]);
+  }
+  for (const kind of ["chi","pon","ankan","daiminkan"]) {
+    const next = copy(base);
+    next.melds[3].push({type:kind});
+    await advance(base,next,[{seat:3,kind,index:0}]);
+    await advance(next,copy(next),[]);
+  }
+  const prior = copy(base);
+  prior.melds[2].push({type:"pon"},{type:"chi"});
+  const now = copy(prior);
+  now.melds[2][0].type = "kakan";
+  now.riichi_declared[1] = true;
+  await advance(prior,now,[{seat:1,kind:"riichi"},{seat:2,kind:"kakan",index:0}]);
+  await advance(null,now,[]);
+  await advance(now,{...now,live_left:57},[]);
+  for (const change of [{round_label:"东2局"},{honba:1},{turn:2},{live_left:60}]) {
+    await advance(prior,{...now,...change},[]);
+  }
+  const self = copy(base);
+  self.riichi_declared[0] = true;
+  self.melds[0].push({type:"ankan"});
+  await advance(base,self,[]);
+});
+
+test("seals target the correct declaration or meld and pulses expire across redraws", () => {
+  const {ui} = session();
+  let time = 0;
+  const seals = [], hits = [];
+  ui.performance = {now:()=>time};
+  ui.document.createElement = () => ({remove(){this.removed=true;}});
+  ui.document.querySelectorAll = () => seals;
+  ui.document.querySelector = selector => {
+    if (selector === "#playTableWrap .square-core") return {append:el=>seals.push(el)};
+    const style = {};
+    return {style,classList:{contains:()=>false,add:()=>hits.push([selector,style.animationDelay])}};
+  };
+  ui.showOpponentCue({seat:1,kind:"riichi"});
+  assert.deepEqual(hits.pop(),["#river1 .riichi-tile","0ms"]);
+  time = 700;
+  ui.refreshOpponentPulses();
+  assert.deepEqual(hits.pop(),["#river1 .riichi-tile","-700ms"]);
+  time = 1001;
+  ui.showOpponentCue({seat:2,kind:"kakan",index:1});
+  assert.deepEqual(hits,[["#melds2 > :nth-child(2)","0ms"]]);
+  assert.deepEqual(seals.map(s=>s.textContent),["立直","杠"]);
+  ui.clearOpponentCues();
+  ui.refreshOpponentPulses();
+  assert.equal(hits.length,1);
+  assert.ok(seals.every(s=>s.removed));
+});
+
+test("dojo 4.2.1 and userscript 3.3 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.2 · " + MODEL));
+  assert.ok(page.includes("魂天道场 v4.2.1 · " + MODEL));
   assert.match(plugin, /@version\s+3\.3\s*$/m);
   assert.ok(plugin.includes("const VERSION = '3.3'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.2"));
+  assert.ok(assets.includes("js/table.js?v=4.2.1"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.2", file);
+    assert.equal(query, "v=4.2.1", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -104,7 +172,7 @@ test("Satori 2.0 examples round-trip actual action numbers, Q and components",as
       assert.ok(Math.abs(Object.values(o.components).reduce((a,b) => a+b, 0) - o.q) <= 0.00051);
     }
   }
-  assert.equal(run("pzStats.total"),0);
+  assert.equal(run("recentGrades.length"),0);
 });
 
 test("a safer discard keeps its bad grade and gets a separate label", async () => {
@@ -263,6 +331,79 @@ test("public results stay paired with the answer when the radar changes", async 
     const bar = page.split('id="' + id + '"')[1].split("</div>")[0];
     assert.deepEqual([...bar.matchAll(/<button [^>]+>([^<]+)</g)].map(m=>m[1]),expected);
   }
+});
+
+test("all dock selects share a picker and follow changing options and values", () => {
+  const {ui} = session();
+  const html = readFileSync(join(__dirname,"..","frontend","index.html"),"utf8");
+  const ids = [...html.matchAll(/<select id="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(ids, ["pzLevelSel","pzScenarioSel","pzChoiceSel","plFilterSel","modeSel","diff1","diff2","diff3"]);
+  const observers = new Map();
+  ui.MutationObserver = class {
+    constructor(fn) { this.fn = fn; }
+    observe(el) { observers.set(el,this.fn); }
+  };
+  const element = () => ({
+    children:[], focus(){}, setAttribute(k,v){this[k]=v;},
+    replaceChildren(...items){this.children=items;},
+    append(sel){sel.parentElement=this;},
+    classList:{contains:()=>true},
+  });
+  ui.HTMLSelectElement = class {
+    options = [{value:"a",label:"甲"},{value:"b",label:"乙"}];
+    get value(){return this.current || "a";}
+    set value(v){this.current=v;}
+    get selectedOptions(){return this.options.filter(o=>o.value===this.value);}
+    before(wrap){this.wrap=wrap;}
+    addEventListener(type,fn){this[type]=fn;}
+    dispatchEvent(e){this.changed=e.type; this[e.type]();}
+  };
+  ui.Event = Event;
+  const selects = ids.map(id => Object.assign(new ui.HTMLSelectElement(), {id}));
+  ui.document.querySelectorAll = selector => selector === "select" ? selects : [];
+  ui.document.createElement = tag => tag === "div" ? {...element(),children:[element(),element()]} : element();
+  ui.document.body = {};
+  ui.initPickers();
+  for (const sel of selects) {
+    assert.equal(sel.hidden,true);
+    const [button,menu] = sel.wrap.children;
+    menu.hidden = true;
+    button.onclick();
+    assert.equal(menu.hidden,false);
+    menu.children[1].onclick();
+    assert.equal(sel.changed,"change");
+    assert.equal(button.textContent,"乙");
+    assert.equal(menu.hidden,true);
+    sel.value = "a";
+    assert.equal(button.textContent,"甲");
+    sel.options[0].label = "全部 (3)";
+    observers.get(sel)();
+    assert.equal(button.textContent,"全部 (3)");
+  }
+  const added = Object.assign(new ui.HTMLSelectElement(), {nodeType:1,isConnected:true,matches:s=>s==="select"});
+  observers.get(ui.document.body)([{addedNodes:[added]}]);
+  assert.equal(added.hidden,true);
+});
+
+test("live review folds across turns without folding puzzle explanations", () => {
+  const {ui,run} = session();
+  const box = {replaceChildren(){this.innerHTML = ""}};
+  ui.document.getElementById = id => id === "playCoach" ? box : {};
+  ui.document.querySelector = () => null;
+  const [other,pick] = example.satori_options;
+  const decision = {grade:"mid",pick,other,text:"选择",defensive_ok:true};
+  ui.renderPlayCoach(decision);
+  assert.match(box.innerHTML,/防守合理[^]*aria-expanded="true"[^]*▾/);
+  ui.toggleLiveCoach();
+  ui.renderPlayCoach({...decision,turn:2});
+  assert.match(box.innerHTML,/Satori 2\.0 推荐度[^]*aria-expanded="false"[^]*▸/);
+  assert.doesNotMatch(box.innerHTML,/防守合理|pz-score-row|AI解析|pz-radar|模拟/);
+  const puzzle = {...run("liveCard"),live:false};
+  const html = ui.puzzleDiffCard(puzzle,pick,[],{});
+  assert.match(html,/pz-score-row/);
+  assert.doesNotMatch(html,/live-fold/);
+  ui.toggleLiveCoach();
+  assert.match(box.innerHTML,/▾[^]*pz-score-row[^]*AI解析/);
 });
 
 test("live decisions share the puzzle card and cancel pending starts and late polls", async () => {

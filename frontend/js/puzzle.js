@@ -10,96 +10,19 @@ const PZ_HISTORY_MAX = 20;
 let pzHistory = [];
 let pzHistIdx = -1;
 const PZ_STATS_KEY = `konten_dojo_pz_stats_${SATORI_MODEL_TAG}_v1`;
-const RANK_MIN_PUZZLES = 10;
-const RANK_WINDOW_SIZE = 50;
-const PZ_SCENARIO_KEYS = ["efficiency", "call", "riichi", "defense", "all_last"];
+const recentGrades = loadRecentGrades();
 
-function createEmptyPzStats() {
-  const byStage = {};
-  for (const k of PZ_SCENARIO_KEYS) byStage[k] = { t: 0, c: 0 };
-  return {
-    model_tag: SATORI_MODEL_TAG, total: 0, correct: 0,
-    byStage,
-    history: [], // { stage, modeN, qLoss, grade, model_tag }
-  };
-}
-
-let pzStats = createEmptyPzStats();
-
-function savePuzzleStats() {
+function loadRecentGrades() {
   try {
-    const trimmed = {
-      ...pzStats,
-      history: pzStats.history.slice(-300),
-    };
-    localStorage.setItem(PZ_STATS_KEY, JSON.stringify(trimmed));
-  } catch (e) {
-    console.warn("savePuzzleStats failed:", e);
-  }
-}
-
-function loadPuzzleStats() {
-  try {
-    const raw = localStorage.getItem(PZ_STATS_KEY);
-    if (!raw) return;
-    const d = JSON.parse(raw);
-    if (d?.model_tag !== SATORI_MODEL_TAG) return;
-    const base = createEmptyPzStats();
-    base.total = Number(d.total) || 0;
-    base.correct = Number(d.correct) || 0;
-    if (d.byStage && typeof d.byStage === "object") {
-      for (const k of PZ_SCENARIO_KEYS) {
-        if (d.byStage[k]) {
-          base.byStage[k] = {
-            t: Number(d.byStage[k].t) || 0,
-            c: Number(d.byStage[k].c) || 0,
-          };
-        }
-      }
+    const saved = JSON.parse(localStorage.getItem(PZ_STATS_KEY));
+    if (saved?.model_tag === SATORI_MODEL_TAG && Array.isArray(saved.history)) {
+      return saved.history.filter(r => r?.model_tag === SATORI_MODEL_TAG &&
+        ["ok", "mid", "bad"].includes(r.grade)).slice(-10).map(r => r.grade);
     }
-    if (Array.isArray(d.history)) {
-      base.history = d.history.filter(r => r?.model_tag === SATORI_MODEL_TAG
-        && Number.isFinite(r.qLoss) && ["ok", "mid", "bad"].includes(r.grade)).slice(-300);
-    }
-    pzStats = base;
   } catch (e) {
-    console.warn("loadPuzzleStats failed:", e);
+    console.warn("loadRecentGrades failed:", e);
   }
-}
-
-function resetPuzzleStats() {
-  if (pzStats.total === 0 && pzStats.history.length === 0) {
-    showToast("当前暂无战绩记录");
-    return;
-  }
-  if (!confirm("确定清空所有本地战绩与段位进度，重新开始计数吗？")) return;
-  pzStats = createEmptyPzStats();
-  try { localStorage.removeItem(PZ_STATS_KEY); } catch (e) {}
-  renderPuzzleStats();
-  showToast("已重置战绩与段位记录");
-}
-
-loadPuzzleStats();
-
-/**
- * Predict Mahjong Soul rank from the puzzle scorer's Q-loss (2选1 excluded).
- *   score = clamp(0, 100, round(108 - avg(min(qLoss, 2.2)) * 120))
- *   Rank thresholds live in table.js (scoreToRankMeta).
- */
-function getRankEligibleHistory() {
-  return pzStats.history.filter(r => (r.modeN === 0 || r.modeN >= 4) && typeof r.qLoss === "number");
-}
-
-function computePredictedRank() {
-  const eligible = getRankEligibleHistory();
-  if (eligible.length < RANK_MIN_PUZZLES) return null;
-
-  const win = eligible.slice(-RANK_WINDOW_SIZE);
-  let lossSum = 0;
-  for (const r of win) lossSum += r.qLoss;
-  const avgLoss = lossSum / win.length;
-  const displayScore = Math.max(0, Math.min(100, Math.round(108 - avgLoss * 120)));
-  return { ...scoreToRankMeta(displayScore), winSize: win.length, totalEligible: eligible.length };
+  return [];
 }
 
 function isFreePuzzle() {
@@ -140,7 +63,6 @@ function setPuzzleChoices(n) {
   pzNumChoices = n;
   const sel = document.getElementById("pzChoiceSel");
   if (sel && parseInt(sel.value, 10) !== n) sel.value = String(n);
-  renderPuzzleStats();
   if (msJob) {
     loadMajsoulMistakeItem(msJobIdx);
     return;
@@ -435,56 +357,8 @@ function puzzleGradeLabel(verdict) {
   return {ok: "妙手", mid: "本手", bad: "恶手"}[verdict] || "—";
 }
 
-function togglePuzzleStatsPop() {
-  toggleDockPopover("pzStatsPop");
-}
-
 function renderPuzzleStats() {
-  const hist = (pzStats.history || []).filter(r => typeof r.qLoss === "number");
-  const badCnt = hist.reduce((s, r) => s + (r.grade === "bad" ? 1 : 0), 0);
-  const rankCnt = getRankEligibleHistory().length;
-  const rank = computePredictedRank();
-  const isWarmup = pzNumChoices === 2;
-  const recent10 = hist.slice(-10).map(r => r.grade);
-
-  renderRecentPipsPill("pzStatsPill", recent10, (ok, len) =>
-    rank
-      ? `${rank.title} (${rank.score}分) · 近10题妙手 ${ok}/${len} · 点击查看详情`
-      : `近10题妙手 ${ok}/${len} · 点击查看战绩详情`
-  );
-
-  const stageLine = (k, shortName) => {
-    const o = pzStats.byStage[k] || { t: 0, c: 0 };
-    const p = o.t ? Math.round(100 * o.c / o.t) + "%" : "—";
-    return `<div class="stage-line"><span>${shortName}</span><span><b>${p}</b><small>${o.c}/${o.t}</small></span></div>`;
-  };
-
-  const statsEl = document.getElementById("pzStageStats");
-  if (statsEl) {
-    statsEl.innerHTML = renderRankCardHtml({
-      heroTitle: "段位评定",
-      count: rankCnt,
-      minUnlock: RANK_MIN_PUZZLES,
-      unit: "题",
-      score: rank ? rank.score : null,
-      metaLeftUnlocked: isWarmup ? "2选1不计入段位" : (rank && rank.winSize >= RANK_WINDOW_SIZE ? `近 ${rank.winSize} 题` : `近 ${rank ? rank.winSize : 0} 题`),
-      metaLeftLocked: isWarmup ? "2选1不计入段位" : "4选1 / 自由切 计入",
-      showReset: true,
-      hitCount: pzStats.correct,
-      hitTotal: pzStats.total,
-      badCount: badCnt,
-      badTotal: hist.length,
-      rightRowsHtml:
-        stageLine("efficiency", "牌效")
-        + stageLine("call", "鸣牌")
-        + stageLine("riichi", "立直")
-        + stageLine("defense", "避铳")
-        + stageLine("all_last", "南四"),
-      recent10,
-      formLbl: "近10题",
-      hideForm: true,
-    });
-  }
+  renderRecentPipsPill("pzStatsPill", recentGrades);
 }
 
 function getPickedOptionObj() {
@@ -683,24 +557,17 @@ function renderPuzzleAnswer() {
 
 function recordPuzzleAnswer(option) {
   if (pzData._imported || pzData.model_tag !== SATORI_MODEL_TAG) return;
-  const {grade, q_loss} = gradeQ(pzData.ranked[0]?.q, option?.q);
+  const {grade} = gradeQ(pzData.ranked[0]?.q, option?.q);
   if (!grade) return;
-  const isOk = grade === "ok";
-  pzStats.total += 1;
-  const stBucket = pzStats.byStage[pzData.stage];
-  if (stBucket) stBucket.t += 1;
-  if (isOk) {
-    pzStats.correct += 1;
-    if (stBucket) stBucket.c += 1;
+  recentGrades.push(grade);
+  if (recentGrades.length > 10) recentGrades.shift();
+  try {
+    const model_tag = SATORI_MODEL_TAG;
+    const history = recentGrades.map(grade => ({model_tag, grade}));
+    localStorage.setItem(PZ_STATS_KEY, JSON.stringify({model_tag, history}));
+  } catch (e) {
+    console.warn("Saving recent grades failed:", e);
   }
-  pzStats.history.push({
-    stage: pzData.stage,
-    model_tag: pzData.model_tag,
-    modeN: isFreePuzzle() ? 0 : pzData.options.length,
-    qLoss: Math.min(2.2, q_loss),
-    grade,
-  });
-  savePuzzleStats();
   renderPuzzleStats();
 }
 

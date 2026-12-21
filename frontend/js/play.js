@@ -104,60 +104,24 @@ function togglePlayHiddenHands() {
   render();
 }
 
-function togglePlayStatsPop() {
-  toggleDockPopover("playStatsPop");
-}
-
 function renderLiveEvalPanel() {
-  const el = document.getElementById("liveEvalPanel");
-  const rkEl = document.getElementById("liveRankBadge");
-  const le = gState && gState.live_eval;
-  const recent10 = (le && le.recent_10) ? le.recent_10 : [];
-
-  renderRecentPipsPill("playStatsPill", recent10, (ok, len) => {
-    const rkTxt = le && le.current_rank ? `第 ${le.current_rank} 位 · ` : "";
-    return `${rkTxt}近10手妙手 ${ok}/${len} · 点击查看实时段位详情`;
-  });
-
-  if (!le) {
-    if (rkEl) rkEl.textContent = "";
-    if (el) el.innerHTML = `<span style="color:#89aba0;">出牌后，Satori 会实时显示操作分与妙手率。</span>`;
-    return;
-  }
-  if (rkEl) rkEl.textContent = `当前第 ${le.current_rank} 位`;
-
-  const mDec = le.match_decisions || 0;
-  const st = le.human_stats || {};
-  const rps = le.round_play_score !== null && le.round_play_score !== undefined ? le.round_play_score : "—";
-
-  if (el) {
-    el.innerHTML = renderRankCardHtml({
-      heroTitle: "实战段位",
-      count: mDec,
-      minUnlock: RANK_MIN_PUZZLES,
-      unit: "手",
-      score: le.match_play_score,
-      metaLeftUnlocked: `本场 ${mDec} 手`,
-      metaLeftLocked: "满 10 手解锁",
-      showReset: false,
-      hitCount: le.match_hits || 0,
-      hitTotal: mDec,
-      badCount: le.match_bad || 0,
-      badTotal: mDec,
-      rightRowsHtml: `
-        <div class="stage-line"><span>本局</span><span><b>${rps}</b></span></div>
-        <div class="stage-line"><span>和·铳</span><span><b>${st.wins || 0}</b><small>/${st.deal_ins || 0}</small></span></div>
-        <div class="stage-line"><span>立·副</span><span><b>${st.riichis || 0}</b><small>/${st.calls || 0}</small></span></div>`,
-      recent10,
-      formLbl: "近10手",
-      hideForm: true,
-    });
-  }
+  renderRecentPipsPill("playStatsPill", gState?.live_eval?.recent_10);
 }
+
 
 // Review the completed move, even while the table advances. The current hand
 // and future dora must never replace the tiles from the decision being shown.
 let liveCard = null;
+const LIVE_FOLD_KEY = "konten_dojo_live_coach_folded";
+let liveFolded = false;
+try { liveFolded = localStorage.getItem(LIVE_FOLD_KEY) === "1"; } catch {}
+
+function toggleLiveCoach() {
+  liveFolded = !liveFolded;
+  try { localStorage.setItem(LIVE_FOLD_KEY, liveFolded ? "1" : "0"); } catch {}
+  drawLiveCard();
+  document.querySelector("#playCoach .live-fold")?.focus({preventScroll:true});
+}
 
 function drawLiveCard() {
   if (!liveCard) return;
@@ -206,6 +170,7 @@ function render() {
   const canWin = legal.some(a => a.kind === "tsumo" || a.kind === "ron");
   const revealHands = (playShowHiddenHands && gState.hidden_hands) ? gState.hidden_hands : null;
   renderSharedTable("", gState, gState.shanten, gState.waits, gState.at_furiten, canWin, revealHands);
+  refreshOpponentPulses();
   syncRevealHandsBtn("playRevealBtn", !!gState.hidden_hands, playShowHiddenHands);
 
   // Map legal discard actions by tile string (and keep exact idx)
@@ -422,24 +387,53 @@ function render() {
   }
 }
 
-async function afterStateUpdate() {
+function samePlayRound(before, now) {
+  return !!before && !!now && !before.pending_round_summary && !before.game_over &&
+    before.round_label === now.round_label && before.honba === now.honba &&
+    before.oya === now.oya && !(now.turn < before.turn || now.live_left > before.live_left);
+}
+
+function opponentActions(before, now) {
+  if (!samePlayRound(before, now)) return [];
+  const actions = [];
+  for (let seat = 1; seat <= 3; seat++) {
+    if (!before.riichi_declared[seat] && now.riichi_declared[seat]) {
+      actions.push({seat, kind:"riichi"});
+    }
+    const old = before.melds[seat] || [];
+    (now.melds[seat] || []).forEach(({type}, index) => {
+      // Added kan upgrades a pon in place, even if later melds already exist.
+      if ((!old[index] || (old[index].type === "pon" && type === "kakan")) &&
+          actionSealMeta(type).cls === "call") actions.push({seat, kind:type, index});
+    });
+  }
+  return actions;
+}
+
+// Only successful action/step responses supply a previous frame. Loads, undo,
+// round changes, takeovers and recovery syncs start from a clean table.
+async function afterStateUpdate(before = null) {
+  const actions = opponentActions(before, gState);
+  if (!samePlayRound(before, gState)) clearOpponentCues();
   render();
+  for (const action of actions) showOpponentCue(action);
   clearBotTimer();
   if (gState && gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
-    botTimer = setTimeout(stepBotOnce, botSpeedMs);
-    return;
+    botTimer = setTimeout(stepBotOnce, botSpeedMs + (actions.length ? 500 : 0));
   }
 }
 
 async function stepBotOnce() {
   botTimer = null;
   if (busy || !gState || !gState.waiting_for_bots || gState.pending_round_summary || gState.game_over) return;
+  let before = gState;
   busy = true;
   try {
     const res = await fetch("/api/step_bot", { method: "POST" });
     if (!res.ok) throw new Error(String(res.status));
     gState = checkedSatori(await res.json());
   } catch (err) {
+    before = null;
     console.error(err);
     try {
       const state = await fetch("/api/state");
@@ -453,7 +447,7 @@ async function stepBotOnce() {
   } finally {
     busy = false;
   }
-  await afterStateUpdate();
+  await afterStateUpdate(before);
 }
 
 async function fetchState() {
@@ -472,6 +466,7 @@ async function fetchState() {
 
 async function doAction(idx) {
   if (busy) return;
+  const before = gState;
   if (rollout?.target.live) stopRollout();
   clearBotTimer();
   playShowHiddenHands = false;
@@ -492,7 +487,7 @@ async function doAction(idx) {
     }
     gState = checkedSatori(await res.json());
     busy = false;
-    await afterStateUpdate();
+    await afterStateUpdate(before);
   } catch (e) {
     console.error(e);
     busy = false;

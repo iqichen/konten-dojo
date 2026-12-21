@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>魂天道场 v4.2 · Satori 2.0 日麻训练台</title>
+<title>魂天道场 v4.2.1 · Satori 2.0 日麻训练台</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E" />
-<link rel="stylesheet" href="/static/css/panel.css?v=4.2" />
-<link rel="stylesheet" href="/static/css/table.css?v=4.2" />
-<link rel="stylesheet" href="/static/css/hand_focus.css?v=4.2" />
+<link rel="stylesheet" href="/static/css/panel.css?v=4.2.1" />
+<link rel="stylesheet" href="/static/css/table.css?v=4.2.1" />
+<link rel="stylesheet" href="/static/css/hand_focus.css?v=4.2.1" />
 </head>
 <body>
 
@@ -27,7 +27,7 @@
     <!-- Compact 2-Row Dropdown Control Header -->
     <div class="dock-top">
       <div class="dock-row-1">
-        <div class="brand" title="魂天道场 v4.2 · Satori 2.0">
+        <div class="brand" title="魂天道场 v4.2.1 · Satori 2.0">
           <svg class="brand-emblem" viewBox="0 0 26 30" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <defs>
               <linearGradient id="wpTileBg" x1="13" y1="1" x2="13" y2="27" gradientUnits="userSpaceOnUse">
@@ -47,7 +47,7 @@
           </svg>
           <div class="brand-text" style="display:flex;flex-direction:row;align-items:baseline;gap:5px;">
             <span class="brand-title">魂天道场</span>
-            <span id="brandVer" style="font-size:11px;font-weight:700;color:#8fb8aa;opacity:0.85;letter-spacing:0.3px;">v4.2</span>
+            <span id="brandVer" style="font-size:11px;font-weight:700;color:#8fb8aa;opacity:0.85;letter-spacing:0.3px;">v4.2.1</span>
           </div>
         </div>
         <div class="mode-seg" id="modeSeg" data-idx="0">
@@ -80,7 +80,7 @@
             <option value="0">自由切</option>
           </select>
         </div>
-        <button id="pzStatsPill" class="pz-stats-pill" onclick="togglePuzzleStatsPop()" title="点击展开五维段位详情"></button>
+        <div id="pzStatsPill" class="pz-stats-pill"></div>
       </div>
 
       <div id="subPlay" class="dock-toolbar" style="display:none;">
@@ -96,7 +96,7 @@
             </span>
           </div>
         </div>
-        <button id="playStatsPill" class="pz-stats-pill" onclick="togglePlayStatsPop()" title="点击展开本场实时段位详情"></button>
+        <div id="playStatsPill" class="pz-stats-pill"></div>
       </div>
 
       <div id="subPaipu" class="dock-toolbar" style="display:none;">
@@ -109,20 +109,6 @@
         </select>
         <input id="plUrlInput" class="pl-url-input tb-url" type="text" placeholder="粘贴天凤 / 雀魂链接（雀魂需在浏览器登录一次，关闭无痕模式）" title="粘贴天凤 / 雀魂链接（雀魂需在浏览器登录一次，关闭无痕模式）" onkeydown="if(event.key==='Enter') importPaipuFromUrl()" />
         <button id="plUrlBtn" class="pl-url-btn tb-btn" onclick="importPaipuFromUrl()">复盘</button>
-      </div>
-
-      <!-- Puzzle Stats Dropdown Popover -->
-      <div id="pzStatsPop" class="play-cfg-pop pz-stats-pop">
-        <div id="pzStageStats"></div>
-      </div>
-
-      <!-- Live Play Stats Dropdown Popover -->
-      <div id="playStatsPop" class="play-cfg-pop pz-stats-pop">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11.5px;color:#8fb8aa;">
-          <span>本场实时段位</span>
-          <span id="liveRankBadge" style="color:#f5c542;font-weight:700;"></span>
-        </div>
-        <div id="liveEvalPanel" style="color:#89aba0;">出牌后，Satori 会实时显示操作分与妙手率。</div>
       </div>
 
       <!-- Play Settings Dropdown Popover -->
@@ -194,14 +180,14 @@
   <div class="modal" id="modalContent"></div>
 </div>
 
-<script src="/static/js/table.js?v=4.2"></script>
-<script src="/static/js/play.js?v=4.2"></script>
-<script src="/static/js/puzzle_grade.js?v=4.2"></script>
-<script src="/static/js/mahjong_terms.js?v=4.2"></script>
-<script src="/static/js/explanation.js?v=4.2"></script>
-<script src="/static/js/hand_focus.js?v=4.2"></script>
-<script src="/static/js/puzzle.js?v=4.2"></script>
-<script src="/static/js/paipu_lib.js?v=4.2"></script>
-<script src="/static/js/app.js?v=4.2"></script>
+<script src="/static/js/table.js?v=4.2.1"></script>
+<script src="/static/js/play.js?v=4.2.1"></script>
+<script src="/static/js/puzzle_grade.js?v=4.2.1"></script>
+<script src="/static/js/mahjong_terms.js?v=4.2.1"></script>
+<script src="/static/js/explanation.js?v=4.2.1"></script>
+<script src="/static/js/hand_focus.js?v=4.2.1"></script>
+<script src="/static/js/puzzle.js?v=4.2.1"></script>
+<script src="/static/js/paipu_lib.js?v=4.2.1"></script>
+<script src="/static/js/app.js?v=4.2.1"></script>
 </body>
 </html>

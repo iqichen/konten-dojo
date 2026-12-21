@@ -125,6 +125,40 @@ function initTileBack() {
   setTileBack(saved);
 }
 
+// Rivers and melds are rebuilt every frame. Resume a running pulse at its
+// elapsed time when the next bot moves faster than the one-second animation.
+let opponentPulses = [];
+
+function clearOpponentCues() {
+  opponentPulses = [];
+  document.querySelectorAll("#playTableWrap .opponent-seal").forEach(el => el.remove());
+}
+
+function refreshOpponentPulses() {
+  const now = performance.now();
+  opponentPulses = opponentPulses.filter(p => now - p.start < 1000);
+  for (const {selector, start} of opponentPulses) {
+    const el = document.querySelector(selector);
+    if (!el || el.classList.contains("opponent-pulse")) continue;
+    el.style.animationDelay = (start - now) + "ms";
+    el.classList.add("opponent-pulse");
+  }
+}
+
+function showOpponentCue({seat, kind, index}) {
+  const core = document.querySelector("#playTableWrap .square-core");
+  if (!core) return;
+  const riichi = kind === "riichi";
+  const seal = document.createElement("span");
+  seal.className = `opponent-seal seat-${seat} ${riichi ? "riichi" : "call"}`;
+  seal.textContent = riichi ? "立直" : actionSealMeta(kind).ch;
+  seal.onanimationend = () => seal.remove();
+  core.append(seal);
+  const selector = riichi ? `#river${seat} .riichi-tile` : `#melds${seat} > :nth-child(${index + 1})`;
+  opponentPulses.push({selector, start:performance.now()});
+  refreshOpponentPulses();
+}
+
 /** Shared Tenhou-style wide table renderer used by BOTH 实战练习 (prefix="") and 一念之间 (prefix="pz"). */
 function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = false, revealHands = null) {
   const id = (base) => prefix ? prefix + base[0].toUpperCase() + base.slice(1) : base;
@@ -245,7 +279,7 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       const diffTxt = diff > 0 ? `+${diff.toLocaleString("en-US")}` : (diff < 0 ? diff.toLocaleString("en-US") : "±0");
       const diffCol = diff > 0 ? "#86efac" : (diff < 0 ? "#fca5a5" : "#9ec4b6");
       const chipCls = "seat-chip" + (isRiichi ? " riichi-on" : "") + (board.last_actor === s ? " active-turn" : "");
-      const rTxt = isRiichi ? ` <span style="color:#fde68a;font-weight:700;">· 立直</span>` : "";
+      const rTxt = isRiichi ? ` <span class="riichi-tag">立直</span>` : "";
       document.getElementById(id("seatInfo") + s).innerHTML = `<div class="${chipCls}" title="${board.names[s]} · ${board.scores[s]}点"><span>${seatRanks[s]}位</span> <span style="color:${diffCol};font-weight:700;">${diffTxt}</span>${rTxt}</div>`;
     }
 
@@ -295,25 +329,6 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
   document.getElementById(id("furitenBadge")).innerHTML = atFuriten ? `<span class="furiten-pill">振听</span>` : "";
 }
 
-function scoreToRankMeta(displayScore) {
-  let title = "雀杰以下", color = "#94a3b8", barBg = "#94a3b8";
-  let nextTitle = "雀杰", baseCut = 0, nextCut = 48, isMax = false;
-  if (displayScore >= 94) {
-    title = "魂天·极"; color = "#fde047"; barBg = "linear-gradient(90deg,#eab308,#fde047)"; isMax = true;
-  } else if (displayScore >= 82) {
-    title = "魂天"; color = "#fde047"; barBg = "linear-gradient(90deg,#eab308,#fde047)"; nextTitle = "魂天·极"; baseCut = 82; nextCut = 94;
-  } else if (displayScore >= 70) {
-    title = "雀圣"; color = "#f472b6"; barBg = "linear-gradient(90deg,#ec4899,#f472b6)"; nextTitle = "魂天"; baseCut = 70; nextCut = 82;
-  } else if (displayScore >= 60) {
-    title = "雀豪"; color = "#fb923c"; barBg = "linear-gradient(90deg,#ea580c,#fb923c)"; nextTitle = "雀圣"; baseCut = 60; nextCut = 70;
-  } else if (displayScore >= 48) {
-    title = "雀杰"; color = "#38bdf8"; barBg = "linear-gradient(90deg,#0284c7,#38bdf8)"; nextTitle = "雀豪"; baseCut = 48; nextCut = 60;
-  }
-  const pctInTier = isMax ? 100 : Math.max(4, Math.min(100, Math.round(((displayScore - baseCut) / (nextCut - baseCut)) * 100)));
-  const nextGap = isMax ? 0 : Math.max(1, nextCut - displayScore);
-  return { title, color, barBg, score: displayScore, nextTitle, nextGap, pctInTier, isMax };
-}
-
 function deakaPai(pai) {
   return (pai === "5mr" || pai === "5pr" || pai === "5sr") ? pai.slice(0, 2) : pai;
 }
@@ -326,110 +341,17 @@ function syncRevealHandsBtn(btnId, hasHidden, isShown) {
   btn.setAttribute("aria-pressed", String(!!(hasHidden && isShown)));
 }
 
-function renderRecentPipsPill(pillId, recent10, buildTitle) {
-  const pillEl = document.getElementById(pillId);
-  if (!pillEl) return;
-  const list = Array.isArray(recent10) ? recent10 : [];
-  let pipsHtml = "";
-  let okCnt = 0;
-  for (let i = 0; i < 10; i++) {
-    if (i < list.length) {
-      const v = list[i];
-      if (v === "ok") okCnt++;
-      pipsHtml += `<i class="pz-pip ${v}"></i>`;
-    } else {
-      pipsHtml += `<i class="pz-pip"></i>`;
-    }
-  }
-  if (typeof buildTitle === "function") {
-    pillEl.title = buildTitle(okCnt, list.length);
-  }
-  pillEl.innerHTML = `<span class="pz-pips">${pipsHtml}</span><span class="pz-sb-chev">▾</span>`;
+function renderRecentPipsPill(pillId, grades) {
+  const pill = document.getElementById(pillId);
+  if (!pill) return;
+  const recent = Array.isArray(grades) ? grades.slice(-10) : [];
+  const dots = Array.from({length: 10}, (_, i) => {
+    const grade = recent[i];
+    const color = ["ok", "mid", "bad"].includes(grade) ? " " + grade : "";
+    return `<i class="pz-pip${color}"></i>`;
+  });
+  pill.innerHTML = `<span class="pz-pips">${dots.join("")}</span>`;
 }
-
-function renderRankCardHtml({
-  heroTitle,
-  count, minUnlock, unit, score, metaLeftUnlocked, metaLeftLocked, showReset,
-  hitCount, hitTotal,
-  badCount, badTotal,
-  rightRowsHtml,
-  recent10, formLbl, hideForm = false,
-}) {
-  const unlocked = count >= minUnlock && score !== null && score !== undefined;
-  const resetBtn = showReset
-    ? `<button class="pz-reset-btn" onclick="resetPuzzleStats()" title="清空本地保存的战绩与段位记录">重置</button>`
-    : "";
-  let heroHtml = "";
-  if (unlocked) {
-    const rk = scoreToRankMeta(score);
-    const heroCls = rk.title.startsWith("魂天") ? "rank-hero konten" : "rank-hero";
-    const metaRight = rk.isMax ? "已达巅峰" : `距${rk.nextTitle} +${rk.nextGap}`;
-    heroHtml = `<div class="${heroCls}">
-      <div class="rank-hero-top"><span>${heroTitle}</span><span class="rank-score-pill">评分 ${rk.score}</span></div>
-      <div class="rank-hero-mid">
-        <div class="rank-title-lg" style="color:${rk.color};">${rk.title}</div>
-        ${resetBtn}
-      </div>
-      <div class="rank-prog-wrap">
-        <div class="rank-prog-bg"><div class="rank-prog-fill" style="width:${rk.pctInTier}%;background:${rk.barBg};"></div></div>
-        <div class="rank-prog-meta"><span>${metaLeftUnlocked}</span><span>${metaRight}</span></div>
-      </div>
-    </div>`;
-  } else {
-    const pctLock = Math.round((count / minUnlock) * 100);
-    heroHtml = `<div class="rank-hero locked">
-      <div class="rank-hero-top"><span>${heroTitle}</span><span>待解锁</span></div>
-      <div class="rank-hero-mid">
-        <div class="rank-title-lg" style="color:#cbd5e1;">${count} / ${minUnlock} <span style="font-size:11.5px;font-weight:600;color:#8fb8aa;">${unit}</span></div>
-        ${resetBtn}
-      </div>
-      <div class="rank-prog-wrap">
-        <div class="rank-prog-bg"><div class="rank-prog-fill" style="width:${pctLock}%;background:#38bdf8;"></div></div>
-        <div class="rank-prog-meta"><span>${metaLeftLocked}</span><span>还差 ${minUnlock - count} ${unit}</span></div>
-      </div>
-    </div>`;
-  }
-
-  const hitPct = hitTotal ? Math.round(100 * hitCount / hitTotal) + "%" : "—";
-  const badPctNum = badTotal ? Math.round(100 * badCount / badTotal) : null;
-  const badPct = badPctNum !== null ? badPctNum + "%" : "—";
-  const badColor = badPctNum === null ? "#94a3b8" : (badPctNum <= 10 ? "#4ade80" : (badPctNum <= 20 ? "#fbbf24" : "#f87171"));
-
-  let segsHtml = "", r10Ok = 0;
-  for (let i = 0; i < 10; i++) {
-    if (i < recent10.length) {
-      const v = recent10[i];
-      if (v === "ok") r10Ok++;
-      const tip = v === "ok" ? "妙手" : (v === "mid" ? "本手" : "恶手");
-      segsHtml += `<i class="f-seg ${v}" title="${formLbl}第 ${i + 1} ${unit}：${tip}"></i>`;
-    } else {
-      segsHtml += `<i class="f-seg"></i>`;
-    }
-  }
-  const r10Stat = recent10.length ? `${r10Ok}/${recent10.length}` : "—";
-
-  return `
-    <div class="rank-hero-row">
-      ${heroHtml}
-      <div class="rank-side-col">
-        <div class="mini-kpi">
-          <span class="mini-kpi-lbl">妙手率</span>
-          <span class="mini-kpi-val"><b style="color:#38bdf8;">${hitPct}</b><small>${hitCount}/${hitTotal}</small></span>
-        </div>
-        <div class="mini-kpi">
-          <span class="mini-kpi-lbl">恶手率</span>
-          <span class="mini-kpi-val"><b style="color:${badColor};">${badPct}</b><small>${badCount}/${badTotal}</small></span>
-        </div>
-      </div>
-      <div class="stage-col">${rightRowsHtml}</div>
-    </div>
-    ${hideForm ? "" : `<div class="form-strip">
-      <span class="form-lbl">${formLbl}</span>
-      <span class="form-bars">${segsHtml}</span>
-      <span class="form-stat">${r10Stat}</span>
-    </div>`}`;
-}
-
 
 /* ===== Shared 1180x840 Fixed-Canvas Table Stage Builder & Uniform Scaler ===== */
 const TABLE_STAGE_W = 1180;

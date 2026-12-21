@@ -134,6 +134,17 @@ function puzzleActionName(o) {
   return group.length && o.consumed.some(t => t.endsWith("r")) ? name + "·用赤" : name;
 }
 
+function scoreHeading(target, defensive) {
+  const live = target.live === true;
+  const folded = live && liveFolded;
+  return `<div class="pz-score-head" title="数字为各选项的相对推荐权重，不代表和牌率。条长按首选对齐。">
+    <b>${SATORI_MODEL_TAG} 推荐度</b>
+    ${defensive && !folded ? '<span class="pz-topic">防守合理</span>' : live ? "" : "<span>点击对比</span>"}
+    ${live ? `<button type="button" class="live-fold" onclick="toggleLiveCoach()"
+      aria-expanded="${!folded}" aria-label="${folded ? "展开" : "收起"}复盘">${folded ? "▸" : "▾"}</button>` : ""}
+  </div>`;
+}
+
 function puzzleScores(target, choices, pick, other, dt, diff) {
   const taught = choices[0].action_idx === pick.action_idx ? choices[1] : pick;
   const hasTile = o => o.pai && /^(?:[1-9][mps]|5[mps]r|[ESWNPFC])$/.test(o.pai);
@@ -181,10 +192,7 @@ function puzzleScores(target, choices, pick, other, dt, diff) {
   });
   const defensive = target.live ? target.defensive_ok : assessPuzzleChoice(target, pick).defensive_ok;
   return `<div class="pz-scores" role="group" aria-label="${SATORI_MODEL_TAG} 对各选项的评价">
-    <div class="pz-score-head" title="数字为各选项的相对推荐权重，不代表和牌率。条长按首选对齐。">
-      <b>${SATORI_MODEL_TAG} 推荐度</b>
-      ${defensive ? '<span class="pz-topic">防守合理</span>' : target.live ? "" : "<span>点击对比</span>"}
-    </div>${rows.join("")}</div>`;
+    ${scoreHeading(target, defensive)}${rows.join("")}</div>`;
 }
 
 function puzzleDiagram(diagram, dt, hand, interactive = true) {
@@ -238,6 +246,7 @@ function puzzleGlossary(target, explanation) {
 }
 
 function puzzleDiffCard(target, pick, dt, diff) {
+  if (target.live === true && liveFolded) return scoreHeading(target, false);
   const choices = puzzleDisplayList(target, pick);
   const others = choices.slice(1);
   const other = others.find(o => o.action_idx === target._compareIdx)
