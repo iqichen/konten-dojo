@@ -1,18 +1,15 @@
-# Python virtual environment & bytecode
+﻿# Python virtual environment & bytecode
 .venv/
 venv/
 __pycache__/
 *.py[cod]
 *$py.class
 
-# External upstream repo & large model weights
-upstream/
-weights/*.pth
-weights/*.pt
-weights/*.onnx
+# Local Satori checkpoint
+models/*/*.pt
 
 # Local paipu, scorecards & temporary files
-replays/
+data/
 牌谱/
 对局文件/
 难题/

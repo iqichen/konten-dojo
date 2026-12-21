@@ -1,0 +1,21 @@
+[data-hand-tiles] {
+  cursor: pointer;
+}
+[data-hand-tiles].pz-linked,
+#pzHumanHand .tile.pz-hand-match {
+  outline: 2px solid #6fead5;
+  outline-offset: 1px;
+}
+[data-hand-tiles][aria-pressed="true"] {
+  background-color: #236052;
+}
+#pzHumanHand .hand-slot:has(> .pz-hand-match) {
+  translate: 0 -7px;
+  z-index: 3;
+}
+#pzHumanHand .tile.pz-hand-match {
+  filter: drop-shadow(0 0 5px rgba(71, 227, 191, .7));
+}
+@media (prefers-reduced-motion: no-preference) {
+  #pzHumanHand .hand-slot { transition: translate .12s ease-out; }
+}

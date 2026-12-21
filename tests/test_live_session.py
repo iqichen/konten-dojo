@@ -1,0 +1,217 @@
+"""Exercise the live GameSession with real Satori 2.0 evaluations and synthetic deals."""
+
+import os
+import random
+import unittest
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+import riichienv
+
+from riichienv.convert import tid_to_mjai
+
+
+_TENPAI = "1m 2m 3m 4m 5m 6m 7p 8p 9p 3s 4s W W"
+_WAIT_E = "1m 2m 3m 4m 5m 6m 7m 8m 9m 1s 1s 1s E"
+_PON_E = "1m 3m 5m 8m 2p 4p 6p 2s 3s 4s 8s E E"
+
+
+def _session(hands=None, draw=None, human=0):
+    from backend.engine.session import GameSession
+
+    init = {"oya": 0}
+    if hands:
+        pool = list(range(136))
+        random.Random(3104).shuffle(pool)
+        fixed = {}
+        for seat, hand in hands.items():
+            # Three packets of four per seat followed by one tile each.
+            slots = [16*r + 4*seat + i for r in range(3) for i in range(4)] + [48+seat]
+            fixed.update(zip(slots, hand.split(), strict=True))
+        fixed[52] = draw
+        for slot, pai in fixed.items():
+            tile = next(t for t in pool if tid_to_mjai(t) == pai)
+            fixed[slot] = tile
+            pool.remove(tile)
+        init["wall"] = [fixed[i] if i in fixed else pool.pop() for i in range(136)]
+    return GameSession(seed=3104, human_seat=human, init_state=init, difficulties=["konten"] * 3)
+
+
+def _choose(session, state, kind, tile=None):
+    idx = next(a["idx"] for a in state["legal_actions"] if a["kind"] == kind and a["tile"] == tile)
+    return session.apply_human_action(idx)
+
+
+class DecisionGradeTests(unittest.TestCase):
+    def test_invalid_values_are_ungraded(self):
+        from backend.ai.satori_engine import grade_q
+
+        for value in (None, True, "0", float("nan"), float("inf"), -float("inf")):
+            self.assertEqual(grade_q(value, 0), (None, ""))
+            self.assertEqual(grade_q(0, value), (None, ""))
+
+    @patch("backend.teaching.live_coach._cut")
+    def test_puzzle_live_and_replay_agree_even_when_defending(self, _explain):
+        from backend.ai.satori_engine import ACTION_SPACE
+        from backend.analysis.public_context import compare_defense
+        from backend.engine.session import GameSession
+        from backend.puzzle.puzzle_gen import PuzzleBank
+        from backend.replay.review_paipu import _score_decision
+        from backend.teaching.live_coach import live_feedback
+
+        _explain.side_effect = lambda view, a, b, evidence=None: dict(
+            topic="押退判断", tip=dict(lead="", follow=""), diagram=None,
+            public=dict(defense=compare_defense(view, a["pai"], b["pai"])))
+        history = [dict(type="start_kyoku", tehais=[["1m", "2m"], ["?"], [], []]),
+                   dict(type="reach", actor=1), dict(type="dahai", actor=1, pai="2m"),
+                   dict(type="reach_accepted", actor=1)]
+        legal = [SimpleNamespace(action_type=riichienv.ActionType.DISCARD, tile=t, consume_tiles=[])
+                 for t in (0, 4)]
+        mask = np.arange(ACTION_SPACE) < 2
+        row = SimpleNamespace(actual=1, exported=1, mask=mask, labels={}, actual_label="切二万",
+                              turn=1, kind="dahai", ev_idx=3, round_idx=0)
+        bank = PuzzleBank.__new__(PuzzleBank)
+        session = GameSession.__new__(GameSession)
+        session.human_seat = 0
+        session.states = [SimpleNamespace(at_turn=1)]
+        session._round_eval = session._make_empty_round_eval()
+        session._human_match_eval = dict(decisions=0, top1_hits=0, bad_moves=0, q_loss_sum=0,
+                                         weight_sum=0, recent=[])
+        for loss, expected in [(0, "ok"), (.10, "ok"), (.1001, "mid"), (.20, "mid"),
+                               (.9999, "mid"), (1.00, "bad"), (1.10, "bad")]:
+            with self.subTest(loss=loss):
+                qs = [0, -loss] + [-float("inf")] * (ACTION_SPACE - 2)
+                candidates = [dict(idx=i, mjai=dict(type="dahai", pai=p), q=qs[i])
+                              for i, p in enumerate(("1m", "2m"))]
+                options = bank._build_options(candidates, {}, 0, {"1m": {}, "2m": {}}, [])
+                feedback = live_feedback(history, 0, 1, legal, legal[1], candidates)
+                session._record_eval(0, dict(q_all=qs, best_q=0, greedy_idx=0, mask=mask, num_legal=2), 1)
+                review = _score_decision(row, qs, None)
+                self.assertTrue(feedback["defensive_ok"])
+                self.assertEqual(feedback["grade"], expected)
+                self.assertEqual(session._human_match_eval["recent"][-1], expected)
+                self.assertEqual(options[1]["is_best"], expected == "ok")
+                self.assertEqual(review["q_loss"], loss)
+                self.assertEqual(review["is_best"], expected == "ok")
+                self.assertEqual(review["is_bad"], expected == "bad")
+
+
+@unittest.skipUnless(os.getenv("DOJO_MODEL_TEST"), "set DOJO_MODEL_TEST=1 to run Satori 2.0 sessions")
+class LiveSessionTests(unittest.TestCase):
+    def assert_decisions(self, state, count, recent):
+        live = state["live_eval"]
+        self.assertEqual(live["round_decisions"], count)
+        self.assertEqual(live["match_decisions"], len(recent))
+        self.assertEqual(live["recent_10"], recent)
+
+    def test_bots_keep_human_feedback_and_undo_restores_previous_pick(self):
+        session = _session()
+        state = _choose(session, session.get_ui_state(), "discard", "1m")
+        first = deepcopy(state["last_decision"])
+        self.assertEqual(first["pick"]["pai"], "1m")
+        self.assertTrue(state["waiting_for_bots"])
+        for _ in range(6):
+            if not state["waiting_for_bots"]:
+                break
+            state = session.step_one_bot()
+            self.assertEqual(state["last_decision"], first)
+            self.assert_decisions(state, 1, [first["grade"]])
+        self.assertFalse(state["waiting_for_bots"])
+        second = _choose(session, state, "discard", "2m")
+        note = second["last_decision"]
+        self.assertEqual(note["pick"]["pai"], "2m")
+        self.assertGreater(note["turn"], first["turn"])
+        self.assert_decisions(second, 2, [first["grade"], note["grade"]])
+
+        restored = session.undo_last_human_action()
+        self.assertEqual(restored["last_decision"], first)
+        self.assertEqual(restored["live_eval"], state["live_eval"])
+        self.assertEqual(restored["replay"]["steps"], state["replay"]["steps"])
+        empty = session.undo_last_human_action()
+        self.assertIsNone(empty["last_decision"])
+        self.assertFalse(empty["can_undo"])
+        self.assert_decisions(empty, 0, [])
+
+    def test_takeover_starts_with_no_historical_feedback_or_undo(self):
+        original = _session()
+        state = _choose(original, original.get_ui_state(), "discard", "1m")
+        self.assertIsNotNone(state["last_decision"])
+        imported = _session()
+        copy = imported.replay_from_steps(state["replay"]["steps"])
+        self.assertEqual(copy["discards"], state["discards"])
+        self.assertIsNone(copy["last_decision"])
+        self.assertFalse(copy["can_undo"])
+        self.assert_decisions(copy, 0, [])
+        self.assertEqual(imported._round_eval["moments"], [])
+
+    def test_riichi_counts_once_even_if_declaration_discard_is_forced(self):
+        for draw, choices in (("6s", {"3s", "6s"}), ("N", {"N"})):
+            with self.subTest(draw=draw):
+                session = _session({0: _TENPAI}, draw)
+                pending = _choose(session, session.get_ui_state(), "riichi")
+                self.assertEqual({a["tile"] for a in pending["legal_actions"]}, choices)
+                self.assertIsNone(pending["last_decision"])
+                self.assert_decisions(pending, 0, [])
+                state = _choose(session, pending, "discard", draw)
+                note = state["last_decision"]
+                self.assertEqual((note["pick"]["mjai_type"], note["pick"]["pai"]), ("reach", draw))
+                self.assert_decisions(state, 1, [note["grade"]])
+
+                restored = session.undo_last_human_action()
+                self.assertIsNone(restored["last_decision"])
+                self.assert_decisions(restored, 0, [])
+                tile = "3s" if "3s" in choices else draw
+                changed = _choose(session, restored, "discard", tile)
+                pick = changed["last_decision"]["pick"]
+                self.assertEqual((pick["mjai_type"], pick["pai"]), ("reach", tile))
+                self.assert_decisions(changed, 1, [changed["last_decision"]["grade"]])
+
+    def test_next_round_clears_feedback_but_keeps_match_totals(self):
+        session = _session({1: _WAIT_E}, "E")
+        state = _choose(session, session.get_ui_state(), "discard", "E")
+        grade = state["last_decision"]["grade"]
+        settled = session.step_one_bot()
+        self.assertTrue(settled["pending_round_summary"]["winners"])
+        self.assertIsNone(settled["last_decision"])
+        following = session.continue_next_round()
+        self.assertIsNone(following["pending_round_summary"])
+        self.assertIsNone(following["last_decision"])
+        self.assertFalse(following["can_undo"])
+        self.assert_decisions(following, 0, [grade])
+
+    def test_simultaneous_bot_ron_keeps_human_pass_in_summary(self):
+        # Use the stronger chanta/sanshoku hand for a real simultaneous ron.
+        # The single straight below can produce a close ron/pass decision.
+        ready = "1m 2m 3m 1s 2s 3s 1p 2p 3p 7m 8m 9m E"
+        session = _session({1: _PON_E, 2: ready}, "E", human=1)
+        dealer = session.obs_map[0].legal_actions()
+        draw = next(i for i, a in enumerate(dealer) if a.tile == session.env.drawn_tile)
+        state = session.replay_from_steps([{"0": draw}])
+        self.assertEqual({a["kind"] for a in state["legal_actions"]}, {"pon", "pass"})
+        settled = _choose(session, state, "pass")
+        summary = settled["pending_round_summary"]
+        self.assertTrue(summary["winners"])
+        note = summary["final_decision"]
+        self.assertEqual(note["pick"]["mjai_type"], "none")
+        self.assertEqual(note["other"]["mjai_type"], "pon")
+        self.assert_decisions(settled, 0, [note["grade"]])
+        restored = session.undo_last_human_action()
+        self.assertIsNone(restored["pending_round_summary"])
+        self.assertEqual(restored["legal_actions"], state["legal_actions"])
+        self.assert_decisions(restored, 0, [])
+
+    def test_close_ron_respects_the_scored_move_and_keeps_feedback(self):
+        session = _session({1: _PON_E, 2: _WAIT_E}, "E", human=1)
+        dealer = session.obs_map[0].legal_actions()
+        draw = next(i for i, a in enumerate(dealer) if a.tile == session.env.drawn_tile)
+        state = session.replay_from_steps([{"0": draw}])
+        result = session.model.evaluate_state(session.states[2], 2)
+        self.assertEqual({c["idx"] for c in result["candidates"]}, {43, 45})
+        after = _choose(session, state, "pass")
+        summary = after["pending_round_summary"]
+        self.assertEqual(bool(summary), result["greedy_idx"] == 43)
+        note = summary["final_decision"] if summary else after["last_decision"]
+        self.assertEqual(note["pick"]["mjai_type"], "none")
+        self.assert_decisions(after, 0 if summary else 1, [note["grade"]])

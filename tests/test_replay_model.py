@@ -1,0 +1,121 @@
+"""Local temporary replay library only. No model weights or user data."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from backend.replay import paipu_store as store
+from backend.ai.satori_identity import MODEL_TAG
+
+
+RAW = b'{"uuid":"synthetic-sample","rounds":[]}'
+
+
+def review(points=80, pov=2):
+    seats = []
+    for i in range(4):
+        moves = [dict(ev_idx=12, turn=4, actual_label="5s", best_label="8p",
+                      actual_idx=22, q_loss=1.2)] if i == 2 else []
+        seats.append(dict(seat=i, name=f"player{i}", rank=i+1, score=40000-10000*i,
+                          overall_play=points+i, overall_luck=60-i, bad_moves=len(moves),
+                          rounds=[dict(idx=3, label="东四局", bad_moves=moves)]))
+    return dict(model_tag=MODEL_TAG, room="测试", pov_seat=pov, seats=seats)
+
+
+class ArchiveSourceTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.index = self.root / "index.json"
+        paths = {key: self.root / value.name for key, value in store.SUBDIRS.items()}
+        redirect = patch.multiple(store, REPLAYS_DIR=self.root, SUBDIRS=paths, INDEX_PATH=self.index)
+        redirect.start()
+        self.addCleanup(redirect.stop)
+
+    def test_new_sources_and_bad_moves_round_trip(self):
+        entry = store.archive_majsoul(RAW, review())
+        self.assertEqual(entry["model_tag"], MODEL_TAG)
+        self.assertEqual((entry["overall_play"], entry["bad_count"]), (82, 1))
+        self.assertEqual(entry["seats"][2]["bads"][0]["best"], "8p")
+        self.assertEqual(store.list_entries("majsoul"), [entry])
+        for category in ("puzzle", "play"):
+            saved = store.save_dojo_snapshot(dict(model=MODEL_TAG), category)
+            self.assertEqual(saved["model_tag"], MODEL_TAG)
+            self.assertEqual(store.list_entries(category), [saved])
+
+    def test_old_scores_hidden_without_altering_snapshot_or_index(self):
+        review_entry = store.archive_majsoul(RAW, review())
+        snapshot = store.save_dojo_snapshot(dict(model="outdated", stage="old score"), "puzzle")
+        records = json.loads(self.index.read_bytes())
+        records[1].pop("model_tag")
+        self.index.write_text(json.dumps(records), encoding="utf-8")
+        before = self.index.read_bytes()
+        old_puzzle, old_review = store.list_entries()
+        self.assertEqual(old_review["id"], review_entry["id"])
+        self.assertEqual(old_review["score"], 20000)
+        self.assertEqual(old_review["rank"], 3)
+        self.assertEqual(old_puzzle["id"], snapshot["id"])
+        self.assertNotIn("subtitle", old_puzzle)
+        for field in ("overall_play", "bad_count", "seats", "filename", "rel_path", "model_tag"):
+            self.assertNotIn(field, old_review)
+        self.assertEqual(store.list_entries("majsoul"), [old_review])
+        self.assertEqual(self.index.read_bytes(), before)
+        self.assertEqual(store.load_entry_bytes(review_entry["id"])[1], RAW)
+
+    def test_rescore_in_place_preserves_pov_and_seat_metadata(self):
+        old = store.archive_majsoul(RAW, dict(review(40), model_tag="outdated"), source="dojo")
+        path = self.root / old["rel_path"]
+        detail = path.stat()
+        snapshot = store.save_dojo_snapshot(dict(model=MODEL_TAG), "play")
+        # A fresh evaluator can have a different default POV and seat order.
+        new = review(90, pov=0)
+        new["seats"][2].update(name="different", rank=4, score=0, rounds=[], bad_moves=0)
+        new["seats"].reverse()
+        result = store.refresh_review(old["id"], RAW, new)
+        self.assertEqual(store.list_entries(), [snapshot, result])
+        self.assertEqual((result["model_tag"], result["overall_play"], result["bad_count"]),
+                         (MODEL_TAG, 92, 0))
+        self.assertEqual(result["seats"][2]["bads"], [])
+        for key in old.keys() - {"overall_play", "bad_count", "model_tag", "seats"}:
+            self.assertEqual(result[key], old[key])
+        for before, after in zip(old["seats"], result["seats"]):
+            self.assertEqual(after["overall_play"], 90 + before["seat"])
+            for key in ("seat", "name", "rank", "score"):
+                self.assertEqual(before[key], after[key])
+        self.assertEqual(store.load_entry_bytes(old["id"]), (result, RAW))
+        self.assertEqual(path.stat().st_mtime_ns, detail.st_mtime_ns)
+
+    def test_overlapping_reimport_does_not_take_stale_results(self):
+        old = store.archive_majsoul(RAW, review())
+        changed = RAW.replace(b"[]", b"[1]")
+        new = store.archive_majsoul(changed, review(85))
+        self.assertEqual(new["id"], old["id"])
+        before = self.index.read_bytes()
+        with self.assertRaisesRegex(ValueError, "牌谱已变更"):
+            store.refresh_review(old["id"], RAW, review(45))
+        self.assertEqual(self.index.read_bytes(), before)
+        self.assertEqual(store.load_entry_bytes(new["id"]), (new, changed))
+
+    def test_invalid_source_partial_results_and_wrong_target_do_not_write(self):
+        entry = store.archive_majsoul(RAW, review())
+        snapshot = store.save_dojo_snapshot(dict(model=MODEL_TAG), "play")
+        before = self.index.read_bytes()
+        for invalid in (dict(review(), model_tag=None), dict(review(), seats=review()["seats"][:3])):
+            with self.assertRaises(ValueError):
+                store.refresh_review(entry["id"], RAW, invalid)
+        with self.assertRaises(ValueError):
+            store.refresh_review(snapshot["id"], RAW, review())
+        with self.assertRaises(FileNotFoundError):
+            store.refresh_review("unknown", RAW, review())
+        self.assertEqual(self.index.read_bytes(), before)
+
+    def test_interrupted_index_replace_leaves_original_intact(self):
+        entry = store.archive_majsoul(RAW, review())
+        before = self.index.read_bytes()
+        with patch.object(store.os, "replace", side_effect=OSError("busy")):
+            with self.assertRaises(OSError):
+                store.refresh_review(entry["id"], RAW, review(40))
+        self.assertEqual(self.index.read_bytes(), before)
+        self.assertEqual(store.load_entry_bytes(entry["id"]), (entry, RAW))

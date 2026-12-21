@@ -1,69 +1,45 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="Konten Dojo" />
-  <h1>魂天道場 (Konten Dojo) <code>v4.0.2</code></h1>
-  <p>Mortal-S42 をベースにした、完全無料のローカル日本麻雀 AI 学習・1v3 CPU 対戦・雀魂 / 天鳳牌譜検討ワークベンチ</p>
+  <h1>魂天道場 4.1 (Konten Dojo)</h1>
+  <p>Satori 2.0 で何切るを解き、四人麻雀を打ち、雀魂や天鳳の牌譜を検討するローカルアプリ</p>
   <p>
-    <a href="README.md">简体中文</a> ·
-    <strong>日本語</strong>
-    &nbsp;|&nbsp;
-    <a href="https://iqichen.github.io/konten-dojo/">公式サイト</a> ·
-    <a href="https://www.bilibili.com/video/BV1L1Cuz1EJL/">Bilibili 解説動画</a>
+    <a href="README.md">简体中文</a> · <strong>日本語</strong> ·
+    <a href="docs/GUIDE.md">Windows セットアップガイド（中国語）</a>
   </p>
 </div>
 
-> **ローカル AI 導入のヒント**：Codex / Claude Code / Antigravity などのローカル AI ツールをお使いの場合、このリポジトリ URL を渡して自動セットアップを任せるのが最も手軽です。
+## 起動方法
 
----
+Python 環境とモデルが準備できている場合は、[启动魂天道场.bat](启动魂天道场.bat) をダブルクリックすると、ブラウザーで [魂天道場](http://127.0.0.1:8765) が開きます。利用中はターミナルを開いたままにしてください。起動時にコードやモデルが自動更新されることはありません。
 
-## クイックインストール（Windows / Python 3.12 推奨）
+**Git リポジトリにはモデルの重みが含まれていません。** 対応する開発用パッケージから Satori 2.0 の `model.pt`、`manifest.json`、`config.json` をまとめて `models/satori-2.0/` に配置してください。何切る、対局、牌譜検討、シミュレーションのすべてでこのモデルを使います。
 
-PowerShell を開いて、お使いの環境に合わせて 1 行コマンドを実行してください：
+## Windows で新しく環境を作る場合
 
-- **CPU 版（内蔵グラフィックス / AMD GPU 向け）**
-  ```powershell
-  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install -r requirements.txt; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://huggingface.co/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
-  ```
-- **GPU 版（NVIDIA GPU 10倍高速化；RTX 50 シリーズは `cu128` を `cu130` に変更）**
-  ```powershell
-  git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo; python -m venv .venv; ./.venv/Scripts/python.exe -m pip install https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; ./.venv/Scripts/python.exe -m pip install -r requirements.txt; New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://huggingface.co/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
-  ```
+64 ビット版 Python 3.12 を用意し、`backend/` と `requirements.txt` のあるフォルダーで PowerShell を開きます。NVIDIA GPU を使う場合は、仮想環境の作成後、ほかのパッケージを入れる前に、環境に合った CUDA 版 PyTorch をインストールしてください。
 
-起動方法：フォルダ内の `启动魂天道场.bat` をダブルクリックすると、自動で `http://127.0.0.1:8765` が開きます。
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\启动魂天道场.bat
+```
 
-### 雀魂牌譜検討 Tampermonkey スクリプト（`v3.2.2`）
-1. ブラウザ（Chrome / Edge）に **Tampermonkey** をインストールします。
-2. [**スクリプトをインストール / 更新 (`v3.2.2`)**](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)（または道場起動中に [`http://127.0.0.1:8765/konten-dojo.user.js`](http://127.0.0.1:8765/konten-dojo.user.js) を開きます）。
-3. 雀魂の牌譜再生画面を開くだけで、4 人分の Mortal 評価・プロセス運気スコア・悪手リストが自動表示されます（リアルタイム対局には一切介入しません）。
+既存の環境では `.\.venv\Scripts\python.exe -m backend --open` でも起動できます。デバイスを指定するには、起動前に同じ PowerShell で `$env:SATORI_DEVICE = "cpu"` または `$env:SATORI_DEVICE = "cuda"` を設定します。CPU の推論スレッド数は `SATORI_CPU_THREADS` で指定できます。
 
----
+## 使い方
 
-## 主な機能
+- **何切（何切る）**　打牌を選ぶと、各候補の評価と解説を確認できます。評価が近いときは、残るターツ、待ち、手役、リーチへの安全度を比べてみてください。評価の数値は候補間の相対的な好みを表し、和了率とは異なります。
+- **全局（対局）**　AI 3 人と東風戦または半荘戦を打てます。相手ごとに強さを選べます。迷った局面は何切るに送ったり、同じ牌山で打ち直したりできます。
+- **牌谱（牌譜）**　終了した雀魂や天鳳の対局を読み込むと、4 人の打牌評価と運の指標を確認できます。気になる一打を選び、その巡目から打ち直せます。牌譜はローカルの `data/replays/` に保存されます。以前の牌譜は「Satori 重评」から再評価できます。
 
-> [!IMPORTANT]
-> **コミュニティ派生版・エコシステム募集（MIT License）**  
-> 本リポジトリは **Pure Python × 四人麻雀 × ブラウザ版** に特化しています。MIT ライセンスのもと、**三人麻雀（サンマ）対応版** や **PC クライアント専用ツール** などの派生プロジェクト開発を歓迎します（公開の際は Issue にてお知らせいただければ README に相互リンクを掲載します）。
+何切る問題は場面と難易度に応じてその都度生成され、4 択・2 択・自由打牌から選べます。「入门」では違いが分かりやすい問題を優先し、ヒントと用語解説を表示します。「常规」は通常練習、「进阶」は評価が近い候補の比較が中心です。解答後は速度・牌姿・打点・安全度・残差（综合余项）の 5 軸を正五角形に配置し、第一候補を緑の実線、比較対象を琥珀色の破線で示します。候補を選ぶとグラフの比較対象が切り替わります。上位 4 候補と圏外の選択手には、各打牌の行に「即铳」（直ちに放銃する推定確率）を表示します。どちらかが立直・鳴き・和了などの場合はグラフを隠し、シミュレーション結果を横幅いっぱいに表示します。公開情報からシミュレーションできる問題は 100 回の試行を先に始め、「500 推演」で 500 回に切り替えられます。和了率と局全体の放銃率を細いバーで比較し、下段に 1 局あたりの平均収支を示します。「妙手」では第一候補のみ、それ以外では第一候補と選択手の順に表示します。
 
-### 1. 何切るトレーニング（高精度戦術演習）
-![何切る](docs/puzzle.png)
+何切る・対局・牌譜検討では、丸める前の第一候補と選択手の Q 値の差が 0.10 以下なら「妙手」、1.00 以上なら「恶手」、その間なら「本手」です。「防守合理」は別に表示します。
 
-- **6 つの実戦シチュエーション**：総合ランダム / 牌効率 / 鳴き判断 / リーチ判断 / 現物なし押し引き / オーラス条件戦、さらに **4択 / 2択 / 自由切り** モードに対応。
-- **モンテカルロ局面シミュレーション**：解答後に Mortal 候補順・有効牌・局収支シミュレーション（GPU 80～100 局、ワンクリックで **500 局精密計算**）を表示。
-- **統一段位評価**：直近の Q 値損失に基づき、`雀傑未満` ～ `魂天・極` までのリアルタイム段位ゲージを算出します。
+雀魂から牌譜を取り込む場合は、必要に応じて [Tampermonkey](https://www.tampermonkey.net/) を導入します。道場を起動して[ローカルのスクリプト](http://127.0.0.1:8765/konten-dojo.user.js)をインストールするか、[スクリプトファイル](integrations/konten-dojo.user.js)を手動で読み込んでください。雀魂連携スクリプトのバージョンは **3.3** で、道場本体 **4.1** と **Satori 2.0** に対応しています。終了した四人麻雀の牌譜を開くと、フローティングパネルに4人の打牌評価と運のスコアが表示されます。プレイヤーを選ぶと局ごとの悪手を確認でき、その巡目から「何切」や「接管」を始められます。「错题集」への一括登録や牌譜の JSON 出力も可能です。接続できない場合は道場を起動して「刷新」を押してください。
 
-### 2. 一人打ち（1v3 CPU 実戦）
-![一人打ち](docs/play.png)
+## モデルの由来とライセンス
 
-- **柔軟な対局設定**：半荘戦 / 東風戦、AI 強さ（魂天 / 雀聖 / 雀豪 / 雀傑）を個別設定可能。初期座席は東・南・西・北のランダム配置。
-- **検討・練習支援**：待った（同牌山やり直し）、局面保存、他家手牌透視（神視点）、ワンクリックで現巡を「何切る」へ転送して検討、終局時の 4 人分自動詳細解析に対応。
+Satori 2.0 は独立した方策ヘッドで合法手を評価します。打牌の評価には速度、牌姿、打点、リスク、残差の 5 項目があります。[モデルの仕様（中国語）](MODEL_CARD.md)もご覧ください。
 
-### 3. 牌譜管理 & 雀魂 / 天鳳リンク検討
-![雀魂リアルタイム解析](docs/review.png)
-
-- **URL 一発検討**：天鳳の牌譜 URL（`.mjlog` 自動取得）や雀魂の牌譜共有リンク（同ブラウザで一度雀魂にログイン済み・非シークレットモード）を貼り付けるだけで、4 人分の打牌スコア・運気スコア・悪手一覧を生成します。
-- **悪手ドリル & 同牌山やり直し**：抽出された悪手（`Q 損失 ≥ 1.00`）をまとめて何切る問題集として復習したり、元の牌山のまま該当巡から打ち直すことができます（実装上の Q 損失 5 位以下の実打牌も自動で比較対象に追加されます）。
-
----
-
-## ライセンス
-
-[MIT License](LICENSE)
+プロジェクトのコードには [MIT License](LICENSE) が適用されます。モデルの重みや第三者のコンポーネントには、それぞれのライセンスが適用されます。三人麻雀版やデスクトップ向けの派生プロジェクトも歓迎します。

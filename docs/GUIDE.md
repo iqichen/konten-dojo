@@ -1,161 +1,119 @@
-# <img src="logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v4.0.2` · 零基础萌新保姆级安装教程（Windows）
+# <img src="logo.svg" width="26" alt="魂天道场" /> 魂天道场 4.1 · Windows 安装指南
 
-> 就算你从来没写过代码、没装过 Python，跟着下面 **5 步** 一步步点鼠标、复制粘贴，大概 **5-10 分钟** 就能跑起来！  
-> 也可以直接跟着看视频操作：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/) ｜ [**返回项目首页**](../README.md)
->
-> **UP主推荐**：如已安装本地 AI 工具（如 Codex / Claude Code / DeepSeek Harness / Antigravity 等），直接把本仓库地址交给本地 AI 自动完成部署与排错最省心。
+[返回项目说明](../README.md) · [纯文本步骤](Windows安装.txt)
 
-> **当前版本 `v4.0.2`（配套油猴脚本 `v3.2.2`）**：**全链路性能提速 + 秒开何切预热 + 紧凑牌效对照 + 稳定性加固**——四席复盘批量并行推理提速 4–5×、运气分提速 3×、何切题面优先预热实现切题秒开；新增单行可折叠牌效对照，统一固定收支误差带并精简弃和标签，修复 20+ 项回放、归档与前后端并发 Bug。
+**已配置好环境和 Satori 2.0 的电脑**可以直接双击项目中的 `启动魂天道场.bat`。浏览器打开 [本地道场](http://127.0.0.1:8765) 后，保持终端窗口运行。启动脚本不会拉取远端代码，也不会下载权重。
 
----
+如果在新电脑上配置，请从下面第一步开始。
 
-## 第一步：安装 Python 3.12（必装）
+## 1. 确认开发版文件齐全
 
-1. 打开下载页面：[Python 3.12.10 官方下载页](https://www.python.org/downloads/release/python-31210/)
-2. 网页一直往下拉到最底部的 **Files** 表格，点击 **`Windows installer (64-bit)`** 下载。
-3. 双击打开刚下载的安装包。
-4. **【最关键一步！】** 看安装界面**最左下角**，务必把 **`Add python.exe to PATH`** 前面的小方框打上勾！
-5. 点击上面的 **`Install Now`**，等进度条走完出现 `Setup was successful`，点 **Close** 关闭。
+打开项目目录，确认能看到以下内容。
 
-> ⚠️ **注意**：请安装 **Python 3.12**，不要去首页点最新的 `3.13 / 3.14`（缺少 `riichi` 预编译包会导致报错）。
+- `backend\` 和 `frontend\` 两个目录
+- `requirements.txt` 和 `启动魂天道场.bat`
+- `models\satori-2.0\` 下的 `model.pt`、`manifest.json` 和 `config.json`
 
----
+Git 仓库不含模型权重。请从配套开发包恢复完整的 Satori 2.0 模型目录。何切、全局、牌谱复盘与推演共用这套文件，无需安装训练项目。权重缺失时，启动程序会停止并显示路径。
 
-## 第二步：安装 Git（必装）
+## 2. 创建 Python 环境
 
-1. 打开下载页面：[Git Windows 官方下载页](https://git-scm.com/downloads/win)
-2. 点击页面顶部的 **`Click here to download`** 下载 64-bit 安装包。
-3. 双击运行，全程不用改任何选项，一路点 **`Next`** 直到 **`Install`** 和 **`Finish`** 即可。
+安装 Windows 64 位 [Python 3.12](https://www.python.org/downloads/release/python-31210/)，启用 Python 启动器。在包含 `启动魂天道场.bat` 的文件夹中，点击资源管理器地址栏，输入 `powershell` 并回车。
 
----
+逐行运行命令。第一行应显示 Python 3.12，第二行创建项目专用的虚拟环境。
 
-## 第三步：下载魂天道场并安装环境
-
-1. 在 D 盘（或任意非系统盘）**新建一个纯英文文件夹**（例如 `D:\Mahjong`），然后**双击进入**该文件夹（**不要直接留在 `D:\` 根目录**，否则可能报 `Permission denied` 无权限）。
-2. 在文件夹**空白处点鼠标右键**打开命令行窗口：
-   - **Windows 11**：直接点 **「在终端中打开」**；
-   - **Windows 10**：按住键盘 **`Shift` 键 + 空白处点鼠标右键** → 点 **「在此处打开 PowerShell 窗口」**。
-   - *（备用方式：点顶部路径地址栏，输入 `powershell.exe` 后按回车。）*
-3. **依次复制下面 4 条命令**，每次在窗口里**点一下鼠标右键即可粘贴**，然后按**回车**（每条等它跑完、重新出现闪烁光标后再粘下一条）：
-
-**① 下载魂天道场代码（约 5 秒，默认走国内加速镜像）**
 ```powershell
-git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo
-```
-*(若已开代理或处于海外，也可直接用原站：`git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo`)*
-
-**② 创建独立运行环境（约 5 秒）**
-```powershell
-python -m venv .venv
+py -3.12 --version
+py -3.12 -m venv .venv
 ```
 
-**③ 安装基础组件（约 1 分钟，默认全程走国内镜像 + 清华源）**
+若电脑上没有 `py` 命令，运行 `python --version`。确认是 Python 3.12 后，也可以用 `python -m venv .venv`。
+
+## 3. 安装依赖
+
+如需 NVIDIA 显卡加速，在安装其余依赖前先为新环境安装支持 CUDA 的 PyTorch。本机开发环境使用 CUDA 13.0 版 PyTorch，对应的安装命令如下。其他设备请按驱动支持情况选择合适的版本。使用 CPU 时跳过此条。
+
 ```powershell
-./.venv/Scripts/python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl
-./.venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu130
 ```
-*(若你安装的是 Python 3.11，把第一条里的 `cp312` 改为 `cp311` 即可；海外或已开代理也可直接运行 `./.venv/Scripts/python.exe -m pip install -r requirements.txt`。)*
 
-**④（仅 NVIDIA 独立显卡用户运行，无独显 / AMD 显卡请直接跳过此步！）安装显卡 10× 加速**
-> 体积约 2GB，下载需要几分钟，耐心等待进度条走完即可。
-> - **RTX 20 / 30 / 40 系及常规 N 卡**运行：
->   ```powershell
->   ./.venv/Scripts/python.exe -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu128
->   ```
-> - **RTX 50 系显卡**（如 5060/5070/5080/5090）把末尾换成 `cu130`：
->   ```powershell
->   ./.venv/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu130
->   ```
+所有环境都需安装项目依赖。首次安装需要网络连接。
 
-**⑤ 下载 Mortal-S42 AI 模型权重（约 80MB）**
-- **国内直连镜像（推荐，无需魔法）**：
-  ```powershell
-  New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
-  ```
-- **海外 / 代理原站备用**：
-  ```powershell
-  New-Item -ItemType Directory -Force weights | Out-Null; Invoke-WebRequest -Uri https://huggingface.co/haor/Mortal-S42/resolve/main/weights/s42-inference.pth -OutFile weights/s42-inference.pth
-  ```
-  *(也可直接在浏览器点击 [镜像直链下载 s42-inference.pth](https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth)，手动放进 `konten-dojo/weights/` 文件夹。)*
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+```
 
----
+如果使用显卡，可以在启动前检查 PyTorch 能否识别 CUDA。输出的第二项应为 `True`。
 
-## 第四步：双击启动！
+```powershell
+.\.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```
 
-1. 上面全部跑完没有红字报错后，关掉 PowerShell 窗口。
-2. 打开 `konten-dojo` 文件夹，双击里面的 **`启动魂天道场.bat`**。
-3. 黑框会显示「正在检查更新 → 正在加载模型」，等 **5-10 秒**，浏览器就会**自动弹出魂天道场页面**！
+## 4. 启动与验证
 
-> 💡 **小贴士**：
-> - 以后每次玩直接双击 **`启动魂天道场.bat`** 就行，启动时还会**自动更新到最新版**。
-> - 想放到桌面：右键 `启动魂天道场.bat` → 发送到桌面快捷方式；还可以右键桌面快捷方式 → 属性 → 更改图标，选中文件夹里的 `static/icon.ico`，桌面就会变成酷炫的金色「王」字牌图标！
+双击 `启动魂天道场.bat`，或在上面的 PowerShell 窗口运行以下命令。
 
----
+```powershell
+.\.venv\Scripts\python.exe -m backend --open
+```
 
-## 第五步：安装雀魂实时 AI 复盘插件（可选，强烈推荐！）
+首次使用可以进「何切」做一题，查看 Satori 的推荐和选项评分。若浏览器未自动打开，等终端提示服务就绪后手动访问 [本地道场](http://127.0.0.1:8765)。用完后可在服务窗口按 `Ctrl + C` 退出。
 
-如果你想在**雀魂游戏里点开历史牌谱直接看四家操作分、运气分和逐局恶手**：
+### 验证何切
 
-1. 先给浏览器（Chrome / Edge 均可）安装 **Tampermonkey（篡改猴 / 油猴）** 扩展：
-   - 点击打开 **[Tampermonkey 官网](https://www.tampermonkey.net/)** → 点页面上的 **「去商店」** 按钮跳转到对应浏览器扩展商店 → 点 **「获取 / 添加至浏览器」** 完成安装（也可直接在浏览器扩展商店搜索 `Tampermonkey` 安装）。
-2. **重要（新版浏览器必做）**：打开浏览器扩展管理页（Chrome 地址栏输入 `chrome://extensions`，Edge 输入 `edge://extensions`）→ 确认篡改猴已开启 → 点 **「详细信息」** → 勾选开启 **「允许用户脚本」**。
-3. 以上两步都完成后，点击一键安装链接（任选其一）：
-   - [**国内镜像一键安装（推荐）**](https://ghfast.top/https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)
-   - [**本地直装（需先启动魂天道场，零网络依赖）**](http://127.0.0.1:8765/konten-dojo.user.js)
-   - [GitHub 原站备用](https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js)
-4. 浏览器会弹出油猴安装确认页，点击 **「安装」** 即可（以后脚本有新版本会自动更新，不用再手动装）。
-5. 使用时：**先双击 `启动魂天道场.bat` 保持黑框开着** → 刷新雀魂网页 → 右上角会出现金色「王」字牌小图标 → 点开任意一局**已结束的历史牌谱回放**，面板会自动展开并秒出四家操作分与运气分！
+选择「入门」，设定场景和作答方式，系统会实时生成题目。先读提示，再选牌。作答后查看每行的向听数、进张和「即铳」。例如「即铳 0.5%」表示打出这张牌立刻放铳的估计概率。自由切选到前四名之外时，自己的选择也会单列。正五边形的实线代表首选，虚线代表对照手。点击候选切换对照，安全轴表示相对评分。各难度使用同一套[评级标准](STYLE_GUIDE.md#33-ai-与评定术语)。
 
----
+支持公开推演的题目默认预跑 100 盘。答后点「500 推演」可重新推演，运行时可取消。绿色细条表示首选，琥珀色细条表示你的选择。和牌率和放铳率统计整局结果，底部的局均收支以点为单位。评级为妙手时只显示首选。只有评分、缺少可重建局面的导入题不能启动推演。
 
-## 常见问题与报错排查（遇到问题先看这里）
+### 可选运行设置
 
-### 一、安装与启动问题
+在启动前于同一个 PowerShell 窗口设置环境变量。只需设置要调整的项，再运行 `.\启动魂天道场.bat`。
 
-- **双击启动提示 `The system cannot find the path specified.`**
-  说明前面没装 Python 或没勾选 `Add python.exe to PATH`，导致 `.venv` 没创建成功。按「第一步」装好 64 位 Python 3.12（勾选 PATH），重开 PowerShell 进入 `konten-dojo` 文件夹，重新运行「第三步」的 ② ③ ④ ⑤ 即可。
-- **提示 `无法将“python”或“git”项识别为 cmdlet...`**
-  装完 Python / Git 后，**必须把之前开着的 PowerShell 窗口关掉重新打开**才会生效；若重开仍无效，重新双击 Python 安装包点 `Modify` 勾选 `Add Python to environment variables`。
-- **安装 `riichi` 报错缺少 Rust / Cargo，或提示 `is not a supported wheel on this platform`**
-  说明电脑装的是 Python 3.13 / 3.14（或 32 位 Python）。请卸载高版本并按「第一步」安装 **64 位 Python 3.12**，然后删除旧的 `.venv` 文件夹重新执行 ② ③ 即可秒过。
-- **装完 N 卡加速后黑框仍显示 CPU 运行（未启用 CUDA）**
-  通常是第三步 ④ 被跳过或下载中断，导致仍在使用 CPU 版 `torch`。在 `konten-dojo` 目录下打开 PowerShell 强制重装 GPU 版即可：
-  - RTX 20 / 30 / 40 系：`./.venv/Scripts/python.exe -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu128`
-  - RTX 50 系：`./.venv/Scripts/python.exe -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu130`
-- **下载非常慢、连接超时（Timeout）或报 `ProxyError / SSL`**
-  受国内网络或代理软件影响。① 代码和依赖可切换 `ghfast.top` 镜像与 GitHub 原站重试；② 模型权重 `s42-inference.pth` 可直接用浏览器点击[镜像直链](https://hf-mirror.com/haor/Mortal-S42/resolve/main/weights/s42-inference.pth)下载后手动放进 `konten-dojo/weights/` 文件夹。
-- **报错 `Permission denied` 或启动自动更新失败**
-  不要把项目放在 `C:\Program Files`、`D:\` 根目录或含中文/特殊符号的路径下。将整个 `konten-dojo` 文件夹移到纯英文普通目录（如 `D:\Mahjong\konten-dojo`）即可。
-- **浏览器打不开 `http://127.0.0.1:8765` 或提示端口被占用**
-  - 先检查任务栏是否已经开着一个旧的魂天道场黑框，关掉旧窗口再重新启动；
-  - 若开启了全局网络代理，请把 `127.0.0.1` 和 `localhost` 加入代理的**直连 / 绕过列表**，避免本地回环流量被代理拦截。
+| 环境变量 | 用途 |
+| --- | --- |
+| `SATORI_DEVICE` | 选择 `cpu` 或 `cuda` |
+| `SATORI_CPU_THREADS` | 设置 CPU 推理线程数 |
+| `SATORI_ENCODE_WORKERS` | 设置并行处理牌局输入的线程数 |
+| `SATORI_NO_CUDAGRAPH` | 设为 `1` 可关闭 CUDA Graph 加速，用于排查启动或推理故障 |
 
-### 二、网页更新与雀魂油猴插件问题
+例如，临时用 4 个 CPU 推理线程启动本地道场。
 
-- **自动更新后网页界面错位、按钮无反应或仍显示旧版本号**
-  浏览器缓存了旧版前端文件，在道场网页按 **`Ctrl + F5`** 强制刷新即可。
-- **点击一键安装后卡在 Tampermonkey「脚本安装」页面一直转圈**
-  说明油猴在后台拉取 `raw.githubusercontent.com` 时被国内网络拦截/超时。直接用下面任一办法即可秒装：
-  1. **最稳（零网络依赖）**：打开篡改猴「管理面板 → 实用工具 → 从文件导入」，直接选中电脑里的 **`konten-dojo\scripts\konten-dojo.user.js`** 点安装；
-  2. **本地服务直装**：先双击运行 `启动魂天道场.bat`，然后在浏览器打开 `http://127.0.0.1:8765/konten-dojo.user.js`；
-  3. **国内镜像链接**：打开 `https://ghfast.top/https://raw.githubusercontent.com/iqichen/konten-dojo/main/scripts/konten-dojo.user.js`。
-- **点油猴脚本链接后直接下载了 `.user.js` 或提示「无法从此网站添加应用、扩展或用户脚本」**
-  说明当前浏览器还没装好或未启用 Tampermonkey 扩展。请先完成「第五步」的第 1–2 步，再重新点击安装链接；也可在篡改猴「管理面板 → 实用工具 → 导入文件」中手动导入下载好的 `.user.js`（**切勿在文件夹里直接双击 `.user.js`**）。
-- **雀魂右上角不显示金色「王」图标，或点开牌谱没反应**
-  1. Chrome / Edge 新版必须在扩展管理页进入篡改猴「详细信息」并开启 **「允许用户脚本」**（若找不到此项，请先打开扩展管理页右上角的 **「开发者模式」**）；
-  2. 刚装完脚本后需**刷新一次雀魂网页**；
-  3. 复盘脚本仅在打开**已结束的历史牌谱回放**时自动抓谱，实时对局中不会触发。
-- **雀魂面板提示「请先双击本地 启动魂天道场.bat」或本地连接被拦截**
-  1. 确认本地黑框已打开并显示模型加载完成，然后点面板上的 **刷新**；
-  2. 若浏览器弹出「是否允许访问本地网络 / `127.0.0.1`」或篡改猴弹出跨域请求确认，务必点击 **允许 / 始终允许域名**。
+```powershell
+$env:SATORI_DEVICE = "cpu"
+$env:SATORI_CPU_THREADS = "4"
+.\启动魂天道场.bat
+```
 
-### 三、使用与性能问题
+## 5. 复盘雀魂或天凤牌谱
 
-- **「500 盘精算」或「全局」终局四家复盘需要等多久？**
-  独立 NVIDIA 显卡（CUDA）一般 **1–3 秒**即可完成；纯 CPU 模式下，500 盘精算会自动调整为 200 盘，终局四家深度复盘约需 **10–20 秒**，属于正常推演耗时（精算中切题或切页会自动立即中止，不会后台空转）。
-- **怎么导入天凤牌谱复盘？**
-  直接复制天凤牌谱链接（如 `tenhou.net/0/?log=...`）或纯 log ID，粘贴到道场右侧「牌谱」页顶部的输入框点 **复盘**，免登录自动拉取四家算分并归档，同样支持一键 **错题本 / 何切 / 接管**。
+本地练习无需安装浏览器扩展。需要从雀魂历史回放导入牌谱时，可以安装 [Tampermonkey](https://www.tampermonkey.net/)，并按浏览器提示允许用户脚本运行。
 
----
+1. 保持道场服务运行，打开[本地脚本安装页](http://127.0.0.1:8765/konten-dojo.user.js)安装或更新脚本。也可以在扩展的管理面板中导入 [integrations/konten-dojo.user.js](../integrations/konten-dojo.user.js)。
+2. 登录雀魂并刷新网页，打开已结束的四人东风或半庄回放。浮条识别场次和局数后自动连接道场。拖动「魂天」可移动浮条，点「收起」可折叠。
+3. 如果道场离线，启动服务后点「导入道场」重试。若提示版本不匹配，更新脚本并重启服务。
+4. 显示「已入库」后，点「打开复盘」在本地展开这场牌谱。核对座位，按需切换视角、转何切或接管。「错题集」将该视角的恶手送入道场，无恶手时会提示。
+5. 也可在道场「牌谱」页粘贴链接。雀魂链接会打开回放页，需已登录并启用脚本。天凤链接由本地服务直接读取。
 
-[返回项目主页 README](../README.md)
+复盘脚本只用于已结束的牌局。访问外部牌谱链接、安装扩展和获取脚本依赖可能需要网络连接。存局和牌谱保存在本机 `data\replays\`，更换电脑前请备份整个目录。
+
+## 常见问题
+
+| 现象 | 检查方法 |
+| --- | --- |
+| 提示未找到运行环境 | 在项目根目录运行 `Test-Path .\.venv\Scripts\python.exe`。若结果为 `False`，按第 2、3 步安装。 |
+| 提示缺少 Satori 2.0 文件，或文件校验失败 | 核对第 1 步中的模型包路径和下方校验值。确认三个文件来自同一版本。 |
+| 安装 `riichi` 失败 | 确认虚拟环境使用 64 位 Python 3.12，并检查能否访问 `requirements.txt` 中列出的软件包来源。 |
+| CUDA 检查显示 `False` | 检查显卡驱动及虚拟环境中的 PyTorch 版本。也可以用上面的 CPU 设置运行。 |
+| 浏览器连接失败 | 检查终端是否报告端口占用。如果已开过道场，先保存当前对局，再退出原服务并重启。若已配置代理，确认本机回环地址可直连。 |
+| 页面仍显示之前的内容 | 确认打开的是本地地址，按 `Ctrl + F5` 强制刷新。 |
+
+### 核对 Satori 2.0 权重
+
+`models\satori-2.0\model.pt` 的 SHA-256 为 `2FAAA3607A9F55076D4CE5CCD0F3173A9BE59B365FFB06EC4C2853B42F630875`。在项目目录运行下列命令可以检查文件是否一致。
+
+```powershell
+(Get-FileHash -LiteralPath .\models\satori-2.0\model.pt -Algorithm SHA256).Hash
+```
+
+模型训练来源与许可见[项目说明](../README.md#模型来源与许可)。

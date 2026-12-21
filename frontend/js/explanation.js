@@ -1,0 +1,286 @@
+// Display weights only. Grades use the unrounded Q loss.
+function puzzleDisplayWeight(loss) {
+  return Math.exp(-loss / 0.85);
+}
+
+function puzzleWeightedOptions(target, pick) {
+  const list = [...target.ranked];
+  const extra = target.mode === "free" && pick && !list.some(o => o.action_idx === pick.action_idx);
+  if (extra) list.push(pick);
+  // A free discard outside the top four changes the pool. Some old saves only have Q.
+  if (!extra && list.every(o => Number.isFinite(o.rel_prob))) return list;
+  if (!list.length || !list.every(o => Number.isFinite(o.q))) return list;
+  const maxQ = Math.max(...list.map(o => o.q));
+  const weights = list.map(o => puzzleDisplayWeight(maxQ - o.q));
+  const total = weights.reduce((a, b) => a + b, 0);
+  return list.map((o, i) => ({ ...o, rel_prob: +(100 * weights[i] / total).toFixed(1) }));
+}
+
+// Keep the complete scored pool for export, including extra legal actions.
+function puzzleDisplayList(target, pick) {
+  return puzzleWeightedOptions(target, pick).filter((o,i) => i < 4 || o.action_idx === pick?.action_idx);
+}
+
+function evidenceText(value) {
+  return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+function puzzleQText(q) {
+  return Number.isFinite(q) ? String(+q.toFixed(3)) : "—";
+}
+
+function puzzleRadar(target, choices, other) {
+  const first = choices[0];
+  const axes = ["speed", "shape", "value", "risk", "residual"];
+  const valid = o => {
+    if (o?.mjai_type !== "dahai" || o.attribution_available === false) return false;
+    const parts = axes.map(key => o.components?.[key]);
+    return parts.every(Number.isFinite) && Math.abs(parts.reduce((a,b) => a+b) - o.q) <= 0.00051;
+  };
+  if (target.model_tag !== SATORI_MODEL_TAG || !valid(first) || !valid(other)) return "";
+
+  // Share the same scale for each axis across all local comparisons.
+  const pool = choices.filter(valid);
+  const spokes = axes.map((key,i) => {
+    const angle = i * 2 * Math.PI / 5;
+    const values = pool.map(o => o.components[key]);
+    const min = Math.min(...values), max = Math.max(...values);
+    const point = r => [(105 + r*Math.sin(angle)).toFixed(2), (95 - r*Math.cos(angle)).toFixed(2)];
+    const score = o => max === min ? .57 : .18 + .78 * (o.components[key] - min) / (max - min);
+    return {point, score};
+  });
+  const grid = [24,48,72].map(r => `<path d="M${spokes.map(s => s.point(r)).join("L")}Z"/>`).join("");
+  const layer = (o, color, dashed) => {
+    const points = spokes.map(s => s.point(72 * s.score(o)));
+    return `<g fill="${color}">
+      <polygon points="${points.join(" ")}" stroke="${color}" fill-opacity="${dashed ? .11 : .17}"
+        stroke-width="2" stroke-linejoin="round" ${dashed ? 'stroke-dasharray="5 3"' : ""}/>
+      ${points.map(([x,y]) => `<circle cx="${x}" cy="${y}" r="2.6"/>`).join("")}
+    </g>`;
+  };
+  const label = o => evidenceText(puzzleActionName(o));
+  return `<figure class="pz-radar">
+    <svg viewBox="0 0 210 177" role="img" aria-label="首选 ${label(first)} 与 ${label(other)} 五维对比">
+      <title>各轴按本题候选归一化，越外分量越高。安全分与即时放铳概率分开显示。综合余项是其余四项未解释的分数，不代表顺位。</title>
+      <g fill="none" stroke="#96c6b5" stroke-opacity=".26">
+        ${grid}<path d="${spokes.map(s => `M105 95L${s.point(72)}`).join("")}" stroke-opacity=".18"/>
+      </g>
+      ${layer(first,"#69e1bd",false)}${layer(other,"#f4c66b",true)}
+      <g fill="#d3e6dc" text-anchor="middle" font-size="15">
+        <text x="105" y="16">速度</text><text x="188" y="58">牌形</text>
+        <text x="151" y="172">打点</text><text x="59" y="172">安全</text>
+        <text x="31" y="58" fill="#a4bdb4" font-size="14">综合余项</text>
+      </g>
+    </svg><figcaption><span>${label(first)}</span><span>${label(other)}</span></figcaption></figure>`;
+}
+
+function rolloutStatus(target) {
+  if (target.analysis_status === "computing")
+    return `推演中 (${target.analysis_completed ?? 0}/${target.analysis_total ?? 100})…`;
+  return {error:"推演未完成", cancelled:"已取消"}[target.analysis_status] || "";
+}
+
+function publicEvidence(target, pick) {
+  if (!target.puzzle_id) return "";
+  const first = target.ranked[0];
+  const moves = gradeQ(first.q, pick.q).grade === "ok" ? [first] : [first, pick];
+  const rows = moves.map(o => target.analysis?.[o.action_idx]);
+  const ready = rows.every(Boolean) && target.analysis_status !== "computing";
+  const n = ready ? target.n_rollouts : target.analysis_total;
+  const labels = moves.map((o,i) => (i ? "你选 " : "首选 ") + evidenceText(puzzleActionName(o)));
+  const values = (format, separator) => rows.map((row,i) =>
+    `<span title="${labels[i]}">${format(row)}</span>`).join(separator);
+  const metric = (name, key, ceiling) => {
+    const scale = Math.max(ceiling, ...rows.map(row => row[key]));
+    return `<div class="pz-public-metric">
+      <div>${name}<strong>${values(row => row[key] + "%", " / ")}</strong></div>
+      ${rows.map(row => `<div class="pz-public-track" aria-hidden="true"><i style="width:${100 * row[key] / scale}%"></i></div>`).join("")}
+    </div>`;
+  };
+  const points = row => (row.robust_ev > 0 ? "+" : "") + row.robust_ev;
+  return `<div class="pz-public-box" role="group" aria-label="公开推演，${labels.join(" / ")}">
+    <div class="pz-public-head"><b>公开推演</b>${n ? `<span>${n} 盘</span>` : ""}</div>
+    <span role="status">${rolloutStatus(target)}</span>
+    ${ready ? `${metric("和牌率", "win_rate", 50)}${metric("放铳率", "deal_in_rate", 25)}
+      <div class="pz-public-ev">局均收支<strong>${values(points, " vs ")}</strong></div>` : ""}
+  </div>`;
+}
+
+function handLink(tiles, label) {
+  if (!tiles.length) return "";
+  return `role="button" tabindex="0" data-hand-tiles="${evidenceText(tiles.join(" "))}"
+          aria-label="${evidenceText(label)}，在手牌中标出" title="在手牌中标出，再点取消"`;
+}
+
+function puzzleCallGroup(o) {
+  if (!["chi","pon","daiminkan"].includes(o.mjai_type) || !Array.isArray(o.consumed)) return [];
+  const tiles = [o.pai, ...o.consumed];
+  if (tiles.length !== (o.mjai_type === "daiminkan" ? 4 : 3) ||
+      !tiles.every(t => /^(?:[1-9][mps]|5[mps]r|[ESWNPFC])$/.test(t))) return [];
+  return tiles.sort();
+}
+
+function puzzleActionName(o) {
+  const group = puzzleCallGroup(o);
+  if (group.length && o.mjai_type === "chi") {
+    const ranks = group.map(t => "〇一二三四五六七八九"[Number(t[0])]).join("");
+    const suit = {m:"万", p:"筒", s:"索"}[o.pai[1]];
+    if (suit && ranks.length === 3) return "吃" + ranks + suit + (o.consumed.some(t => t.endsWith("r")) ? "·用赤" : "");
+  }
+  const name = (o.label || o.pai || "").replace(/\s*\((?:[1-9][mps]r?|[ESWNPFC])\)$/, "").replaceAll(" ", "");
+  return group.length && o.consumed.some(t => t.endsWith("r")) ? name + "·用赤" : name;
+}
+
+function puzzleScores(target, choices, pick, other, dt, diff) {
+  const taught = choices[0].action_idx === pick.action_idx ? choices[1] : pick;
+  const rows = choices.map((o, i) => {
+    const mine = o.action_idx === pick.action_idx;
+    const tag = i === 0 ? (mine ? "同选" : "首选") : mine ? "你选"
+      : other?.action_idx === o.action_idx ? "对照" : "";
+    const letter = target.mode === "free" ? "" : target.options.find(t => t.action_idx === o.action_idx)?.letter;
+    const tile = o.pai && /^(?:[1-9][mps]|5[mps]r?|[ESWNPFC])$/.test(o.pai)
+      ? tileHtmlForBoard(o.pai, dt, "xs") : "";
+    const action = puzzleActionName(o);
+    const percent = Number.isFinite(o.rel_prob) && o.rel_prob >= 0 && o.rel_prob <= 100 ? o.rel_prob : null;
+    // Percentages remain the original candidate weights. The longest bar is always full.
+    const {grade, q_loss} = gradeQ(choices[0].q, o.q);
+    const width = q_loss == null ? 0 : 100 * puzzleDisplayWeight(q_loss);
+    const an = target.analysis?.[o.action_idx];
+    const key = !i ? "ai" : taught?.action_idx === o.action_idx ? "user" : null;
+    const sh = o.shanten ?? an?.shanten ?? (key && diff?.[key + "_shanten"]);
+    const count = o.ukeire ?? an?.ukeire ?? (key && diff?.[key + "_ukeire"]);
+    const isCut = tile && ["dahai","reach"].includes(o.mjai_type);
+    let shape = "";
+    if (isCut && !target._missingTable && Number.isInteger(sh) && sh >= 0 && Number.isInteger(count)) {
+      const furiten = !sh && key && diff?.[key + "_furiten"];
+      shape = sh ? `${sh}向听·${count}枚` : `${furiten ? "振听" : "听牌"}·余${count}枚`;
+    }
+    const p = o.p_deal_in_now;
+    const risk = isCut && Number.isFinite(p) && p >= 0 && p <= 1
+      ? `<span class="pz-cut-risk${p >= .03 ? " warn" : ""}">即铳 ${(100*p).toFixed(1)}%</span>` : "";
+    const control = i ? `role="button" tabindex="0" data-compare="${o.action_idx}" aria-pressed="${other === o}"` : "";
+    return `<div class="pz-score-row pz-choice ${grade}${i === 0 ? " first" : ""}${mine ? " mine" : ""}" ${control}>
+      <div class="pz-score-action"><span class="pz-score-tile">
+        ${letter ? `<small>${evidenceText(letter)}</small>` : ""}${tile}<b>${evidenceText(action)}</b></span>
+        ${tag ? `<em>${tag}</em>` : ""}</div>
+      <div class="pz-score-weight">
+        <span class="pz-score-info"><span class="pz-score-shape">${shape}</span>${risk}</span>
+        <span class="pz-score-grade ${grade}">${puzzleGradeLabel(grade)}</span>
+        <strong>${percent == null ? "—" : percent + "%"}</strong>
+        <span class="pz-score-track" aria-hidden="true"><i style="width:${width}%"></i></span>
+      </div>
+    </div>`;
+  });
+  return `<div class="pz-scores" role="group" aria-label="${SATORI_MODEL_TAG} 对各选项的评价">
+    <div class="pz-score-head" title="数字为各选项的相对推荐权重，不代表和牌率。条长按首选对齐。">
+      <b>${SATORI_MODEL_TAG} 推荐度</b><span>点击对比</span>
+    </div>${rows.join("")}</div>`;
+}
+
+function puzzleDiagram(diagram, dt, hand, interactive = true) {
+  if (!diagram?.rows?.length) return "";
+  const link = interactive ? handLink : () => "";
+  const waiting = diagram.kind === "waits";
+  const face = (p, cls = "") => tileHtmlForBoard(p, dt, "xs", cls);
+  const ghost = diagram.rows.some(row => row.ghost?.length);
+  const rows = diagram.rows.map(r => {
+    const available = hand.slice();
+    const draw = waiting ? [] : (r.held || r.groups.flat()).filter(p => {
+      const i = available.indexOf(p);
+      if (i < 0) return false;
+      available.splice(i, 1);
+      return true;
+    });
+    const groups = r.groups.map((g, i) => {
+      const real = g.map(p => r.dead?.includes(p) ? `<span class="pz-dead" title="已见尽">${face(p)}</span>` : face(p));
+      const needed = i === r.groups.length-1 ? (r.ghost || []).map(p =>
+        `<span class="pz-ghost" title="还需要补入的牌">${face(p)}</span>`).join("") : "";
+      if (needed) real.splice(r.ghost_at ?? real.length, 0, needed);
+      return `<span class="pz-diagram-group">${real.join("")}</span>`;
+    }).join("");
+    const cut = r.cut && diagram.kind !== "route" ? `<span class="pz-diagram-cut" ${link([r.cut], "切牌")}>切 ${face(r.cut)}</span><span class="pz-arrow" aria-hidden="true">→</span>` : "";
+    const note = r.note ? `<span class="pz-diagram-note">${evidenceText(r.note)}</span>` : "";
+    return `<div class="pz-diagram-row${r.furiten ? " furiten" : ""}">
+      ${cut}<span class="pz-diagram-label">${evidenceText(r.label)}</span>
+      <div class="pz-diagram-groups" ${link(draw, r.label)}>${groups}</div>${note}
+    </div>`;
+  }).join("");
+  const key = ghost ? "虚线待补" : waiting ? (diagram.rows.some(r => r.dead?.length) ? "划线已见尽" : "") : interactive ? "点牌图看手牌" : "";
+  return `<div class="pz-hand-diagram" data-kind="${evidenceText(diagram.kind)}">
+    <div class="pz-diagram-title"><b>${evidenceText(diagram.title)}</b><span>${key}</span></div>
+    ${rows}</div>`;
+}
+
+function puzzleGlossary(target, explanation) {
+  if (target.level !== "guided") return "";
+  const terms = puzzleTerms(explanation).map(t => t.term);
+  if (target.ranked.some(o => ["reach","dahai"].includes(o.mjai_type))) {
+    const extra = target.ranked.every(o => o.shanten === 0) ? ["听牌"] : ["向听","进张"];
+    for (const t of extra) if (!terms.includes(t) && puzzleTermMeaning(t)) terms.push(t);
+  }
+  if (!terms.length) return "";
+  const active = terms.includes(target._term) ? target._term : terms[0];
+  return `<div class="pz-glossary">
+    <div role="group" aria-label="本题术语">${terms.map(t =>
+      `<button type="button" data-term="${t}" aria-pressed="${t === active}">${t}</button>`).join("")}</div>
+    <div class="pz-meaning" aria-live="polite">${evidenceText(puzzleTermMeaning(active))}</div>
+  </div>`;
+}
+
+function puzzleDiffCard(target, pick, dt, diff) {
+  const choices = puzzleDisplayList(target, pick);
+  const others = choices.slice(1);
+  const other = others.find(o => o.action_idx === target._compareIdx)
+    || others.find(o => o.action_idx === pick.action_idx) || others[0];
+  const lesson = diff?.explanation || diff?.call;
+  const lead = lesson?.tip?.lead || lesson?.summary || (target._missingTable ? "存档缺少完整牌面。"
+    : diff === null ? "正在核对牌形…" : diff?.error ? "未能核对牌形。" : "");
+  const follow = lesson?.tip?.follow;
+  const topic = evidenceText(lesson?.topic);
+  const meta = target.majsoul_meta;
+  return `<section class="pz-diff-card"><div class="pz-diff-bar" data-topic="${topic}">
+    ${puzzleScores(target, choices, pick, other, dt, diff)}
+    ${lead ? `<div class="pz-diff-bar-txt">
+      ${topic ? `<b class="pz-topic">${topic}</b>` : ""}<span class="pz-scene">${evidenceText(lead)}</span>
+      ${follow ? `<div>${evidenceText(follow)}</div>` : ""}
+      ${diff?.error ? '<button class="pz-diff-retry" type="button">重试</button>' : ""}
+    </div>` : ""}
+    ${puzzleDiagram(lesson?.diagram, dt, target.board.human_hand)}
+    ${puzzleGlossary(target, [lead, follow, target.practice_goal].join(" "))}
+    ${meta?.actual ? `<div class="ms-origin-note">雀魂原局 · 实打 ${evidenceText(meta.actual)}</div>` : ""}
+    <div class="pz-comparison">${puzzleRadar(target, choices, other)}${publicEvidence(target, pick)}</div>
+    </div></section>`;
+}
+
+function bindPuzzleEvidence(panel, focus) {
+  const target = pzData;
+  for (const row of panel.querySelectorAll("[data-compare]")) {
+    row.onclick = () => {
+      target._compareIdx = Number(row.dataset.compare);
+      renderPuzzleAnswer();
+    };
+    row.onkeydown = e => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (!e.repeat) row.click();
+      }
+    };
+    if (focus?.dataset.compare === row.dataset.compare) row.focus({preventScroll:true});
+  }
+  const terms = [...panel.querySelectorAll("[data-term]")];
+  for (const button of terms) {
+    button.onclick = () => {
+      target._term = button.dataset.term;
+      terms.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+      panel.querySelector(".pz-meaning").textContent = puzzleTermMeaning(target._term);
+    };
+    if (focus?.dataset.term === button.dataset.term) button.focus({preventScroll:true});
+  }
+  const retry = panel.querySelector(".pz-diff-retry");
+  if (retry) retry.onclick = () => {
+    delete target._evidence;
+    loadPuzzleLessonEvidence(target, getPickedOptionObj());
+    renderPuzzleAnswer();
+  };
+}

@@ -1,0 +1,110 @@
+from typing import Dict, List, Optional, Literal
+from pydantic import BaseModel, Field
+from backend.ai.satori_identity import MODEL_TAG
+
+
+class NewGameReq(BaseModel):
+    game_mode: str = "4p-red-half"
+    difficulties: List[str] = ["saint", "saint", "saint"]
+    auto_riichi_tsumogiri: bool = True
+
+
+class ActionReq(BaseModel):
+    action_idx: int
+
+
+class DiffReq(BaseModel):
+    difficulties: List[str]
+
+
+class PuzzleReq(BaseModel):
+    stage: str = "all"
+    num_choices: int = 4
+    level: Literal["standard", "guided", "challenge"] = "standard"
+
+
+class ExplainDiffReq(BaseModel):
+    evidence: Optional[List[dict]] = None
+    board: dict
+    ai_pai: str
+    user_pai: str
+    ai_reach: bool = False
+    user_reach: bool = False
+    draws: Optional[List[str]] = None
+
+
+class ExplainCallReq(BaseModel):
+    board: dict
+    first: dict
+    other: dict
+
+
+class PublicRolloutReq(BaseModel):
+    model_config = {"extra": "forbid"}
+    puzzle_id: str = Field(min_length=1)
+    other_idx: Optional[int] = None
+    n: Literal[100, 500] = 100
+
+
+class JobReq(BaseModel):
+    model_config = {"extra": "forbid"}
+    job_id: str = Field(min_length=1)
+
+
+class SelectActionReq(JobReq):
+    other_idx: int
+
+
+class ImportGameReq(BaseModel):
+    seed: int
+    game_mode: str = "4p-red-half"
+    difficulties: List[str] = ["saint", "saint", "saint"]
+    auto_riichi_tsumogiri: bool = True
+    pov_seat: int = 0
+    init_state: Optional[dict] = None
+    steps: List[Dict[str, int]] = []
+    max_choices: int = 2
+    actual_idx: Optional[int] = None
+    actual_label: Optional[str] = None
+
+
+class ReviewPaipuReq(BaseModel):
+    filename: str = "paipu.json"
+    content_b64: str
+
+
+class MajsoulImportJobReq(BaseModel):
+    model_tag: Literal[MODEL_TAG]
+    paipu_id: Optional[str] = None
+    content_b64: Optional[str] = None
+    mode: str = "puzzle"  # "puzzle" | "mistakes" | "play"
+    pov_seat: int = 0
+    player_name: str = ""
+    wall_mode: str = "original"  # "original" | "random"
+    items: List[dict] = []
+
+
+class MajsoulLoadTurnReq(BaseModel):
+    job_id: str
+    item_index: int = 0
+    target_mode: str = "puzzle"  # "puzzle" | "play"
+    wall_mode: Optional[str] = None  # override job wall_mode ("original" | "random")
+    num_choices: int = 4
+    difficulties: List[str] = ["konten", "konten", "konten"]
+
+
+class SavePaipuReq(BaseModel):
+    category: str = "puzzle"  # "puzzle" | "play"
+    payload: dict
+
+
+class OpenSavedMajsoulReq(BaseModel):
+    entry_id: str
+    mode: str = "mistakes"  # "mistakes" | "puzzle" | "play"
+    pov_seat: Optional[int] = None
+    item_index: Optional[int] = None  # if single turn from seat's bads list
+    wall_mode: str = "original"
+
+
+class ImportPaipuUrlReq(BaseModel):
+    url: str

@@ -1,1 +1,2 @@
 *.bat text eol=crlf
+models/satori-2.0/config.json -text
