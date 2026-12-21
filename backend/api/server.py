@@ -50,7 +50,7 @@ def _normalize_diffs(diffs: List[str]) -> List[str]:
     return [d if d in DIFFICULTY_PRESETS else "saint" for d in (list(diffs) + ["saint", "saint", "saint"])[:3]]
 
 
-app = FastAPI(version=APP_VERSION, title="魂天道场 · 本地日麻决策与实战训练台")
+app = FastAPI(version=APP_VERSION, title="魂天道场 · 本地日麻训练台")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -179,11 +179,6 @@ def api_step_bot():
 @app.post("/api/next_round")
 def api_next_round():
     return get_session().continue_next_round()
-
-
-@app.post("/api/hint")
-def api_hint():
-    return get_session().get_satori_hint()
 
 
 @app.post("/api/set_difficulty")

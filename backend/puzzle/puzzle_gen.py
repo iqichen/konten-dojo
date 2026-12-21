@@ -78,6 +78,7 @@ class PuzzleBank:
         self._worker_started = False
         self._pause_bg = 0
         self._jobs: dict[str, Job] = {}
+        self._prefetch_active = False
         self._prefetch_target: Optional[PrefetchKey] = None
         self._next_ready = None
         self._job_metas: Dict[str, dict] = {}
@@ -104,12 +105,14 @@ class PuzzleBank:
                 raise ValueError("题目已离开缓存，无法取得公开记录")
             seat = meta["pov_seat"]
             keys = ("action_idx", "mjai_type", "pai", "consumed")
-            actions = [{k: o.get(k) for k in keys} for o in meta["all_legal"]]
+            counts = ("shanten", "ukeire", "ukeire_kinds")
+            actions = [{**{k: o.get(k) for k in keys}, **{k: o[k] for k in counts if k in o}}
+                       for o in meta["all_legal"]]
             return public_history(meta["kyoku_events"], seat), seat, actions
 
     def start_analysis(self, events, seat, options, n, other_idx=None):
         if n not in (80, 500) or (n == 80 and other_idx is not None):
-            raise ValueError("普通推演从首选开始，深度推演为 500 盘")
+            raise ValueError("仅支持80盘模拟和500盘模拟，80盘模拟从首选开始")
         self.start_worker()
         job = Job(PublicRun(events, seat, n, self.model), options)
         job_id = uuid.uuid4().hex
@@ -119,7 +122,7 @@ class PuzzleBank:
             if len(self._jobs) >= self.ANALYSIS_CACHE_LIMIT:
                 old = next((k for k, v in self._jobs.items() if v.status != "computing"), None)
                 if old is None:
-                    raise ValueError("推演任务已满")
+                    raise ValueError("模拟任务已满")
                 del self._jobs[old]
             self._jobs[job_id] = job
             self._worker_cv.notify_all()
@@ -136,10 +139,10 @@ class PuzzleBank:
     def select_action(self, job_id, idx):
         with self._worker_cv:
             if job_id not in self._jobs:
-                raise ValueError("推演任务已失效")
+                raise ValueError("模拟任务已失效")
             job = self._jobs[job_id]
             if job.run.n != 80:
-                raise ValueError("深度推演不可追加动作")
+                raise ValueError("500盘模拟不可追加动作")
             self._select(job, idx)
             self._worker_cv.notify_all()
         return {"job_id": job_id}
@@ -186,6 +189,7 @@ class PuzzleBank:
                     self._pending() or (self._prefetch_target and not self._next_ready)))
                 job = self._pending()
                 key = self._prefetch_target
+                self._prefetch_active = job is None
             if job:
                 try:
                     # A pick may arrive during the first batch. Check again at publication.
@@ -207,6 +211,7 @@ class PuzzleBank:
                 with self._worker_cv:
                     return bool(self._pause_bg or self._pending() or key != self._prefetch_target)
 
+            built = None
             try:
                 built = self._build_one_puzzle(key[0], key[1], cancelled, key[2])
                 with self._worker_cv:
@@ -215,6 +220,11 @@ class PuzzleBank:
                         self._worker_cv.notify_all()
             except Exception as exc:
                 print(f"[Satori] 预取题面失败 {exc}", flush=True)
+            finally:
+                with self._worker_cv:
+                    self._prefetch_active = False
+                    self._worker_cv.notify_all()
+            if not built and not cancelled():
                 time.sleep(.5)
 
     @classmethod
@@ -222,15 +232,12 @@ class PuzzleBank:
         s = cls.LEGACY_STAGE_MAP.get(stage, stage)
         return s if s in cls.SCENARIO_KEYS else "all"
 
-    @classmethod
+    @staticmethod
     def _classify_scenarios(
-        cls,
         env,
-        p: int,
         all_cands: List[dict],
         board: dict,
-        kyoku_slice: Optional[List[dict]] = None,
-    ) -> Tuple[str, List[str]]:
+    ) -> Tuple[str, List[str], Optional[int]]:
         """Classify a position into practical Riichi Mahjong training scenarios."""
         mtypes = {c["mjai"].get("type") for c in all_cands}
         is_call = bool(mtypes & {"chi", "pon", "daiminkan"}) and ("none" in mtypes)
@@ -245,13 +252,14 @@ class PuzzleBank:
         ]
         hand = board["human_hand"]
         is_defense = False
+        shanten = None
         if (
             threats
             and not is_call
             and not is_riichi
             and not declared[0]
             and len(hand) % 3 == 2
-            and int(riichienv.calculate_shanten(hand_to_136(hand))) >= 1
+            and (shanten := int(riichienv.calculate_shanten(hand_to_136(hand)))) >= 1
         ):
             common_safe = set(map(mjai_to_deaka, hand))
             for seat in threats:
@@ -287,7 +295,7 @@ class PuzzleBank:
             primary = "all_last"
         else:
             primary = "efficiency"
-        return primary, tags
+        return primary, tags, shanten
 
     @staticmethod
     def calc_rel_probs(cands: List[dict]) -> List[float]:
@@ -533,7 +541,7 @@ class PuzzleBank:
                         log = env.mjai_log
                         kyoku_slice = list(log[find_last_kyoku_start(log):])
                         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
-                        primary_st, tags = self._classify_scenarios(env, p, all_cands, board, kyoku_slice)
+                        primary_st, tags, sh = self._classify_scenarios(env, all_cands, board)
                         # For scarce riichi/defense decisions, any turn >= min_turn is an immediate high-value hit
                         eff_min_turn = self.SCENARIO_MIN_TURN.get(target_stage, min_turn) if target_stage in ("riichi", "defense") else min_turn
                         is_target_hit = (
@@ -547,7 +555,11 @@ class PuzzleBank:
                         need_any = (target_stage in tags) or any(len(self.pool[t]) < self.POOL_CAP for t in tags)
                         if not need_any:
                             continue
-                        sh, waits = compute_hand_shanten_waits(list(env.hands[p]), r["states"][p])
+                        # Defense checks only run before a discard, when waits are empty.
+                        if sh is None:
+                            sh, waits = compute_hand_shanten_waits(list(env.hands[p]), r["states"][p])
+                        else:
+                            waits = []
                         snap = {
                             "stage": primary_st,
                             "tags": tags,
@@ -883,7 +895,6 @@ class PuzzleBank:
             "analysis": None,
         }
         job_meta = {
-            "puzzle_id": puzzle_id,
             "env_snap": env_snap,
             "kyoku_events": kyoku_events,
             "pov_seat": pov_seat,
@@ -1001,7 +1012,7 @@ class PuzzleBank:
             seed, game_mode, steps, encode_seat=pov, init_state=init_state
         )
         if env.done() or pov not in obs_map:
-            raise ValueError("该局面当前不是可操作回合，无法转为一念之间题目")
+            raise ValueError("当前非操作回合，无法转为何切")
 
         res = self.model.evaluate_state(states[pov], pov, "konten")
         all_cands = res.get("candidates") or res["top"]
@@ -1013,8 +1024,11 @@ class PuzzleBank:
         kyoku_slice = list(env.mjai_log[kyoku_start:])
         turn = max(1, int(states[pov].at_turn))
         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), pov)
-        stage, _ = self._classify_scenarios(env, pov, all_cands, board, kyoku_slice)
-        sh_pov, waits = compute_hand_shanten_waits(list(env.hands[pov]), states[pov])
+        stage, _, sh_pov = self._classify_scenarios(env, all_cands, board)
+        if sh_pov is None:
+            sh_pov, waits = compute_hand_shanten_waits(list(env.hands[pov]), states[pov])
+        else:
+            waits = []
 
         replay_info = {
             "seed": int(seed),
@@ -1049,14 +1063,20 @@ class PuzzleBank:
         stage = self._normalize_stage(stage)
         num_choices = self._normalize_num_choices(num_choices)
         key = (stage, num_choices, level)
-        with self._worker_cv:
-            ready = self._next_ready if self._prefetch_target == key else None
-            self._next_ready = None
-            self._prefetch_target = key
-            self._worker_cv.notify_all()
-        puzzle = ready or self._build_one_puzzle(stage, num_choices, level=level)[0]
+        with self.pause_background():
+            with self._worker_cv:
+                if self._prefetch_target != key:
+                    self._next_ready = None
+                    self._prefetch_target = key
+                # Let any in-flight prefetch finish its current batch and yield.
+                self._worker_cv.wait_for(lambda: not self._prefetch_active)
+                ready = None
+                if self._prefetch_target == key:
+                    ready, self._next_ready = self._next_ready, None
+            if ready is None:
+                ready = self._build_one_puzzle(stage, num_choices, level=level)[0]
         self.start_worker()
-        return puzzle
+        return ready
 
 
 _bank: Optional[PuzzleBank] = None

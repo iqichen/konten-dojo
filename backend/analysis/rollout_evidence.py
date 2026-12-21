@@ -29,13 +29,13 @@ def compare_rollouts(
             "summary": summary, "detail": detail,
         }
 
-    pending = "推演尚未完成，暂不判断收支。"
+    pending = "模拟尚未完成，暂不判断收支。"
     if not (isinstance(baseline, dict) and isinstance(selected, dict) and baseline and selected):
         if not complete:
             return result("pending", pending)
-        return result("unavailable", "缺少配对推演，无法比较收支。")
+        return result("unavailable", "缺少配对模拟，无法比较收支。")
     if baseline.get("model_tag") != selected.get("model_tag"):
-        return result("unavailable", "两手的推演模型不一致，无法比较收支。")
+        return result("unavailable", "两手的模拟模型不一致，无法比较收支。")
     label = baseline.get("model_tag") or "模型"
     if baseline.get("action_idx") is not None and baseline["action_idx"] == selected.get("action_idx"):
         return result("same", f"所选与 {label} 首选相同，无需比较收支。")
@@ -53,10 +53,10 @@ def compare_rollouts(
     if stopped:
         limits.append("提前停止")
     if any(truncated):
-        limits.append("有推演达到步数上限")
+        limits.append("有模拟达到步数上限")
 
     if n < 2:
-        reason = "、".join(limits) or ("推演尚未完成" if not complete else "配对样本不足")
+        reason = "、".join(limits) or ("模拟尚未完成" if not complete else "配对样本不足")
         return result("limited" if complete else "pending", f"{reason}，无法比较收支。", f"同起点配对 {n} 盘。")
 
     if type(selected.get("paired_ev_diff")) is not int:
@@ -85,5 +85,5 @@ def compare_rollouts(
     if abs(delta) <= half_width:
         return result("close", "收支差在估计误差内，难分高下。", detail)
     if delta > 0:
-        return result("selected_higher", "本次推演中，所选的估计收支较高。", detail)
-    return result("baseline_higher", f"本次推演中，{label} 首选的估计收支较高。", detail)
+        return result("selected_higher", "本次模拟中，所选的估计收支较高。", detail)
+    return result("baseline_higher", f"本次模拟中，{label} 首选的估计收支较高。", detail)

@@ -120,7 +120,7 @@ async function rolloutPost(path, body) {
     keepalive: path === "cancel_analysis",
   });
   const data = await res.json();
-  if (!res.ok || !data.job_id) throw new Error(data.detail || "无法启动推演");
+  if (!res.ok || !data.job_id) throw new Error(data.detail || "无法启动模拟");
   return data.job_id;
 }
 
@@ -181,13 +181,13 @@ async function watchRollout(job) {
     job.job_id = job_id;
     if (other_idx !== undefined && job.n === 80) {
       const id = await rolloutPost("select_action", {job_id, other_idx});
-      if (id !== job_id) throw new Error("推演任务不匹配");
+      if (id !== job_id) throw new Error("模拟任务不匹配");
     }
     while (current()) {
       const res = await fetch("/api/puzzle_analysis/" + encodeURIComponent(job_id));
       const data = await res.json();
       if (!current()) return;
-      if (!res.ok || data.job_id !== job_id) throw new Error("推演任务不匹配");
+      if (!res.ok || data.job_id !== job_id) throw new Error("模拟任务不匹配");
       if (data.status === "computing") {
         target.analysis_completed = data.completed ?? 0;
         if (target.live || pzRevealed) {
@@ -198,7 +198,7 @@ async function watchRollout(job) {
         await new Promise(resolve => setTimeout(resolve, 500));
         continue;
       }
-      if (data.status !== "ready") throw new Error(data.detail || "推演已失效");
+      if (data.status !== "ready") throw new Error(data.detail || "模拟已失效");
       target.analysis = data.data;
       target.n_rollouts = data.n;
       target.analysis_status = "ready";
@@ -455,7 +455,7 @@ function renderPuzzle() {
   if (pzActBar) {
     const parts = [];
     if (b.riichi_declared && b.riichi_declared[0]) {
-      parts.push(`<span class="pz-riichi-banner"><span class="act-seal riichi">立</span>已宣言立直 — 请选择立直宣言切牌</span>`);
+      parts.push(`<span class="pz-riichi-banner"><span class="act-seal riichi">立</span>已立直，请选择切牌</span>`);
     }
     if (!pzRevealed) {
       const actSource = freeMode ? (pzData.all_legal || []) : (pzData.options || []);

@@ -2,7 +2,7 @@ import logging
 import random
 import threading
 import uuid
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 import riichienv
 from backend.engine.board_utils import (
     LUCK_VERSION,
@@ -112,7 +112,6 @@ class GameSession:
 
     def _init_env_unlocked(self, fast_only: bool = False):
         self._state_version += 1
-        self._eval_cache: Optional[Tuple[int, int, dict]] = None
         self._ui_cache = None
         self.replay_steps: List[Dict[str, int]] = []
         self.env = riichienv.RiichiEnv(game_mode=self.game_mode, seed=self.seed)
@@ -125,7 +124,6 @@ class GameSession:
         self._pending_round_end_idx: Optional[int] = None
         self._pending_next_kyoku_idx: Optional[int] = None
         self.pending_round_summary: Optional[dict] = None
-        self.last_hint: Optional[dict] = None
         self._full_review_cache = None
         self._sync_all_present(fast_only=fast_only)
         self._process_new_log_events()
@@ -268,7 +266,6 @@ class GameSession:
         self._step_id += 1
         self._state_version += 1
         self._full_review_cache = None
-        self._eval_cache = None
         self._ui_cache = None
 
     def _replay_steps_unlocked(self, steps: List[Dict[str, int]], *, undo: bool = False):
@@ -493,7 +490,6 @@ class GameSession:
 
     def _step_one_bot_unlocked(self):
         """Advance exactly ONE visible move (discard/call/win/draw), skipping invisible PASS/reach-only ticks."""
-        self.last_hint = None
         h = self.human_seat
         visible_types = {"dahai", "pon", "chi", "daiminkan", "ankan", "kakan", "hora", "ryukyoku"}
         safety = 0
@@ -542,7 +538,7 @@ class GameSession:
         idx = riichienv_action_to_satori_idx(chosen)
         end = self.mjai_cursor - self.kyoku_start_idx
         turn = max(1, int(self.states[h].at_turn))
-        res = self._human_eval_unlocked(h) if len(legal) > 1 else None
+        res = self.model.evaluate_state(self.states[h], h, "konten") if len(legal) > 1 else None
         if pending:
             history, turn, before, options, original = pending
         else:
@@ -593,7 +589,6 @@ class GameSession:
                 raise InvalidGameAction("非法动作序号")
 
             self._push_undo_snapshot()
-            self.last_hint = None
             chosen_act = legal_h[action_idx]
             try:
                 self._review_human_choice(legal_h, chosen_act)
@@ -640,58 +635,15 @@ class GameSession:
             self._undo_stack.clear()
             return self._get_ui_state_unlocked()
 
-    def _human_eval_unlocked(self, seat: int) -> dict:
-        if self._eval_cache is None or self._eval_cache[:2] != (self._step_id, seat):
-            res = self.model.evaluate_state(self.states[seat], seat, "konten")
-            self._eval_cache = (self._step_id, seat, res)
-        return self._eval_cache[2]
-
     def live_public_inputs(self, puzzle_id, n, other_idx):
         with self.lock:
             note = self._round_eval["feedback"]
             if (not note or note.get("puzzle_id") != puzzle_id or n != 500
                     or other_idx != note["pick"]["action_idx"]):
-                raise ValueError("上手复盘已失效或推演选项不匹配")
+                raise ValueError("上手复盘已失效或模拟选项不匹配")
             keys = ("action_idx", "mjai_type", "pai", "consumed")
             actions = [{k: note[role][k] for k in keys} for role in ("other", "pick")]
             return self._round_eval["feedback_history"], self.human_seat, actions
-
-    def get_satori_hint(self):
-        with self.lock:
-            h = self.human_seat
-            if self.pending_round_summary is not None or self.env.done() or h not in self.obs_map:
-                return {"available": False, "top": []}
-            self._sync_player(h, self.obs_map[h])
-            legal_h = self.obs_map[h].legal_actions()
-            cur_sh = int(riichienv.calculate_shanten(list(self.env.hands[h])))
-            if len(legal_h) <= 1:
-                top = []
-                if legal_h:
-                    idx0 = riichienv_action_to_satori_idx(legal_h[0])
-                    top = [{"idx": idx0, "label": action_idx_to_label(idx0, self.states[h]), "q": 0.0, "prob": 100.0,
-                            "attribution_available": False}]
-                self.last_hint = {
-                    "available": True,
-                    "model_tag": self.model.tag,
-                    "shanten": cur_sh,
-                    "top": top,
-                }
-                return self.last_hint
-            res = self._human_eval_unlocked(h)
-            cands = res.get("candidates") or res["top"]
-            if any(c.get("mjai", {}).get("type") == "reach" for c in cands):
-                kyoku_slice = self.env.mjai_log[self.kyoku_start_idx :]
-                expanded = get_puzzle_bank()._expand_riichi_candidates(cands, self.env, kyoku_slice, h)
-                top = expanded[:5]
-            else:
-                top = res["top"]
-            self.last_hint = {
-                "available": True,
-                "model_tag": self.model.tag,
-                "shanten": cur_sh,
-                "top": top,
-            }
-            return self.last_hint
 
     def set_difficulties(self, diffs: List[str]):
         with self.lock:
@@ -867,7 +819,6 @@ class GameSession:
             "at_furiten": bool(self.states[h].at_furiten),
             "pending_round_summary": self.pending_round_summary,
             "game_over": game_over_info,
-            "hint": self.last_hint,
             "hidden_hands": extract_hidden_hands(self.env, h),
             "ron_tiles": ron_tiles,
             "can_undo": len(self._undo_stack) > 0,
@@ -881,11 +832,6 @@ class GameSession:
                 "steps": list(self.replay_steps),
             },
         }
-
-    def export_full_game_mjai(self) -> dict:
-        """Export the full live-play match as a `dojo_mjai` dict compatible with `review_paipu.py`."""
-        with self.lock:
-            return self._export_full_game_mjai_unlocked()
 
     def _export_full_game_mjai_unlocked(self) -> dict:
         all_evs = list(self.env.mjai_log)

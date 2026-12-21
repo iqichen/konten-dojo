@@ -521,6 +521,7 @@ class SatoriModel:
     tag = MODEL_TAG
     _instance = None
     _CUDA_GRAPH_BUCKETS = (1, 16, 32, 64, 96, 192)
+    MAX_BATCH_SIZE = _CUDA_GRAPH_BUCKETS[-1]
 
     def __init__(self, weights_path: str | Path = WEIGHTS_PATH):
         env_dev = os.environ.get("SATORI_DEVICE", "").strip().lower()
@@ -536,7 +537,7 @@ class SatoriModel:
         self.is_cuda = self.device.type == "cuda"
         self._infer_lock = threading.Lock()
         self._staging = LifoQueue(maxsize=2)
-        cap = self._CUDA_GRAPH_BUCKETS[-1]
+        cap = self.MAX_BATCH_SIZE
         for _ in range(self._staging.maxsize):
             self._staging.put((
                 torch.empty((cap, OBS_CHANNELS, OBS_WIDTH), dtype=torch.float32, pin_memory=self.is_cuda),
@@ -584,7 +585,7 @@ class SatoriModel:
             else:
                 dummy_obs = np.zeros((1, OBS_CHANNELS, OBS_WIDTH), dtype=np.float32)
                 dummy_mask = np.ones((1, ACTION_SPACE), dtype=np.bool_)
-                self._forward_q_cpu(dummy_obs, dummy_mask)
+                self.forward_obs_batch(dummy_obs, dummy_mask)
 
         print(f"[{MODEL_TAG}] 模型已就绪 -> {self.device_label} (Rust v4 并行编码: {self._enc_workers} 线程)", flush=True)
 
@@ -667,7 +668,7 @@ class SatoriModel:
                 or mask_np.dtype != np.bool_ or not mask_np.any(axis=1).all()
                 or not np.isfinite(obs_np).all()):
             raise ValueError("Satori 需要完整的公开观察与合法动作")
-        cap = self._CUDA_GRAPH_BUCKETS[-1]
+        cap = self.MAX_BATCH_SIZE
         chunks_q = []
         for i in range(0, len(obs_np), cap):
             obs = torch.from_numpy(np.ascontiguousarray(obs_np[i:i + cap], dtype=np.float32))
@@ -676,9 +677,6 @@ class SatoriModel:
         if not chunks_q:
             return torch.empty((0, ACTION_SPACE), dtype=torch.float32)
         return chunks_q[0] if len(chunks_q) == 1 else torch.cat(chunks_q)
-
-    def _forward_q_cpu(self, obs_np: np.ndarray, mask_np: np.ndarray) -> Tensor:
-        return self.forward_obs_batch(obs_np, mask_np)
 
     def _parallel_encode_into(
         self,
@@ -719,7 +717,7 @@ class SatoriModel:
             _work(range(n))
 
     def _encode_and_forward(self, states: List[V4PlayerState]) -> Tuple[Tensor, np.ndarray]:
-        cap = self._CUDA_GRAPH_BUCKETS[-1]
+        cap = self.MAX_BATCH_SIZE
         masks = np.empty((len(states), ACTION_SPACE), dtype=np.bool_)
         chunks_q = []
         if not states:
@@ -765,7 +763,7 @@ class SatoriModel:
             return None
         kf, km = state.cached_kan_obs, state.cached_kan_mask
         if kf is not None and km is not None and int(km.sum()) > 1:
-            k_q = self._forward_q_cpu(np.expand_dims(kf, axis=0), np.expand_dims(km, axis=0))[0]
+            k_q = self.forward_obs_batch(np.expand_dims(kf, axis=0), np.expand_dims(km, axis=0))[0]
             return int(k_q.argmax(-1).item())
         return None
 

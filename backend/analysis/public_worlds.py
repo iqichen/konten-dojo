@@ -47,11 +47,20 @@ class PublicPosition:
         board["opp_hand_counts"] = [len(board["human_hand"])] + [
             13 - 3*len(calls) for calls in board["melds"][1:]]
         forbidden = {}
+        # A pending discard is visible, but other seats have not passed it yet.
+        settled = board
+        pending_actor = None
+        if response:
+            pending_actor = (h[-1]["actor"] - seat) % 4
+            rivers = list(board["discards"])
+            rivers[pending_actor] = rivers[pending_actor][:-1]
+            settled = dict(board, discards=rivers)
         for i in (1,2,3):
             if board["riichi_declared"][i]:
                 if any(m["type"]!="ankan" for m in board["melds"][i]) or not board["reach_offsets"][i]:
                     raise ValueError("立直手存在副露或缺少立直成立时序")
-                forbidden[(seat+i)%4] = set(safe_tiles(board,i))
+                history = board if i == pending_actor else settled
+                forbidden[(seat+i)%4] = set(safe_tiles(history, i))
         if board["riichi_declared"][0]:
             raise ValueError("本家已立直")
         return cls(h,seat,board,unseen_tiles(h,seat),forbidden)

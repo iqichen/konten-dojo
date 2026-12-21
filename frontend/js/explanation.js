@@ -74,7 +74,7 @@ function puzzleRadar(target, choices, other) {
 function rolloutStatus(target) {
   if (target.analysis_status === "computing")
     return `模拟中 (${target.analysis_completed ?? 0}/${target.analysis_total ?? 80})…`;
-  return {error:"推演未完成", cancelled:"已取消"}[target.analysis_status] || "";
+  return {error:"模拟未完成", cancelled:"已取消"}[target.analysis_status] || "";
 }
 
 function publicEvidence(target, pick) {

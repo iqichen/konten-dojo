@@ -47,6 +47,8 @@ class LessonSelection(unittest.TestCase):
                 before = deepcopy(pool)
                 self.bank.pool["efficiency"] = pool.copy()
                 puzzle, meta = self.bank._build_one_puzzle("efficiency", 4, level=level)
+                self.assertIn(puzzle["puzzle_id"], self.bank._job_metas)
+                self.assertNotIn("puzzle_id", meta)
                 self.assertEqual(puzzle["level"], level)
                 self.assertEqual(meta["ranked"][1]["q"], -expected[level])
                 self.assertFalse(meta["ranked"][1]["is_best"])
@@ -100,6 +102,21 @@ class LessonSelection(unittest.TestCase):
             self.assertEqual(len(self.bank.pool["all"]), 1)
             self.assertEqual(len(self.bank.pool["efficiency"]), 1)
 
+    def test_foreground_miss_pauses_prefetch_until_success_or_failure(self):
+        def build(stage, choices, level):
+            self.assertGreater(self.bank._pause_bg, 0)
+            self.assertFalse(self.bank._prefetch_active)
+            if stage == "call":
+                raise ValueError("no puzzle")
+            return {"level": level}, {}
+
+        with patch.object(self.bank, "start_worker"), patch.object(self.bank, "_build_one_puzzle", build):
+            self.assertEqual(self.bank.get_puzzle(), {"level": "standard"})
+            self.assertEqual(self.bank._pause_bg, 0)
+            with self.assertRaisesRegex(ValueError, "no puzzle"):
+                self.bank.get_puzzle(stage="call")
+            self.assertEqual(self.bank._pause_bg, 0)
+
     def test_prefetch_keys_and_unknown_level(self):
         with patch.object(self.bank, "start_worker"), patch.object(self.bank, "_build_one_puzzle") as build:
             for level in LEVELS:
@@ -127,7 +144,7 @@ class PublicDefense(unittest.TestCase):
         # Absolute seat 2 is the player, seat 3 is the threat at relative seat 1.
         env = SimpleNamespace(round_wind=0, kyoku_idx=0, hands=[[], [], [], hidden])
         candidates = [dict(mjai={"type": "dahai"})]
-        return PuzzleBank._classify_scenarios(env, 2, candidates, self.board)
+        return PuzzleBank._classify_scenarios(env, candidates, self.board)[:2]
 
     def test_opponent_hidden_hand_and_real_ron_tiles_are_irrelevant(self):
         with patch("backend.puzzle.puzzle_gen.compute_ron_tiles", side_effect=AssertionError("hidden oracle")):

@@ -100,6 +100,59 @@ test("only new opponent calls and declarations in a forward step add one pause",
   await advance(base,self,[]);
 });
 
+test("table redraws only changed rivers, melds and hands, including reveal transitions", () => {
+  const {ui} = session();
+  const nodes = {}, writes = [];
+  ui.document.getElementById = id => nodes[id] ??= {
+    classList:{toggle(){}},
+    set innerHTML(html) {
+      if (/^(river|melds|oppBacks)/.test(id)) writes.push(id);
+      this.html = html;
+    }
+  };
+  const board = {scores:[25000,25000,25000,25000], seat_winds:["东","南","西","北"],
+    names:["a","b","c","d"], riichi_declared:[], opp_hand_counts:[14,13,13,13],
+    melds:[[],[],[],[]], discards:[[],[{pai:"5mr"}],[],[]]};
+  const draw = hands => ui.renderSharedTable("", board, 1, [], false, false, hands);
+  draw();
+  assert.equal(writes.splice(0).length,11);
+  draw();
+  assert.deepEqual(writes,[]);
+  board.discards[1][0].called = true;
+  board.melds[2].push({type:"pon",tiles:["5m","5mr","5m"],called_idx:1});
+  board.opp_hand_counts[2] = 11;
+  draw();
+  assert.deepEqual(writes.splice(0),["river1","melds2","oppBacks2"]);
+  assert.match(nodes.river1.html,/called-away/);
+  board.dora_tiles = ["5m"];
+  draw();
+  assert.deepEqual(writes.splice(0),["river1","melds2"]);
+  draw({"上家":["F"],"下家":["C"],"对家":["E"]});
+  assert.match(nodes.oppBacks2.html,/opp-face-h/);
+  draw();
+  assert.equal(nodes.oppBacks2.html.match(/opp-back-h/g).length,11);
+
+  const events = {}, hand = nodes.humanHand;
+  const hovered = {dataset:{tileKey:"5m"}};
+  let highlighted = false, frame;
+  hand.addEventListener = (name, fn) => {events[name] = fn;};
+  hand.contains = tile => tile === hovered;
+  hand.querySelector = () => hovered;
+  ui.requestAnimationFrame = fn => {frame = fn;};
+  ui.document.getElementById("playTableWrap").querySelectorAll = selector => {
+    assert.ok(selector === ".tile.same-hi" || selector.includes('data-tile-key="5m"'));
+    return [{classList:{add(){highlighted = true;},remove(){highlighted = false;}}}];
+  };
+  ui.initHandHoverHighlight("humanHand","playTableWrap");
+  events.mouseover({target:{closest:()=>hovered}});
+  assert.ok(highlighted);
+  draw();
+  frame();
+  assert.ok(highlighted);
+  events.mouseleave();
+  assert.equal(highlighted,false);
+});
+
 test("seals target the correct declaration or meld and pulses expire across redraws", () => {
   const {ui} = session();
   let time = 0;
@@ -110,7 +163,7 @@ test("seals target the correct declaration or meld and pulses expire across redr
   ui.document.querySelector = selector => {
     if (selector === "#playTableWrap .square-core") return {append:el=>seals.push(el)};
     const style = {};
-    return {style,classList:{contains:()=>false,add:()=>hits.push([selector,style.animationDelay])}};
+    return {style,classList:{contains:()=>false,remove(){},add:()=>hits.push([selector,style.animationDelay])}};
   };
   ui.showOpponentCue({seat:1,kind:"riichi"});
   assert.deepEqual(hits.pop(),["#river1 .riichi-tile","0ms"]);
@@ -127,21 +180,21 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.3 and userscript 3.3 share the Satori model", () => {
+test("dojo 4.3.1 and userscript 3.3 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.3 · " + MODEL));
+  assert.ok(page.includes("魂天道场 v4.3.1 · " + MODEL));
   assert.match(plugin, /@version\s+3\.3\s*$/m);
   assert.ok(plugin.includes("const VERSION = '3.3'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.3"));
+  assert.ok(assets.includes("js/table.js?v=4.3.1"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.3", file);
+    assert.equal(query, "v=4.3.1", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });

@@ -26,6 +26,7 @@ import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -90,7 +91,7 @@ def tenhou_int_to_mjai(n: int) -> str:
     z_names = ["E", "S", "W", "N", "P", "F", "C"]
     if 41 <= n <= 47:
         return z_names[n - 41]
-    raise ValueError(f"未知天凤牌编码: {n}")
+    raise ValueError(f"未知天凤牌编码：{n}")
 
 
 def mjai_to_idx37(t: str) -> int:
@@ -762,7 +763,7 @@ def _convert_dojo_mjai(data: dict) -> dict:
         final_scores = (final_scores + [25000] * 4)[:4]
     return {
         "source": str(data.get("source") or "道场"),
-        "room": str(data.get("room") or "道场实战"),
+        "room": str(data.get("room") or "道场全局"),
         "players": players[:4],
         "pov_seat": int(data.get("pov_seat", 0)) % 4,
         "final_scores": final_scores,
@@ -954,35 +955,40 @@ def _score_decision(row, q_all, kan_q):
     }
 
 
-def _evaluate_seats(game, seats, model):
-    groups = []
+def _review_features(game, seats, model, reports):
     for rd in game["rounds"]:
         serialized = serialize_events_by_seat(rd["events"])
         if len(seats) == 1:
-            groups.append(_collect_round(rd, serialized[seats[0]], seats[0]))
+            groups = [_collect_round(rd, serialized[seats[0]], seats[0])]
         else:
             futures = [model._encode_pool.submit(_collect_round, rd, serialized[s], s) for s in seats]
-            groups.extend(f.result() for f in futures)
+            groups = [f.result() for f in futures]
+        for seat, group in zip(seats, groups):
+            decisions = []
+            reports[seat].append(decisions)
+            for row in group:
+                yield row, decisions, False
+                if row.kan is not None:
+                    yield row, decisions, True
 
-    features = []
-    for group in groups:
-        for row in group:
-            features.append((row.obs, row.mask))
-            if row.kan is not None:
-                features.append(row.kan[:2])
+
+def _evaluate_seats(game, seats, model):
     reports = {s: [] for s in seats}
-    q_rows = iter(())
-    if features:
-        obs, masks = zip(*features)
-        q_rows = iter(model.forward_obs_batch(np.stack(obs), np.stack(masks)).tolist())
-    for i, group in enumerate(groups):
-        decs = []
-        for row in group:
-            q = next(q_rows)
-            decision = _score_decision(row, q, next(q_rows) if row.kan is not None else None)
+    features = _review_features(game, seats, model, reports)
+    pending_q = None
+    while batch := list(islice(features, SatoriModel.MAX_BATCH_SIZE)):
+        obs, masks = zip(*(row.kan[:2] if kan else (row.obs, row.mask)
+                           for row, _, kan in batch))
+        scores = model.forward_obs_batch(np.stack(obs), np.stack(masks)).tolist()
+        for (row, decisions, kan), q in zip(batch, scores, strict=True):
+            # The secondary kan row immediately follows its decision, possibly in the next batch.
+            if not kan and row.kan is not None:
+                pending_q = q
+                continue
+            decision = _score_decision(row, pending_q, q) if kan else _score_decision(row, q, None)
+            pending_q = None
             if decision is not None:
-                decs.append(decision)
-        reports[seats[i % len(seats)]].append(decs)
+                decisions.append(decision)
     return [_summarize_game(game, s, reports[s]) for s in seats]
 
 
@@ -1134,20 +1140,20 @@ def main() -> int:
     args = parser.parse_args()
 
     if not args.input.exists():
-        print(f"找不到牌谱文件: {args.input}", file=sys.stderr)
+        print(f"找不到牌谱文件：{args.input}", file=sys.stderr)
         return 1
 
     game = load_paipu_bytes(args.input.read_bytes())
     report = evaluate_game(game, seat=args.seat)
     mb_str = f" ({report['macro_tag']}{report['macro_bonus']:+d})" if report.get("macro_bonus") else ""
     print(
-        f"复盘完成: {report['pov_name']} ({report['pov_rank']}位 {report['pov_score']}点) | "
-        f"操作={report['overall_play']}分{mb_str} | 运气={report['overall_luck']}({report['overall_luck_tag']}) | "
+        f"复盘完成：{report['pov_name']}（{report['pov_rank']}位 {report['pov_score']}点） | "
+        f"操作={report['overall_play']}分{mb_str} | 运气={report['overall_luck']}（{report['overall_luck_tag']}） | "
         f"一致={report['match_rate']}% | 恶手={report['bad_moves']}/{report['decisions']}"
     )
     for r in report["rounds"]:
         dt = f"{r['delta']:+d}" if r["delta"] != 0 else "±0"
-        print(f"  {r['label']:<8} {dt:>7} | 操作 {r['play_score']:>3} | 运气 {r['luck_score']:>2}({r['luck_tag']}) | 恶手 {len(r['bad_moves'])}")
+        print(f"  {r['label']:<8} {dt:>7} | 操作 {r['play_score']:>3} | 运气 {r['luck_score']:>2}（{r['luck_tag']}） | 恶手 {len(r['bad_moves'])}")
     return 0
 
 

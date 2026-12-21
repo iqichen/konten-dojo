@@ -45,6 +45,34 @@ def _choose(session, state, kind, tile=None):
 
 
 class DecisionGradeTests(unittest.TestCase):
+    def test_review_batches_preserve_seats_empty_rounds_and_split_kan(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from backend.replay import review_paipu as review
+
+        sizes = []
+
+        def collect(rd, serialized, seat):
+            if rd["idx"] == 1:
+                return []
+            kan = ([11], [True], {}) if seat == 1 else None
+            return [SimpleNamespace(obs=[seat], mask=[True], kan=kan)]
+
+        def forward(obs, masks):
+            sizes.append(len(obs))
+            self.assertEqual(obs.shape, masks.shape)
+            return obs
+
+        game = {"rounds": [dict(idx=i, events=[]) for i in range(2)]}
+        with (ThreadPoolExecutor(2) as pool,
+              patch.object(review.SatoriModel, "MAX_BATCH_SIZE", 2),
+              patch.object(review, "_collect_round", collect),
+              patch.object(review, "_score_decision", lambda row, q, kan: (q, kan)),
+              patch.object(review, "_summarize_game", lambda game, seat, rounds: rounds)):
+            model = SimpleNamespace(_encode_pool=pool, forward_obs_batch=forward)
+            result = review._evaluate_seats(game, range(4), model)
+        self.assertEqual(sizes, [2, 2, 1])
+        self.assertEqual(result, [[[([s], [11] if s == 1 else None)], []] for s in range(4)])
+
     def test_live_public_inputs_only_allow_current_pair(self):
         from threading import Lock
         from backend.engine.session import GameSession

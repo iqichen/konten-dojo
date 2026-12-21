@@ -3,7 +3,7 @@
 // @namespace    https://github.com/iqichen/konten-dojo
 // @version      3.3
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
-// @description  雀魂历史牌谱复盘。连接本地魂天道场 4.1，使用 Satori 2.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
+// @description  雀魂历史牌谱复盘。连接本地魂天道场 4.3.1，使用 Satori 2.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
 // @author       iqichen / konten-dojo
 // @match        https://game.maj-soul.com/*
 // @match        https://game.maj-soul.net/*
@@ -187,7 +187,7 @@
     const m = mode.mode;
     const mStr = m === 1 ? '四麻东风' : m === 2 ? '四麻半庄' : m === 11 ? '三麻东风' : m === 12 ? '三麻半庄' : `模式${m || '?'}`;
     if (cat === 1) return `友人场·${mStr}`;
-    if (cat === 2) return `段位场(id:${modeId || '?'})·${mStr}`;
+    if (cat === 2) return `段位场（ID：${modeId || '?'}）·${mStr}`;
     if (cat === 4) return `比赛场·${mStr}`;
     return `场次(${cat || '?'})·${mStr}`;
   }
@@ -255,11 +255,11 @@
       rpcResTypeCache.clear();
       state.pbRoot = root;
       state.protoSource = sourceLabel;
-      diag('info', `Protobuf 协议加载成功 (${sourceLabel})`);
+      diag('info', `Protobuf 协议加载成功（${sourceLabel}）`);
       drainRawQueue();
       return true;
     } catch (e) {
-      diag('error', `解析 liqi.json 失败 (${sourceLabel})`, String(e));
+      diag('error', `解析 liqi.json 失败（${sourceLabel}）`, String(e));
       return false;
     }
   }
@@ -344,7 +344,7 @@
       const liqiRes = await origFetch(liqiUrl);
       if (!liqiRes.ok) throw new Error(`liqi.json HTTP ${liqiRes.status}`);
       const liqiJson = await liqiRes.json();
-      return loadLiqiJson(liqiJson, `主动发现 (${ver})`);
+      return loadLiqiJson(liqiJson, `主动发现（${ver}）`);
     } catch (e) {
       diag('warn', '主动加载协议失败（若页面仍在加载属正常）', String(e));
       return false;
@@ -497,7 +497,7 @@
         const wrapper = decodeWrapper(bytes.subarray(3));
         const resType = resolveRpcResponseType(methodName);
         if (!resType) {
-          if (isRecord) diag('warn', `未找到响应类型: ${methodName}`);
+          if (isRecord) diag('warn', `未找到响应类型：${methodName}`);
           return;
         }
         const decodedMsg = resType.decode(wrapper.data);
@@ -555,7 +555,7 @@
       const nick = acc.nickname || obj.nickname || '';
       if (id) {
         saveSelfIdentity(id, nick);
-        diag('info', `已识别当前账号: ${nick || id} (${id})`);
+        diag('info', `已识别当前账号：${nick || id}（${id}）`);
       }
     } catch {
       // ignore
@@ -585,7 +585,7 @@
       }
       if (bestId && bestCnt >= Math.max(2, Math.ceil(list.length * 0.6))) {
         saveSelfIdentity(bestId, nicks.get(bestId) || '');
-        diag('info', `已从牌谱列表识别当前账号: ${nicks.get(bestId) || bestId} (${bestId})`);
+        diag('info', `已从牌谱列表识别当前账号：${nicks.get(bestId) || bestId}（${bestId}）`);
       }
     } catch {
       // ignore
@@ -679,8 +679,8 @@
       const dataUrl = pick(rawObj, 'dataUrl', 'data_url');
 
       if ((!detailBytes || detailBytes.length === 0) && dataUrl) {
-        diag('info', `牌谱 ${uuid} 通过 data_url 下载中...`);
-        if (uiRefs) uiRefs.showToast('正在下载并解析牌谱...');
+        diag('info', `牌谱 ${uuid} 通过 data_url 下载中…`);
+        if (uiRefs) uiRefs.showToast('正在下载并解析牌谱…');
         const buf = await gmFetchArrayBuffer(dataUrl);
         detailBytes = new Uint8Array(buf);
       }
@@ -904,7 +904,6 @@
     try {
       const data = await gmPostJson(`${DOJO_URL}/api/review_all_seats`, {
         content_b64: utf8ToBase64(JSON.stringify(rep)),
-        filename: replayFileName(rep),
       }, 300000);
       if (data?.model_tag !== SATORI_MODEL_TAG) throw new Error(`请启动支持 ${SATORI_MODEL_TAG} 的魂天道场后重新复盘`);
       state.dojoOffline = false;
@@ -990,7 +989,7 @@
 
   async function sendToDojo(rep, scoreData, seatData, mode, items, wallMode = 'original') {
     if (!rep || !seatData || !items || !items.length) return;
-    showToast(mode === 'play' ? '正在发送至道场准备接管…' : '正在发送至魂天道场…');
+    showToast(mode === 'play' ? '正在导入全局…' : '正在发送至魂天道场…');
     const payload = {
       model_tag: scoreData?.model_tag,
       paipu_id: (scoreData && scoreData.paipu_id) || null,
@@ -1699,7 +1698,7 @@
             <span class="hdr-ver">v${VERSION}</span>
             <span class="hdr-cnt" id="qh-cnt"></span>
             <span class="hdr-spacer"></span>
-            <div class="op-ctrl" id="qh-op-ctrl" title="拖动或滚轮调节面板透明度 (25%–100%)">
+            <div class="op-ctrl" id="qh-op-ctrl" title="拖动或滚轮调节面板透明度（25%–100%）">
               <div class="op-fill" id="qh-op-fill"></div>
             </div>
             <button class="hdr-btn collapse-icon" id="qh-toggle" title="收起为迷你图标">
@@ -1921,7 +1920,7 @@
         showToast('请粘贴天凤（tenhou.net）或雀魂牌谱链接', true);
         return;
       }
-      if (btn) { btn.disabled = true; btn.textContent = '解析中...'; }
+      if (btn) { btn.disabled = true; btn.textContent = '解析中…'; }
       showToast('正在拉取天凤牌谱并调用本地 Satori 算分…');
       try {
         const res = await gmPostJson(`${DOJO_URL}/api/paipu/import_url`, { url: raw }, 300000);
@@ -2269,7 +2268,7 @@
     }
 
     const selfSeat = resolveSelfSeat(rep, scoreRec.data);
-    uiRefs.drawerSub.textContent = `· ${seatData.name}${seatData.seat === selfSeat ? ' (我)' : ''}`;
+    uiRefs.drawerSub.textContent = `· ${seatData.name}${seatData.seat === selfSeat ? '（我）' : ''}`;
 
     // Render 4-player quick switcher tabs (click handled via delegation in bindPanelEvents)
     uiRefs.drawerTabs.className = 'drawer-tabs show';
@@ -2319,7 +2318,7 @@
           const btnsHtml = canImport
             ? `<span class="bm-btns">
                 <button class="bm-btn pz" data-bm-act="puzzle" data-rd="${r.idx}" data-bi="${bi}" title="导入到魂天道场何切重做此巡">何切</button>
-                <button class="bm-btn play" data-bm-act="play" data-rd="${r.idx}" data-bi="${bi}" title="导入到魂天道场全局原牌山接管此巡">接管</button>
+                <button class="bm-btn play" data-bm-act="play" data-rd="${r.idx}" data-bi="${bi}" title="使用原牌山接管此巡">接管</button>
               </span>`
             : '';
           return `<div class="bm-row">
@@ -2438,7 +2437,7 @@
         <button class="btn link" data-act="json" title="导出当前牌谱 JSON">导出</button>
         <button class="btn link danger-hover" data-act="clear" title="清空所有已捕获牌谱缓存">清空</button>
         <span class="footer-spacer"></span>
-        ${povBadCnt > 0 ? `<button class="btn gold" data-act="mistakes" title="一键将本场恶手导入魂天道场何切连刷">错题(${povBadCnt})</button>` : ''}
+        ${povBadCnt > 0 ? `<button class="btn gold" data-act="mistakes" title="将本场恶手导入何切错题集">错题(${povBadCnt})</button>` : ''}
         <button class="btn primary" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
       `;
     }

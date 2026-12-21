@@ -69,7 +69,6 @@ class ImportGameReq(BaseModel):
 
 
 class ReviewPaipuReq(BaseModel):
-    filename: str = "paipu.json"
     content_b64: str
 
 

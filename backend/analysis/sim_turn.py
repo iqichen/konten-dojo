@@ -46,7 +46,7 @@ def normalize_tile_arg(t: str) -> str:
     u = s.upper()
     if u in TILE_NAMES_37:
         return u
-    raise ValueError(f"无法识别的牌名: {t}（示例: 3m, 6z, 0p, F, 5mr）")
+    raise ValueError(f"无法识别的牌名：{t}（示例：3m、6z、0p、F、5mr）")
 
 
 def extract_turn_snapshot(game: dict, round_idx: int, turn_no: int, seat: Optional[int] = None) -> dict:
@@ -254,9 +254,9 @@ def run_paired_simulation(
         return rows
 
     diff_label = DIFFICULTY_PRESETS.get(difficulty, {}).get("short", difficulty)
-    print(f"=== 同牌山配对蒙特卡洛验算 ({trials} 组 · 全员 {diff_label} AI) ===")
-    print(f"局面: R{snap['round_idx']:02d} {snap['label']} T{snap['turn']:02d} | 宝牌指示: {snap['dora_marker']} | 手牌: {' '.join(snap['hand_mjai'])}")
-    print(f"对比切牌: {' vs '.join(choices_mjai)}\n")
+    print(f"同牌山配对蒙特卡洛验算（{trials} 组 · 全员 {diff_label} AI）")
+    print(f"局面：R{snap['round_idx']:02d} {snap['label']} T{snap['turn']:02d} | 宝牌指示：{snap['dora_marker']} | 手牌：{' '.join(snap['hand_mjai'])}")
+    print(f"对比切牌：{' vs '.join(choices_mjai)}\n")
 
     t0 = time.time()
     all_seeds = [5000 + i for i in range(trials)]
@@ -267,7 +267,7 @@ def run_paired_simulation(
         chunk = all_seeds[start:start + chunk_size]
         for c in choices_mjai:
             by_tile[c].extend(run_chunk(c, chunk))
-        print(f"进度: {min(trials, start + chunk_size)}/{trials} 组 ({time.time() - t0:.1f}s)...", flush=True)
+        print(f"进度：{min(trials, start + chunk_size)}/{trials} 组（{time.time() - t0:.1f}s）…", flush=True)
 
     print("")
     deltas_map: Dict[str, List[int]] = {}
@@ -284,8 +284,8 @@ def run_paired_simulation(
         avg_w = sum(wpts) / len(wpts) if wpts else 0.0
         avg_d = sum(ds) / n
         print(
-            f"  切 {c:<4s} | 和了={wins:3d}/{n} ({100*wins/n:4.1f}%, 自摸{tsumos:3d}) | "
-            f"放铳={d_ins:3d} ({100*d_ins/n:4.1f}%) | 立直={100*riichis/n:4.1f}% | "
+            f"  切 {c:<4s} | 和了={wins:3d}/{n}（{100*wins/n:4.1f}%，自摸{tsumos:3d}） | "
+            f"放铳={d_ins:3d}（{100*d_ins/n:4.1f}%） | 立直={100*riichis/n:4.1f}% | "
             f"和牌均点={avg_w:+6.0f} | 局均净点={avg_d:+6.0f}"
         )
 
@@ -298,8 +298,8 @@ def run_paired_simulation(
         t_stat = mean_d / se if se > 0 else 0.0
         sig = "统计显著" if abs(t_stat) >= 1.96 else "差异在统计波动范围内"
         win_c = c0 if mean_d > 0 else c1
-        print(f"\n配对期望差 (切 {c0} - 切 {c1}) = {mean_d:+.1f} ± {se:.1f} 点/局 (t = {t_stat:+.2f}, {sig}, 胜出: 切 {win_c})")
-    print(f"总耗时: {time.time() - t0:.1f}s")
+        print(f"\n配对期望差（切 {c0} − 切 {c1}） = {mean_d:+.1f} ± {se:.1f} 点/局（t = {t_stat:+.2f}，{sig}，胜出：切 {win_c}）")
+    print(f"总耗时：{time.time() - t0:.1f}s")
 
 
 def main() -> int:
@@ -310,12 +310,12 @@ def main() -> int:
     parser.add_argument("--turn", type=int, required=True, help="本家巡目（从 1 开始，如 --turn 1）")
     parser.add_argument("--tiles", nargs="+", required=True, help="要对比的 2~3 张切牌（如 --tiles 3m 6z）")
     parser.add_argument("--trials", type=int, default=500, help="配对模拟组数（默认 500 组 = 1000 局）")
-    parser.add_argument("--ai", type=str, default="master", choices=list(DIFFICULTY_PRESETS.keys()), help="AI 水平: expert/master/saint/konten（默认 master 雀豪）")
+    parser.add_argument("--ai", type=str, default="master", choices=list(DIFFICULTY_PRESETS.keys()), help="AI 水平：expert/master/saint/konten（默认 master 雀豪）")
     parser.add_argument("--seat", type=int, default=None, help="可选覆盖座位号 0-3（默认自动本家）")
     args = parser.parse_args()
 
     if not args.input.exists():
-        print(f"找不到牌谱文件: {args.input}", file=sys.stderr)
+        print(f"找不到牌谱文件：{args.input}", file=sys.stderr)
         return 1
 
     game = load_paipu_bytes(args.input.read_bytes())

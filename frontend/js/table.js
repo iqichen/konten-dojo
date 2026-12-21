@@ -66,6 +66,8 @@ function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", 
   return `<div class="${cls}" data-tile-key="${d}" ${clickAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
 }
 
+const handHighlights = new WeakMap();
+
 function initHandHoverHighlight(handId, viewId) {
   const handEl = document.getElementById(handId);
   const viewEl = document.getElementById(viewId);
@@ -75,8 +77,7 @@ function initHandHoverHighlight(handId, viewId) {
     activeTile = null;
     viewEl.querySelectorAll(".tile.same-hi").forEach(el => el.classList.remove("same-hi"));
   };
-  handEl.addEventListener("mouseover", (e) => {
-    const tile = e.target.closest(".tile[data-tile-key]");
+  const highlight = tile => {
     if (!tile || !handEl.contains(tile) || tile === activeTile) return;
     clear();
     activeTile = tile;
@@ -84,6 +85,13 @@ function initHandHoverHighlight(handId, viewId) {
     viewEl.querySelectorAll(
       `.river-box .tile[data-tile-key="${key}"], .melds-wrap .tile[data-tile-key="${key}"], .side-melds .tile[data-tile-key="${key}"], .corner-dora .tile[data-tile-key="${key}"]`
     ).forEach(el => el.classList.add("same-hi"));
+  };
+  handEl.addEventListener("mouseover", e => highlight(e.target.closest(".tile[data-tile-key]")));
+  handHighlights.set(handEl, () => {
+    if (!activeTile) return;
+    clear();
+    // The caller replaces the hand immediately after rendering the shared table.
+    requestAnimationFrame(() => highlight(handEl.querySelector(".tile[data-tile-key]:hover")));
   });
   handEl.addEventListener("mouseleave", clear);
 }
@@ -125,23 +133,41 @@ function initTileBack() {
   setTileBack(saved);
 }
 
-// Rivers and melds are rebuilt every frame. Resume a running pulse at its
-// elapsed time when the next bot moves faster than the one-second animation.
+// If a river or meld changes mid-animation, resume the pulse at its elapsed time.
 let opponentPulses = [];
 
 function clearOpponentCues() {
+  for (const {element} of opponentPulses) {
+    if (element) endOpponentPulse(element);
+  }
   opponentPulses = [];
   document.querySelectorAll("#playTableWrap .opponent-seal").forEach(el => el.remove());
 }
 
+function endOpponentPulse(el) {
+  el.classList.remove("opponent-pulse");
+  el.style.animationDelay = "";
+  el.onanimationend = null;
+}
+
 function refreshOpponentPulses() {
   const now = performance.now();
-  opponentPulses = opponentPulses.filter(p => now - p.start < 1000);
-  for (const {selector, start} of opponentPulses) {
+  opponentPulses = opponentPulses.filter(p => {
+    if (now - p.start < 1000) return true;
+    if (p.element) endOpponentPulse(p.element);
+    return false;
+  });
+  for (const pulse of opponentPulses) {
+    const {selector, start} = pulse;
     const el = document.querySelector(selector);
     if (!el || el.classList.contains("opponent-pulse")) continue;
+    pulse.element = el;
     el.style.animationDelay = (start - now) + "ms";
     el.classList.add("opponent-pulse");
+    el.onanimationend = event => {
+      if (event.target !== el || event.animationName !== "opponent-glow") return;
+      endOpponentPulse(el);
+    };
   }
 }
 
@@ -159,10 +185,20 @@ function showOpponentCue({seat, kind, index}) {
   refreshOpponentPulses();
 }
 
-/** Shared Tenhou-style wide table renderer used by BOTH 实战练习 (prefix="") and 一念之间 (prefix="pz"). */
+// Element identity separates both tables and invalidates the cache on remount.
+const tableContent = new WeakMap();
+
+function updateTableSection(el, html) {
+  if (tableContent.get(el) === html) return;
+  el.innerHTML = html;
+  tableContent.set(el, html);
+}
+
+/** Shared Tenhou-style wide table renderer used by BOTH 全局 (prefix="") and 何切 (prefix="pz"). */
 function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = false, revealHands = null) {
   const id = (base) => prefix ? prefix + base[0].toUpperCase() + base.slice(1) : base;
   const dt = board.dora_tiles || [];
+  handHighlights.get(document.getElementById(id("humanHand")))?.();
 
   document.getElementById(id("roundTitle")).textContent = board.round_label;
   document.getElementById(id("liveLeft")).textContent = board.live_left;
@@ -284,7 +320,7 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
     }
 
     // Melds
-    document.getElementById(id("melds") + s).innerHTML = (board.melds[s] || []).map(m => renderMeld(m, s)).join("");
+    updateTableSection(document.getElementById(id("melds") + s), (board.melds[s] || []).map(m => renderMeld(m, s)).join(""));
 
     // Rivers: strictly 6 tiles/row (rows 0, 1, and row 2 holds 12..end)
     const discs = board.discards[s] || [];
@@ -300,18 +336,23 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       if (d.called) ex += "called-away ";
       rows[rIdx].push(tileHtmlForBoard(d.pai, dt, rSize, ex));
     }
-    document.getElementById(id("river") + s).innerHTML = rows.map(r => `<div class="river-row">${r.join("")}</div>`).join("");
+    updateTableSection(document.getElementById(id("river") + s), rows.map(r => `<div class="river-row">${r.join("")}</div>`).join(""));
   }
 
   // Opponent hands (backs by default, or face-up real hands when revealHands is enabled)
   if (revealHands && revealHands["对家"] && revealHands["上家"] && revealHands["下家"]) {
-    document.getElementById(id("oppBacks") + "2").innerHTML = revealHands["对家"].map(p => tileHtmlForBoard(p, dt, "opp-face-h")).join("");
-    document.getElementById(id("oppBacks") + "3").innerHTML = revealHands["上家"].map(p => tileHtmlForBoard(p, dt, "opp-face-v", "left-rot")).join("");
-    document.getElementById(id("oppBacks") + "1").innerHTML = revealHands["下家"].map(p => tileHtmlForBoard(p, dt, "opp-face-v")).join("");
+    updateTableSection(document.getElementById(id("oppBacks") + "2"), revealHands["对家"].map(p => tileHtmlForBoard(p, dt, "opp-face-h")).join(""));
+    updateTableSection(document.getElementById(id("oppBacks") + "3"), revealHands["上家"].map(p => tileHtmlForBoard(p, dt, "opp-face-v", "left-rot")).join(""));
+    updateTableSection(document.getElementById(id("oppBacks") + "1"), revealHands["下家"].map(p => tileHtmlForBoard(p, dt, "opp-face-v")).join(""));
   } else {
-    document.getElementById(id("oppBacks") + "2").innerHTML = Array(board.opp_hand_counts[2]).fill(`<div class="tile back opp-back-h"></div>`).join("");
-    document.getElementById(id("oppBacks") + "3").innerHTML = Array(board.opp_hand_counts[3]).fill(`<div class="tile back opp-back-v"></div>`).join("");
-    document.getElementById(id("oppBacks") + "1").innerHTML = Array(board.opp_hand_counts[1]).fill(`<div class="tile back opp-back-v"></div>`).join("");
+    for (let seat = 1; seat <= 3; seat++) {
+      const el = document.getElementById(id("oppBacks") + seat);
+      const count = board.opp_hand_counts[seat];
+      if (tableContent.get(el) === count) continue;
+      const orientation = seat === 2 ? "h" : "v";
+      el.innerHTML = `<div class="tile back opp-back-${orientation}"></div>`.repeat(count);
+      tableContent.set(el, count);
+    }
   }
 
   const shEl = document.getElementById(id("shantenBadge"));

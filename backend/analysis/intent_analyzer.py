@@ -1,4 +1,3 @@
-import json
 import random
 from math import sqrt
 from statistics import mean, stdev
@@ -266,191 +265,6 @@ def _build_states_from_serialized(
     return states
 
 
-def _is_non_furiten_tenpai(hand_tids: List[int], disc_t34: set) -> bool:
-    """Reject waits ruled out by the sampled player's public discard history."""
-    if int(riichienv.calculate_shanten(hand_tids)) != 0:
-        return False
-    used = Counter(t // 4 for t in hand_tids)
-    for t34 in disc_t34:
-        if used[t34] >= 4:
-            continue
-        cand_tid = t34 * 4 + min(3, used[t34])
-        if int(riichienv.calculate_shanten(hand_tids + [cand_tid])) == -1:
-            return False
-    return True
-
-
-def _sampling_context(events, pov_seat, hands):
-    """Trace the source of each surviving private tile through the public actions.
-
-    A duplicate tile drawn and immediately discarded cannot be replaced in
-    retrospect, even if its other copy is still in the concealed hand.
-    """
-    context = {}
-    for p in range(4):
-        if p == pov_seat or not events or events[0]["type"] != "start_kyoku":
-            continue
-        # (event index, initial-hand offset). Later private draws have no offset.
-        slots = {}
-        for i, tile in enumerate(events[0]["tehais"][p]):
-            slots.setdefault(tile, []).append((0, i))
-        accepted, blocked = False, set()
-        valid = True
-        for i, e in enumerate(events[1:], 1):
-            kind = e["type"]
-            if kind == "dahai" and (e["actor"] == p or (accepted and i < len(events)-1)):
-                # A final discard may still have a pending ron response.
-                blocked.add(_mjai_to_t34(e["pai"]))
-            if e.get("actor") != p:
-                continue
-            if kind == "tsumo":
-                slots.setdefault(e["pai"], []).append((i, None))
-            elif kind == "reach_accepted":
-                accepted = True
-            elif kind == "ankan" and accepted:
-                # A post-riichi kan would require proving that the wait was unchanged.
-                valid = False
-                break
-            elif kind in ("dahai", "chi", "pon", "ankan", "daiminkan", "kakan"):
-                used = [e["pai"]] if kind in ("dahai", "kakan") else e["consumed"]
-                for tile in used:
-                    sources = slots.get(tile)
-                    drawn = kind == "dahai" and e.get("tsumogiri")
-                    prev = i-1
-                    while drawn and prev > 0 and events[prev]["type"] in ("reach","dora"):
-                        prev -= 1
-                    if not sources or (drawn and sources[-1][0] != prev):
-                        valid = False
-                        break
-                    sources.pop(-1 if drawn else 0)
-                if not valid:
-                    break
-        if valid and Counter({tile:len(v) for tile,v in slots.items() if v}) == Counter(
-                tile136_to_mjai(t) for t in hands[p]):
-            context[p] = (slots, blocked)
-    return context
-
-
-def _replace_private_slots(events, seat, slots, new_hand):
-    """Change only the sources of removed tiles. Preserve all intervening discards."""
-    old = Counter({tile:len(sources) for tile,sources in slots.items() if sources})
-    new = Counter(tile136_to_mjai(t) for t in new_hand)
-    replacements = iter((new - old).elements())
-    for tile, n in (old - new).items():
-        for event, pos in slots[tile][:n]:
-            if event:
-                events[event]["pai"] = next(replacements)
-            else:
-                events[0]["tehais"][seat][pos] = next(replacements)
-
-
-def _perturb_opponents_minimal(
-    base_env: riichienv.RiichiEnv,
-    base_events: List[dict],
-    pov_seat: int,
-    rng: random.Random,
-    context=None,
-) -> Tuple[riichienv.RiichiEnv, List[dict]]:
-    """Conditional hidden-hand perturbation anchored to the original hands:
-    - Uncommitted opponents swap k in [1, min(L // 2, L - 4)] tiles.
-    - Seats with pending responses must keep the original physical copies.
-    - Uniform constraints: exact same shanten (new_sh == orig_sh), never inject own river discards,
-    and sampled riichi waits exclude own discards and confirmed passed tiles.
-    Fall back to the original hand when no valid exchange is found.
-    """
-    env = base_env.clone()
-    dora_set = set(env.dora_indicators)
-    wall = list(env.wall)
-    mutable_idxs = [i for i, tid in enumerate(wall) if tid not in dora_set]
-
-    opp_seats = [p for p in range(4) if p != pov_seat]
-    # RiichiEnv caches a claim's physical tile IDs when a discard occurs.
-    # Assigning env.hands does not recompute those claims. A competing caller
-    # could otherwise consume a tile that was already moved into the wall.
-    pending = set(env.current_claims)
-    old_hands = {p: list(env.hands[p]) for p in opp_seats}
-    if context is None:
-        context = _sampling_context(base_events, pov_seat, old_hands)
-    pool = [wall[i] for i in mutable_idxs]
-    rng.shuffle(pool)
-
-    new_hands: Dict[int, List[int]] = {}
-    for p in opp_seats:
-        hand = old_hands[p]
-        L = len(hand)
-        max_swap = max(0, min(L // 2, L - 4))
-        if p in pending or max_swap <= 0 or p not in context:
-            new_hands[p] = list(hand)
-            continue
-
-        orig_sh = int(riichienv.calculate_shanten(hand))
-        is_riichi = bool(env.riichi_declared[p])
-        disc_t34 = {tid // 4 for tid in env.discards[p]}
-        forbidden_waits = disc_t34 | context[p][1]
-        k = rng.randint(1, max_swap)
-
-        drop_idxs = set(rng.sample(range(L), k))
-        kept = [hand[i] for i in range(L) if i not in drop_idxs]
-        dropped = [hand[i] for i in range(L) if i in drop_idxs]
-        old_t34_sorted = sorted(t // 4 for t in hand)
-
-        cand_pool = [t for t in pool if (t // 4) not in disc_t34]
-        picked_add = None
-        if len(cand_pool) >= k:
-            max_tries = 150 if (orig_sh == 0 or is_riichi) else 65
-            for _ in range(max_tries):
-                cand_add = rng.sample(cand_pool, k)
-                cand_hand = kept + cand_add
-                if sorted(t // 4 for t in cand_hand) == old_t34_sorted:
-                    continue
-                if is_riichi:
-                    if _is_non_furiten_tenpai(cand_hand, forbidden_waits):
-                        picked_add = cand_add
-                        break
-                else:
-                    if int(riichienv.calculate_shanten(cand_hand)) == orig_sh:
-                        picked_add = cand_add
-                        break
-
-        if picked_add is not None:
-            for tid in picked_add:
-                pool.remove(tid)
-            pool.extend(dropped)
-            new_hands[p] = sorted(kept + picked_add)
-        else:
-            new_hands[p] = list(hand)
-
-    rng.shuffle(pool)
-    hands_list = [list(env.hands[p]) for p in range(4)]
-    for p in opp_seats:
-        hands_list[p] = new_hands[p]
-    if any(not set(action.consume_tiles or ()).issubset(hands_list[p])
-           for p, actions in env.current_claims.items() for action in actions):
-        raise ValueError("鸣牌动作与手中的实体牌不符，已停止本题原局推演")
-    env.hands = hands_list
-    for wi, tid in zip(mutable_idxs, pool):
-        wall[wi] = tid
-    env.wall = wall
-
-    # Fast targeted shallow copy (15x faster than copy.deepcopy; only start_kyoku tehais & opp tsumo mutate)
-    mod_events = []
-    for ev in base_events:
-        t = ev.get("type")
-        if t == "start_kyoku":
-            ev2 = dict(ev)
-            ev2["tehais"] = [list(h) for h in ev["tehais"]]
-            mod_events.append(ev2)
-        elif t == "tsumo" and ev.get("actor") != pov_seat:
-            mod_events.append(dict(ev))
-        else:
-            mod_events.append(ev)
-    for p in opp_seats:
-        if new_hands[p] == old_hands[p]:
-            continue
-        _replace_private_slots(mod_events, p, context[p][0], new_hands[p])
-    return env, mod_events
-
-
 def _extract_win_yaku_and_bare_pts(
     pre_hand: List[int],
     pre_melds: list,
@@ -564,7 +378,6 @@ def _summarize_rollout_stats(
             "top_yaku": top_yaku,
             "is_fold": is_fold,
             "truncated": st["truncated"],
-            "early_stopped": st.get("early_stopped", False),
             **paired_summary(diffs),
         }
         entry.update(static_info.get(aidx, {}))
@@ -598,44 +411,40 @@ def _next_discard(events, seat):
 
 
 def analyze_puzzle_options(
-    base_env: riichienv.RiichiEnv,
-    kyoku_events: List[dict],
     pov_seat: int,
     board: dict,
     ranked_options: List[dict],
-    n_rollouts: int = 80,
-    cancel_check: Optional[Callable[[], bool]] = None,
-    on_partial: Optional[Callable[[Dict[int, Dict[str, Any]], int, int], None]] = None,
-    force_all_options: bool = False,
-    public_worlds=None,
-    policy_seed=None,
     *,
+    public_worlds,
+    policy_seed: int,
+    cancel_check: Optional[Callable[[], bool]] = None,
+    on_progress: Optional[Callable[[int], None]] = None,
+    on_partial: Optional[Callable[[Dict[int, Dict[str, Any]], int, int], None]] = None,
     model=None,
 ) -> Optional[Dict[int, Dict[str, Any]]]:
-    """Run batched rollouts with the puzzle's policy and common random numbers.
+    """Compare every option on the same reconstructed public worlds.
 
     Standalone callers use the same Satori policy as the puzzle generator.
     Supports immediate cancellation via cancel_check() and auto-scales batch size for GPU vs CPU.
     Returns dict keyed by action_idx (or None if cancelled).
     """
-    if public_worlds is not None:
-        if base_env is not None or len(public_worlds) != n_rollouts or policy_seed is None:
-            raise ValueError("公开推演仅接受完整重建的模拟局面")
-        base_env = public_worlds[0][0]
-        force_all_options = True
+    if not public_worlds or policy_seed is None:
+        raise ValueError("公开信息模拟仅接受完整重建的模拟局面")
+    n_rollouts = len(public_worlds)
     if model is None:
         model = SatoriModel.get()
     model_tag = getattr(model, "tag", None)
-    is_oya = int(base_env.oya) == pov_seat
+    is_oya = int(public_worlds[0][0].oya) == pov_seat
 
-    # 1) Exact 0ms static ukeire for discard options
+    # Only trusted puzzle options carry precomputed public counts.
     static_info: Dict[int, dict] = {}
     vis = None
     for opt in ranked_options:
         aidx = opt["action_idx"]
         if opt.get("mjai_type") in ("dahai", "reach") and opt.get("pai"):
-            if "shanten" in opt and "ukeire" in opt:
-                static_info[aidx] = {k: opt[k] for k in ("shanten", "ukeire", "ukeire_kinds", "tiles") if k in opt}
+            fields = ("shanten", "ukeire", "ukeire_kinds")
+            if all(k in opt for k in fields):
+                static_info[aidx] = {k: opt[k] for k in fields}
             else:
                 if vis is None:
                     vis = count_visible_tiles(board)
@@ -644,7 +453,6 @@ def analyze_puzzle_options(
             static_info[aidx] = {}
 
     # 2) Run N_rollouts x N_options in hardware-optimal chunks
-    base_seed = policy_seed if public_worlds is not None else random.randint(1, 2_000_000_000)
     stats: Dict[int, dict] = {}
     for opt in ranked_options:
         aidx = opt["action_idx"]
@@ -659,53 +467,31 @@ def analyze_puzzle_options(
             "riichis": 0,
             "calls": 0,
             "yaku_cnt": Counter(),
+            "outcomes": {},
+            "replies": {},
         }
-        if public_worlds is not None:
-            stats[aidx]["outcomes"] = {}
-            stats[aidx]["replies"] = {}
 
-    # Weak options participate only in the first chunk, when comparing many options.
-    deep_opt_idxs = {
-        opt["action_idx"] for oi, opt in enumerate(ranked_options)
-        if force_all_options or oi < 2 or abs(float(opt.get("q_diff", 0.0) or 0.0)) < 2.0
-    }
-    has_weak = any(o["action_idx"] not in deep_opt_idxs for o in ranked_options)
     chunk_cap = model.hw_profile["rollout_chunk_cap"]
-    if chunk_cap <= 0:
-        if on_partial is not None and n_rollouts > 120:
-            step_r = 100
-            chunk_ranges = [(s, min(n_rollouts, s + step_r)) for s in range(0, n_rollouts, step_r)]
-        elif n_rollouts > 24 and (on_partial is not None or has_weak):
-            chunk_ranges = [(0, 20), (20, n_rollouts)]
-        else:
-            chunk_ranges = [(0, n_rollouts)]
+    if chunk_cap > 0:
+        size = max(10, min(20, chunk_cap // max(1, len(ranked_options))))
+        chunk_ranges = [(s, min(n_rollouts, s + size)) for s in range(0, n_rollouts, size)]
+    elif on_progress is None and on_partial is None:
+        chunk_ranges = [(0, n_rollouts)]
+    elif n_rollouts > 120:
+        chunk_ranges = [(s, min(n_rollouts, s + 100)) for s in range(0, n_rollouts, 100)]
+    elif n_rollouts > 24:
+        chunk_ranges = [(0, 20), (20, n_rollouts)]
     else:
-        cs = max(10, min(20, chunk_cap // max(1, len(ranked_options))))
-        chunk_ranges = [(s, min(n_rollouts, s + cs)) for s in range(0, n_rollouts, cs)]
-    max_ticks = 95
-    sampling_context = (_sampling_context(kyoku_events, pov_seat, base_env.hands)
-                        if public_worlds is None else None)
-    if len(chunk_ranges) > 1:
-        for idx in stats.keys() - deep_opt_idxs:
-            stats[idx]["early_stopped"] = True
+        chunk_ranges = [(0, n_rollouts)]
 
-    for chunk_idx, (start_r, end_r) in enumerate(chunk_ranges):
+    max_ticks = 95
+    for start_r, end_r in chunk_ranges:
         if cancel_check is not None and cancel_check():
             return None
-        active_opts = ranked_options if chunk_idx == 0 else [
-            o for o in ranked_options if o["action_idx"] in deep_opt_idxs
-        ]
-        if not active_opts:
-            break
 
         def _build_world_games(r: int):
-            if public_worlds is None:
-                rng_r = random.Random(base_seed + r * 7919)
-                det_env, world_events = _perturb_opponents_minimal(
-                    base_env, kyoku_events, pov_seat, rng_r, sampling_context)
-            else:
-                source, world_events = public_worlds[r]
-                det_env = source.clone()
+            source, world_events = public_worlds[r]
+            det_env = source.clone()
             world_ev_strs = _serialize_events_by_seat(world_events)
             world_log_len = len(det_env.mjai_log)
             world_round_key = (int(det_env.round_wind), int(det_env.kyoku_idx), int(det_env.honba))
@@ -714,8 +500,8 @@ def analyze_puzzle_options(
             world_init_riichi = bool(det_env.riichi_declared[pov_seat])
             world_init_calls = len(det_env.melds[pov_seat])
             out_g = []
-            for opt_i, opt in enumerate(active_opts):
-                g_env = det_env if opt_i == len(active_opts) - 1 else det_env.clone()
+            for opt_i, opt in enumerate(ranked_options):
+                g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
                 obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
                 if pov_seat not in obs_map:
                     continue
@@ -741,8 +527,7 @@ def analyze_puzzle_options(
                     }
                 out_g.append({
                     "world": r,
-                    "rngs": ([random.Random(base_seed + r*7919 + p) for p in range(4)]
-                             if public_worlds is not None else None),
+                    "rngs": [random.Random(policy_seed + r * 7919 + p) for p in range(4)],
                     "opt_idx": opt["action_idx"],
                     "env": g_env,
                     "obs_map": obs_map,
@@ -823,11 +608,8 @@ def analyze_puzzle_options(
                     batch_refs.append((gi, p, obs, legal))
 
             if batch_items:
-                if public_worlds is None:
-                    idx_results = model.evaluate_batch_indices(batch_items)
-                else:
-                    streams = [active[gi]["rngs"][p] for gi,p,_,_ in batch_refs]
-                    idx_results = model.evaluate_batch_indices(batch_items, rngs=streams)
+                streams = [active[gi]["rngs"][p] for gi, p, _, _ in batch_refs]
+                idx_results = model.evaluate_batch_indices(batch_items, rngs=streams)
                 for (gi, p, obs, legal), (st_obj, actor, _), (chosen_idx, kan_tile_idx) in zip(batch_refs, batch_items, idx_results):
                     step_actions[gi][p] = match_idx_to_legal(legal, chosen_idx, kan_tile_idx, obs=obs, state=st_obj, actor=actor)
 
@@ -920,13 +702,12 @@ def analyze_puzzle_options(
                 if pov_dealt_in:
                     st["deal_ins"] += 1
                 st["n"] += 1
-                delta = int(env.scores()[pov_seat]) - g["init_score"]
-                if public_worlds is not None:
-                    final = env.scores()
-                    change = g["ahead"] - sum(v > final[pov_seat] for v in final)
-                    st["replies"][g["world"]] = _next_discard(new_evs, pov_seat)
-                    st["outcomes"][g["world"]] = dict(win=pov_won, instant=instant,
-                        later=pov_dealt_in and not instant, up=change > 0, down=change < 0)
+                final = env.scores()
+                delta = int(final[pov_seat]) - g["init_score"]
+                change = g["ahead"] - sum(v > final[pov_seat] for v in final)
+                st["replies"][g["world"]] = _next_discard(new_evs, pov_seat)
+                st["outcomes"][g["world"]] = dict(win=pov_won, instant=instant,
+                    later=pov_dealt_in and not instant, up=change > 0, down=change < 0)
                 st["world_winsor_deltas"][g["world"]] = _soft_winsorize(delta, is_oya)
                 if pov_riichi and not g["init_riichi"]:
                     st["riichis"] += 1
@@ -938,7 +719,8 @@ def analyze_puzzle_options(
             if not g["done"]:
                 stats[g["opt_idx"]]["truncated"] += 1
 
-        # Emit progressive partial result right after first chunk!
+        if on_progress is not None:
+            on_progress(end_r)
         if on_partial is not None and end_r < n_rollouts:
             on_partial(_summarize_rollout_stats(ranked_options, stats, static_info, is_oya,
                                                 model_tag=model_tag), end_r, n_rollouts)

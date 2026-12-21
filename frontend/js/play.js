@@ -361,7 +361,7 @@ function render() {
 
     if (playFullReviewLoading) {
       body += `<div class="win-box" style="font-size:12px;border-color:rgba(56,189,248,0.35);color:#93c5fd;">
-        正在自动生成四家深度复盘与错题本并归档至牌谱库…
+        正在生成四家复盘与错题集…
       </div>`;
     } else if (playFullReviewError) {
       body += `<div class="win-box" style="font-size:12px;border-color:rgba(248,113,113,0.35);color:#fca5a5;">
@@ -370,14 +370,14 @@ function render() {
     } else if (rev && povRec) {
       const badN = povRec.bad_moves ?? 0;
       body += `<div class="win-box" style="font-size:12px;border-color:rgba(74,222,128,0.35);">
-        <b style="color:#4ade80;">四家深度复盘已归档至牌谱库：</b>
+        <b style="color:#4ade80;">四家复盘已保存至牌谱：</b>
         本场共 <b>${povRec.decisions ?? 0}</b> 手有效决策，一致率 <b>${povRec.match_rate ?? 0}%</b>，恶手 <b style="color:${badN > 0 ? "#fca5a5" : "#4ade80"};">${badN}</b> 手。
       </div>`;
     }
 
     let footerBtns = "";
     if (archivedId && povRec && (povRec.bad_moves ?? 0) > 0) {
-      footerBtns += `<button class="pl-mini-btn gold" style="padding:8px 16px;font-size:13px;" onclick="openPlayReviewMistakes('${archivedId}', ${povSeat})">错题本 (${povRec.bad_moves})</button>`;
+      footerBtns += `<button class="pl-mini-btn gold" style="padding:8px 16px;font-size:13px;" onclick="openPlayReviewMistakes('${archivedId}', ${povSeat})">错题(${povRec.bad_moves})</button>`;
     }
     if (archivedId) {
       footerBtns += `<button class="dock-ghost-btn" style="padding:8px 16px;font-size:13px;" onclick="openPlayReviewInPaipu('${archivedId}')">在牌谱中查看详情</button>`;
@@ -568,5 +568,4 @@ async function updateDifficultiesLive() {
   await requestPlayUpdate("/api/set_difficulty", { difficulties: diffs }, "难度更新失败");
 }
 
-/* ==================== 一念之间 (Puzzle Mode) ==================== */
 let activeTab = "play";

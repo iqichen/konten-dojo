@@ -114,7 +114,7 @@ function setPaipuSeat(entryId, seat) {
 async function saveCurrentToLibrary() {
   const built = (typeof buildCurrentExportPayload === "function") ? buildCurrentExportPayload() : null;
   if (!built || !built.payload) {
-    showToast("当前局面尚未就绪，稍后再存局");
+    showToast("当前局面尚未就绪");
     return;
   }
   const cat = activeTab === "puzzle" ? "puzzle" : "play";
@@ -126,11 +126,11 @@ async function saveCurrentToLibrary() {
     });
     if (!res.ok) throw new Error(await res.text());
     const d = await res.json();
-    showToast(`已存局：${d.entry.title}`);
+    showToast(`已保存牌谱：${d.entry.title}`);
     await refreshPaipuLibrary();
   } catch (e) {
     console.error(e);
-    showToast("存局失败：" + (e.message || e));
+    showToast("保存牌谱失败：" + (e.message || e));
   }
 }
 

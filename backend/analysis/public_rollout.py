@@ -81,7 +81,7 @@ def _legal_pair(position, first, other):
     for idx, opt in enumerate((first,other)):
         kind, tile = opt.get("mjai_type"), opt.get("pai")
         if kind not in ("reach","dahai") or tile not in position.board["human_hand"]:
-            raise ValueError("公开推演仅支持两种合法切牌或立直切牌")
+            raise ValueError("公开信息模拟仅支持两种合法切牌或立直切牌")
         actions.append(dict(mjai_type=kind,pai=tile,action_idx=idx))
     if actions[0]["pai"] == actions[1]["pai"] and actions[0]["mjai_type"] == actions[1]["mjai_type"]:
         raise ValueError("需要不同的动作")
@@ -117,7 +117,7 @@ class PublicRun:
         self.completed = 0
         self.other = None
 
-    def _progress(self, _stats, completed, _total):
+    def _progress(self, completed):
         self.completed = completed
 
     def compute(self, first, other, cancelled):
@@ -128,11 +128,12 @@ class PublicRun:
             self.worlds, self.diagnostics = sample_worlds(
                 position, self.n, self.seed, self.model, condition=self.condition, cancelled=cancelled)
         options = [first, other] if other else [first]
-        missing = [{k: o.get(k) for k in ("action_idx", "mjai_type", "pai", "consumed")}
-                   for o in options if o["action_idx"] not in self.stats]
+        # PuzzleBank supplies server-computed counts. _legal_pair strips caller metadata.
+        missing = [o for o in options if o["action_idx"] not in self.stats]
         stats = analyze_puzzle_options(
-            None, position.events, position.seat, position.board, missing, n_rollouts=self.n,
-            on_partial=self._progress, public_worlds=self.worlds, policy_seed=self.seed+92821, cancel_check=cancelled, model=self.model)
+            position.seat, position.board, missing, public_worlds=self.worlds,
+            policy_seed=self.seed + 92821, on_progress=self._progress,
+            cancel_check=cancelled, model=self.model)
         if stats is None:
             raise InterruptedError
         for item in missing:

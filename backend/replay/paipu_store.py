@@ -220,7 +220,7 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
     turn = (payload.get("round") or {}).get("turn") or 0
     entry_id = f"{cat[:2]}_{uuid.uuid4().hex[:10]}"
     if cat == "puzzle":
-        stage = payload.get("stage") or "一念之间"
+        stage = payload.get("stage") or "何切"
         fname = f"{ts}_{_safe_name(stage, 10)}_{_safe_name(rd_lbl, 8)}_第{turn}巡_{entry_id[-6:]}.json"
         title = f"{rd_lbl} · 第{turn}巡"
         subtitle = stage
@@ -229,7 +229,7 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
         sc_str = f"{sc}点" if sc is not None else ""
         fname = f"{ts}_{_safe_name(rd_lbl, 8)}_第{turn}巡_{_safe_name(sc_str, 10)}_{entry_id[-6:]}.json"
         title = f"{rd_lbl} · 第{turn}巡"
-        subtitle = sc_str or "实战存档"
+        subtitle = sc_str or "全局存档"
 
     sub_name = "puzzles" if cat == "puzzle" else "plays"
     rel_path = f"{sub_name}/{fname}"

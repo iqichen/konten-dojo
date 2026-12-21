@@ -145,7 +145,7 @@ function updatePlayCfgSummary() {
 
 async function convertPlayToPuzzle() {
   if (!gState || !gState.replay) {
-    showToast("当前实战局面尚未就绪");
+    showToast("当前局面尚未就绪");
     return;
   }
   const built = buildCurrentExportPayload();
@@ -338,12 +338,12 @@ function buildCurrentExportPayload() {
     payload.user_choice = pzRevealed && pickedBestObj
       ? { letter: letterByAction[pickedBestObj.action_idx], label: pickedBestObj.label, is_best: puzzleGrade(pickedBestObj) === "ok" }
       : null;
-    filename = `${tsFile}_${pzData.stage_cn || "考题"}_${b.round_label}_第${pzData.turn}巡.json`;
+    filename = `${tsFile}_${pzData.stage_cn || "何切"}_${b.round_label}_第${pzData.turn}巡.json`;
   } else {
     if (gState?.model_tag !== SATORI_MODEL_TAG) return null;
     const turnNum = gState.turn || ((gState.discards && gState.discards[0] ? gState.discards[0].length : 0) + 1);
     payload = _buildUnifiedBaseSnapshot(gState, {
-      source: "实战练习",
+      source: "全局",
       exported_at: tsDisplay,
       model: gState.model_tag,
       turn: turnNum,
@@ -355,7 +355,7 @@ function buildCurrentExportPayload() {
     });
     payload.game_mode = gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场";
     payload.satori_hint = gState.hint?.available && gState.hint.model_tag === SATORI_MODEL_TAG ? gState.hint.top : null;
-    filename = `${tsFile}_${gState.round_label}_第${turnNum}巡_${gState.scores ? gState.scores[0] + "点" : "实战"}.json`;
+    filename = `${tsFile}_${gState.round_label}_第${turnNum}巡_${gState.scores ? gState.scores[0] + "点" : "全局"}.json`;
   }
   return { payload, filename };
 }
@@ -444,7 +444,7 @@ function _boardFromImportedJson(data) {
 
 async function loadReplayIntoPlay(replayObj, toastMsg) {
   if (!replayObj || replayObj.seed === undefined) {
-    alert("该牌局文件缺少读档种子，无法切入实战。");
+    alert("缺少回放种子，无法进入全局");
     return;
   }
   stopRollout();
@@ -458,19 +458,19 @@ async function loadReplayIntoPlay(replayObj, toastMsg) {
   gState = checkedSatori(await res.json());
   switchTab("play");
   await afterStateUpdate();
-  showToast(toastMsg || `已进入实战：${gState.round_label}（可亲手继续打完）`);
+  showToast(toastMsg || `已进入全局：${gState.round_label}`);
 }
 
 async function takeOverPuzzleInPlay() {
   if (!pzData || !pzData.replay) {
-    alert("当前题目缺少回放种子，无法接管实战。");
+    alert("缺少回放种子，无法转全局");
     return;
   }
   try {
-    await loadReplayIntoPlay(pzData.replay, `已接管本局实战：${pzData.board.round_label} 第 ${pzData.turn} 巡`);
+    await loadReplayIntoPlay(pzData.replay, `已转全局：${pzData.board.round_label} 第 ${pzData.turn} 巡`);
   } catch (e) {
     console.error(e);
-    alert("切入实战失败：" + (e.message || e));
+    alert("进入全局失败：" + (e.message || e));
   }
 }
 
@@ -499,7 +499,7 @@ async function applyImportedJson(data, targetTab = null) {
       await loadReplayIntoPlay(replay);
       return;
     }
-    alert("该牌局文件缺少读档种子，无法在「全局」中接管打牌（可切到「何切」导入复刻）。");
+    alert("缺少回放种子，请在何切中导入");
     return;
   }
 
@@ -723,7 +723,7 @@ function exitMajsoulQueue(silent = false) {
   msJobIdx = 0;
   renderMajsoulQueueBar();
   if (!silent) {
-    showToast("已退出雀魂错题本，回到常规「一念之间」");
+    showToast("已退出错题集，返回何切");
     loadPuzzle(true);
   }
 }
@@ -764,7 +764,7 @@ async function loadMajsoulMistakeItem(idx) {
   const optsEl = document.getElementById("pzOptions");
   if (optsEl) {
     optsEl.className = "pz-options";
-    optsEl.innerHTML = `<span style="grid-column:1/-1;color:#fde68a;font-size:12.5px;">正在还原雀魂原局盘面并启动推演…</span>`;
+    optsEl.innerHTML = `<span style="grid-column:1/-1;color:#fde68a;font-size:12.5px;">正在还原牌谱并启动模拟…</span>`;
   }
   try {
     if (

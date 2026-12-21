@@ -12,11 +12,14 @@ from pydantic import ValidationError
 import riichienv
 import torch
 
-from backend.engine.seat_history import public_history
+from backend.engine.seat_history import public_history, serialize_events_by_seat
 from backend.ai.satori_engine import TILE_NAMES_37, tile136_to_mjai
 from backend.analysis.public_worlds import PublicPosition
 from backend.analysis.public_rollout import public_rollout, _legal_pair, _evidence_sites, _continuation
-from backend.analysis.intent_analyzer import _next_discard, analyze_puzzle_options
+from backend.analysis.intent_analyzer import (
+    _build_states_from_serialized, _next_discard, analyze_puzzle_options, _summarize_rollout_stats,
+)
+from backend.analysis.public_replay import replay_public_world
 from backend.analysis.rollout_evidence import compare_rollouts
 from backend.puzzle.puzzle_gen import PuzzleBank
 from backend.api.server import PublicRolloutReq
@@ -88,24 +91,37 @@ class RolloutPolicyTests(unittest.TestCase):
         self.assertEqual(model.scores, 0)
         self.assertTrue(model.batches)
 
-    def test_anchored_rollouts_tag_partial_and_complete_records(self):
+    def test_public_rollouts_tag_partial_and_complete_records(self):
         h, seat, options = example(PRESSURE)
         position = PublicPosition.from_events(h, seat)
         env, sampled, _ = position.sample(51423)
         ranked = [dict(o, action_idx=i) for i, o in enumerate(options)]
         model = FlatPolicy()
         partial = []
-        with (patch("backend.ai.satori_engine.SatoriModel.get", side_effect=AssertionError),
-              patch("backend.analysis.intent_analyzer.random.randint", return_value=51423)):
+        with patch("backend.ai.satori_engine.SatoriModel.get", side_effect=AssertionError):
             report = analyze_puzzle_options(
-                env, sampled, seat, position.board, ranked, n_rollouts=11,
-                on_partial=lambda rows, *_: partial.append(rows), model=model,
-                force_all_options=True)
+                seat, position.board, ranked, public_worlds=[(env, sampled)] * 11,
+                policy_seed=51423, on_partial=lambda rows, *_: partial.append(rows), model=model)
         self.assertEqual(len(partial), 1)
         for rows in [*partial, report]:
             self.assertEqual([v["model_tag"] for v in rows.values()], [model.tag]*2)
         self.assertTrue(model.batches)
-        self.assertTrue(all(streams is None for _, streams in model.batches))
+        self.assertTrue(all(n == streams for n, streams in model.batches))
+
+    def test_progress_only_summarizes_at_completion_and_reuses_counts(self):
+        from backend.analysis.public_rollout import PublicRun
+        h, seat, options = example(PRESSURE)
+        run = PublicRun(h, seat, 21, FlatPolicy())
+        env, sampled, _ = run.position.sample(51423)
+        run.worlds = [(env, sampled)] * run.n
+        first = dict(options[0], shanten=1, ukeire=7, ukeire_kinds=2)
+        with (patch("backend.analysis.intent_analyzer.compute_discard_ukeire", side_effect=AssertionError),
+              patch("backend.analysis.intent_analyzer._summarize_rollout_stats", wraps=_summarize_rollout_stats) as summary,
+              patch.object(run, "_progress", wraps=run._progress) as progress):
+            result = run.compute(first, None, None)
+        self.assertEqual([c.args[0] for c in progress.call_args_list], [20, 21])
+        summary.assert_called_once()
+        self.assertEqual(result["data"][str(first["action_idx"])]["ukeire"], 7)
 
     def test_comparisons_do_not_misattribute_or_mix_sources(self):
         a = dict(action_idx=0, model_tag="Satori 2.0", paired_n=0, n_rollouts=64, truncated=0)
@@ -163,6 +179,36 @@ class PublicWorldTests(unittest.TestCase):
             self.assertEqual(public_history(events, 0), view.events)
             hands.add(tuple(sorted(proposed[0])))
         self.assertEqual(len(hands), 5)
+
+    def test_competing_chi_and_pon_preserve_claimed_copies_and_encoded_hand(self):
+        events = _deal(fixed=[(52, 16), (4, 8), (5, 12), (8, 17), (9, 18)]) + [_cut(0, "5mr")]
+        world = replay_public_world(events, 1, random.Random(2))
+        obs = world.get_observations()
+        for seat, kind in ((1, riichienv.ActionType.CHI), (2, riichienv.ActionType.PON)):
+            claims = [a for a in obs[seat].legal_actions() if a.action_type == kind]
+            self.assertTrue(claims)
+            for claim in claims:
+                self.assertLessEqual(set(claim.consume_tiles), set(world.hands[seat]))
+        state = _build_states_from_serialized(serialize_events_by_seat(events))[2]
+        actions = {p: next(a for a in o.legal_actions() if a.action_type == riichienv.ActionType.PASS)
+                   for p, o in obs.items() if p != 2 and o.legal_actions()}
+        actions[2] = next(a for a in obs[2].legal_actions() if a.action_type == riichienv.ActionType.PON)
+        after = world.step(actions)
+        self.assertEqual(len(world.hands[2]), 11)
+        state.update_events(after[2].new_events(), encode_last=True)
+        self.assertEqual(sum(state._rs.tehai), 11)
+        self.assertLessEqual(max(state._rs.tehai), 4)
+
+    def test_drawn_copy_and_pending_riichi_pass_are_distinct(self):
+        events = _deal() + [dict(type="reach", actor=0), _cut(0, "5pr"),
+                            dict(type="reach_accepted", actor=0), _draw(1, "F"), _cut(1, "F")]
+        pending = PublicPosition.from_events(events, 2)
+        self.assertEqual(pending.forbidden[0], {"5p"})
+        passed = PublicPosition.from_events(events + [_draw(2, "C")], 2)
+        self.assertEqual(passed.forbidden[0], {"5p", "F"})
+        sampled = passed.propose(random.Random(2))
+        self.assertEqual(sampled[-3]["pai"], "F")
+        self.assertEqual(public_history(sampled, 2), passed.events)
 
     def test_after_call_conserves_playable_actions(self):
         events = _deal(fixed=[(52,12),(4,16),(5,20)]) + [
@@ -270,9 +316,10 @@ class PublicWorldTests(unittest.TestCase):
         self.assertEqual(h,public_history(h,s))
         self.assertEqual(options[1]["pai"],"9m")
 
-    def test_bank_handoff_drops_hidden_and_derived_fields(self):
+    def test_bank_handoff_keeps_only_public_actions_and_counts(self):
         ev,s,opts=example(PRESSURE)
         opts=[dict(o,action_idx=i) for i,o in enumerate(opts)]
+        opts[0].update(shanten=1, ukeire=7, ukeire_kinds=2, tiles=[], q=999)
         bank=object.__new__(PuzzleBank)
         bank.lock=threading.Lock()
         bank._job_metas={"id":dict(env_snap=object(),board={"hidden_hands":[1]},pov_seat=s,
@@ -280,7 +327,8 @@ class PublicWorldTests(unittest.TestCase):
         h,seat,actions=bank.public_inputs("id")
         self.assertEqual(h,ev)
         self.assertEqual([o["action_idx"] for o in actions], [0,1])
-        self.assertEqual(set(actions[0]), {"action_idx","mjai_type","pai","consumed"})
+        self.assertEqual(set(actions[0]), {"action_idx","mjai_type","pai","consumed",
+                                           "shanten","ukeire","ukeire_kinds"})
 
 
 class PublicJobs(unittest.TestCase):
@@ -313,9 +361,9 @@ class PublicJobs(unittest.TestCase):
         self.assertEqual(pair["data"]["8"]["paired_n"], 3)
         self.assertNotIn("world_points", pair["data"]["20"])
         a, b = sim.call_args_list
-        self.assertEqual([[o["action_idx"] for o in call.args[4]] for call in (a,b)], [[20],[8]])
+        self.assertEqual([[o["action_idx"] for o in call.args[2]] for call in (a,b)], [[20],[8]])
         self.assertIs(a.kwargs["public_worlds"], b.kwargs["public_worlds"])
-        self.assertIsNone(a.args[0])
+        self.assertEqual(a.args[0], seat)
 
     def test_pick_during_first_and_scoped_cancel(self):
         bank = self.bank
@@ -324,7 +372,7 @@ class PublicJobs(unittest.TestCase):
 
         def compute(run, first, other, cancelled):
             calls.append((run.n, first["action_idx"], other and other["action_idx"]))
-            run._progress({}, 20, run.n)
+            run._progress(20)
             entered.set()
             resume.wait(2)
             if other:
@@ -365,12 +413,11 @@ class PublicJobs(unittest.TestCase):
 
 if os.getenv("DOJO_MODEL_TEST"):
     class PublicSimulationTests(unittest.TestCase):
-        def test_full_result_invariant_and_private_sampler_unreachable(self):
+        def test_full_result_invariant_to_hidden_deal(self):
             h,s,o=example(PRESSURE)
-            with patch("backend.analysis.intent_analyzer._perturb_opponents_minimal",side_effect=AssertionError):
-                a=public_rollout(h,s,*o,n=8)
-                random.random()
-                b=public_rollout(poison(h,s),s,*[dict(x,q=999,action_idx=-1) for x in o],n=8)
+            a=public_rollout(h,s,*o,n=8)
+            random.random()
+            b=public_rollout(poison(h,s),s,*[dict(x,q=999,action_idx=-1) for x in o],n=8)
             self.assertEqual(a,b)
             self.assertEqual(a["comparison"]["n"],8)
             self.assertEqual(a["comparison"]["status"],"limited")

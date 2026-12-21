@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import riichienv
 from riichienv import ActionType
 
+from backend.ai.satori_engine import tile136_to_mjai as tid_to_mjai
 from backend.replay.review_paipu import load_paipu_bytes
 
 
@@ -29,7 +30,7 @@ def paishan_to_wall_ids(ps_str: str) -> List[int]:
         if num == 0:
             tid = suit_base[suit] + 16  # red 5 -> offset 0 of tile 5 (16, 52, 88)
             if tid in used:
-                raise ValueError(f"牌山中存在重复赤宝牌: {t}")
+                raise ValueError(f"牌山中存在重复赤宝牌：{t}")
             used.add(tid)
             out.append(tid)
         else:
@@ -41,20 +42,10 @@ def paishan_to_wall_ids(ps_str: str) -> List[int]:
                     picked = base + off
                     break
             if picked is None:
-                raise ValueError(f"牌山中牌数超限: {t}")
+                raise ValueError(f"牌山中牌数超限：{t}")
             used.add(picked)
             out.append(picked)
     return out
-
-
-def tid_to_mjai(tid: int) -> str:
-    if tid in (16, 52, 88):
-        return {16: "5mr", 52: "5pr", 88: "5sr"}[tid]
-    suit = "mpsz"[tid // 36]
-    num = (tid % 36) // 4 + 1
-    if suit == "z":
-        return ["E", "S", "W", "N", "P", "F", "C"][num - 1]
-    return f"{num}{suit}"
 
 
 def _find_pass_idx(obs) -> Optional[Tuple[int, Any]]:
@@ -123,7 +114,7 @@ def _mjai_to_tid(pai: str, used: set) -> int:
             if (base + off) not in used:
                 used.add(base + off)
                 return base + off
-        raise ValueError(f"字牌数量超限: {pai}")
+        raise ValueError(f"字牌数量超限：{pai}")
     if pai.endswith("r"):
         tid = suit_base[pai[1]] + 16
         if tid not in used:
@@ -141,7 +132,7 @@ def _mjai_to_tid(pai: str, used: set) -> int:
         if (base + off) not in used:
             used.add(base + off)
             return base + off
-    raise ValueError(f"数牌数量超限: {pai}")
+    raise ValueError(f"数牌数量超限：{pai}")
 
 
 def _first_int(*values) -> int:
@@ -237,7 +228,7 @@ def build_majsoul_replay_spec(
     if rd is None and 0 <= int(round_idx) < len(rounds):
         rd = rounds[int(round_idx)]
     if rd is None:
-        raise ValueError(f"未找到指定小局 (round_idx={round_idx})")
+        raise ValueError(f"未找到指定小局（round_idx={round_idx}）")
 
     ps_str = rd.get("paishan") or ""
     if ps_str:
@@ -306,11 +297,11 @@ def build_majsoul_replay_spec(
             _step_pass_all()
 
         if actor not in obs_map:
-            raise ValueError(f"回放到第 {i} 步 ({et}) 时座位 {actor} 不在可操作状态")
+            raise ValueError(f"回放到第 {i} 步（{et}）时座位 {actor} 不在可操作状态")
 
         found = _find_action_idx_for_ev(obs_map[actor], ev)
         if found is None:
-            raise ValueError(f"回放到第 {i} 步 ({et}) 时未匹配到合法动作")
+            raise ValueError(f"回放到第 {i} 步（{et}）时未匹配到合法动作")
 
         sr: Dict[str, int] = {str(actor): found[0]}
         acts = {actor: found[1]}
