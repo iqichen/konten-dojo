@@ -1,5 +1,6 @@
 """Tests that the decision-time simulator has no route back to the actual hidden deal."""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import os
 import random
@@ -8,12 +9,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 from pydantic import ValidationError
 import riichienv
 import torch
 
 from backend.engine.seat_history import public_history, serialize_events_by_seat
-from backend.ai.satori_engine import TILE_NAMES_37, tile136_to_mjai
+from backend.ai.satori_engine import TILE_NAMES_37, tile136_to_mjai, encode_decision
+from backend.analysis.public_rollout import PublicRun, _plausibility
 from backend.analysis.public_worlds import PublicPosition
 from backend.analysis.public_rollout import public_rollout, _legal_pair, _evidence_sites, _continuation
 from backend.analysis.intent_analyzer import (
@@ -66,6 +69,63 @@ class FlatPolicy:
 
 
 class RolloutPolicyTests(unittest.TestCase):
+    def test_parallel_plausibility_matches_individual_prefixes(self):
+        h, seat, _ = example(PRESSURE)
+        position = PublicPosition.from_events(h, seat)
+        histories = [position.sample(seed)[1] for seed in range(4)]
+        sites = _evidence_sites(h, seat)[::-1]
+        self.assertGreater(len(sites), len({actor for _, actor, _ in sites}))
+        rows = [encode_decision(public_history(history[:idx], actor), actor)[0]
+                for history in histories for idx, actor, _ in sites]
+        expected_obs, expected_mask = map(np.stack, zip(*rows))
+        scores = np.arange(expected_mask.size, dtype=np.float32).reshape(expected_mask.shape) / 16
+
+        def forward(obs, mask):
+            np.testing.assert_array_equal(obs, expected_obs)
+            np.testing.assert_array_equal(mask, expected_mask)
+            return torch.from_numpy(scores)
+
+        indices = [action for _, _, action in sites] * len(histories)
+        regret = np.where(expected_mask, scores, -np.inf).max(axis=1) - scores[np.arange(len(rows)), indices]
+        expected = np.clip(regret, 0, 4).reshape(len(histories), len(sites)).mean(axis=1)
+        model = SimpleNamespace(forward_obs_batch=forward)
+        np.testing.assert_array_equal(_plausibility(model, histories, sites), expected)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            model._encode_pool = pool
+            with patch.object(pool, "map", wraps=pool.map) as parallel:
+                np.testing.assert_array_equal(_plausibility(model, histories, sites), expected)
+                parallel.assert_called_once()
+
+    def test_incremental_run_matches_full_worlds_and_comparison(self):
+        h, seat, options = example(PRESSURE)
+        model = FlatPolicy()
+        base = PublicRun(h, seat, 16, model)
+        base.compute(options[0], None, None)
+        base.compute(*options, None)
+        original = deepcopy(base.raw_stats)
+        extended = PublicRun(h, seat, 32, model, base_run=base)
+        self.assertEqual(extended.completed, 16)
+        with (patch.object(extended, "_progress", wraps=extended._progress) as progress,
+              patch("backend.analysis.intent_analyzer.random") as policy_random):
+            policy_random.Random.side_effect = random.Random
+            result = extended.compute(*options, None)
+        self.assertEqual([c.args[0] for c in policy_random.Random.call_args_list],
+                         [extended.seed + 92821 + i * 7919 + p
+                          for i in range(16, 32) for _ in options for p in range(4)])
+        self.assertEqual([c.args[0] for c in progress.call_args_list], [26, 32])
+        full = PublicRun(h, seat, 32, model)
+        reference = full.compute(*options, None)
+        self.assertEqual(len(extended.worlds), 16)
+        for (env, events), (expected, history) in zip(base.worlds + extended.worlds, full.worlds):
+            self.assertEqual((env.hands, env.wall, events), (expected.hands, expected.wall, history))
+        for option in options:
+            idx = option["action_idx"]
+            self.assertEqual(extended.stats[idx]["world_points"], full.stats[idx]["world_points"])
+        self.assertEqual(base.raw_stats, original)
+        self.assertEqual(extended.diagnostics, full.diagnostics)
+        self.assertEqual(result["report"]["comparison"], reference["report"]["comparison"])
+        self.assertEqual(result, reference)
+
     def test_public_sampling_and_all_continuations_use_one_policy(self):
         h, seat, options = example(PRESSURE)
         model = FlatPolicy()
@@ -364,6 +424,42 @@ class PublicJobs(unittest.TestCase):
         self.assertEqual([[o["action_idx"] for o in call.args[2]] for call in (a,b)], [[20],[8]])
         self.assertIs(a.kwargs["public_worlds"], b.kwargs["public_worlds"])
         self.assertEqual(a.args[0], seat)
+
+    def test_second_prewarm_cache_and_deep_job_reuse(self):
+        bank = self.bank
+        bank.model = FlatPolicy()
+        h, seat, options = self.inputs
+        second = options[1]["action_idx"]
+        env, history, _ = PublicPosition.from_events(h, seat).sample(51423)
+        worlds = [(env, history)] * 80
+        diagnostics = dict(attempts=80, accepted=80, selected=80, sites=0)
+        with (patch("backend.analysis.public_rollout.sample_worlds", return_value=(worlds, diagnostics)),
+              patch("backend.analysis.public_rollout.analyze_puzzle_options", wraps=analyze_puzzle_options) as sim):
+            job_id = bank.start_analysis(*self.inputs, 80)["job_id"]
+            with bank._worker_cv:
+                job = bank._jobs[job_id]
+                self.assertTrue(bank._worker_cv.wait_for(lambda: job.prewarm_done or job.status == "error", 30))
+                self.assertEqual(job.status, "ready", job.result)
+                self.assertIsNone(job.run.other)
+                self.assertIn(second, job.run.raw_stats)
+                self.assertNotIn(str(second), job.result["data"])
+            self.assertEqual([call.args[2] for call in sim.call_args_list], [[options[0]], [options[1]]])
+            bank.select_action(job_id, second)
+            with bank._worker_cv:
+                self.assertTrue(bank._worker_cv.wait_for(lambda: job.status != "computing", 5))
+                self.assertEqual(job.status, "ready", job.result)
+                self.assertEqual(job.result["data"][str(second)]["paired_n"], 80)
+            self.assertEqual(sim.call_count, 2)
+            with bank.pause_background():
+                deep = bank.start_analysis(*self.inputs, 500, second, base_job_id=job_id)["job_id"]
+                try:
+                    self.assertEqual(bank.get_analysis(deep)["completed"], 80)
+                    run = bank._jobs[deep].run
+                    self.assertEqual(run._base_n, 80)
+                    self.assertEqual(run._base_raw_stats, job.run.raw_stats)
+                    self.assertIsNot(run._base_raw_stats, job.run.raw_stats)
+                finally:
+                    bank.cancel_analysis(deep)
 
     def test_pick_during_first_and_scoped_cancel(self):
         bank = self.bank

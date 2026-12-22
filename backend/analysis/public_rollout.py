@@ -6,6 +6,7 @@ import numpy as np
 from backend.engine.seat_history import public_history
 from backend.analysis.intent_analyzer import analyze_puzzle_options, paired_summary
 from backend.ai.satori_engine import encode_decision, SatoriModel, TILE_NAMES_37, TILE_CN, mjai_to_deaka
+from backend.ai.satori_engine import V4PlayerState, json
 from backend.analysis.public_worlds import PublicPosition
 from backend.analysis.rollout_evidence import compare_rollouts
 
@@ -34,16 +35,34 @@ def _plausibility(model, histories, sites):
     """A bounded heuristic for synthetic deals, not a likelihood or a calibrated posterior."""
     if not sites:
         return np.zeros(len(histories))
-    inputs, indices = [], []
-    for h in histories:
-        for idx, actor, action in sites:
-            # The observer must be the hypothetical opponent. Stop *before* the action.
-            prefix = public_history(h[:idx], actor)
-            rows = encode_decision(prefix, actor)
-            if not rows or not rows[0][1][action]:
-                raise ValueError("历史手切无法从该家视角复核")
-            inputs.append(rows[0])
-            indices.append(action)
+    by_actor: dict[int, list[tuple[int, int, int]]] = {}
+    for site_pos, (idx, actor, action) in enumerate(sites):
+        by_actor.setdefault(actor, []).append((site_pos, idx, action))
+    for actor_sites in by_actor.values():
+        actor_sites.sort(key=lambda item: item[1])
+
+    def _encode_world(h):
+        world_rows = [None] * len(sites)
+        for actor, actor_sites in by_actor.items():
+            max_idx = actor_sites[-1][1]
+            masked = public_history(h[:max_idx], actor)
+            state = V4PlayerState(actor, quick_eval=False)
+            cursor = 0
+            for site_pos, idx, action in actor_sites:
+                state.update_events([json.dumps(e) for e in masked[cursor:idx]], encode_last=True)
+                obs, mask = state.cached_obs, state.cached_mask
+                if obs is None or mask is None or not mask[action]:
+                    raise ValueError("历史手切无法从该家视角复核")
+                world_rows[site_pos] = (obs.copy(), mask.copy())
+                cursor = idx
+        return world_rows
+
+    if len(histories) > 1 and getattr(model, "_encode_pool", None) is not None:
+        rows = list(model._encode_pool.map(_encode_world, histories))
+    else:
+        rows = [_encode_world(h) for h in histories]
+    inputs = [row for world in rows for row in world]
+    indices = [action for _, _, action in sites] * len(histories)
     obs, mask = map(np.stack, zip(*inputs))
     q = model.forward_obs_batch(obs,mask).numpy()
     if not np.isfinite(q[mask]).all():
@@ -52,15 +71,15 @@ def _plausibility(model, histories, sites):
     return np.clip(regret,0,4).reshape(len(histories),len(sites)).mean(axis=1)
 
 
-def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None):
+def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None, start_idx=0, chunk_size=16):
     """Independently propose candidate worlds per pair and sample one with a soft policy tilt."""
     sites = _evidence_sites(position.events,position.seat) if condition else []
     width = (3 if getattr(position, "open_threats", None) else 2) if sites else 1
     attempts, worlds = 0, []
-    for start in range(0,n,16):
+    for start in range(start_idx,n,chunk_size):
         if cancelled and cancelled():
             raise InterruptedError
-        stop = min(n,start+16)
+        stop = min(n,start+chunk_size)
         seeds = [(seed + i*10007 + j*97) for i in range(start,stop) for j in range(width)]
         proposals = list(model._encode_pool.map(position.sample,seeds))
         attempts += sum(a for _,_,a in proposals)
@@ -73,7 +92,7 @@ def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None):
                 offset += Random(seed+idx*10007+673).choices(range(width),weights=weights,k=1)[0]
             env,h,_ = proposals[offset]
             worlds.append((env,h))
-    return worlds, dict(attempts=attempts, accepted=n*width, selected=n, sites=len(sites))
+    return worlds, dict(attempts=attempts, accepted=(n-start_idx)*width, selected=n-start_idx, sites=len(sites))
 
 
 def _legal_pair(position, first, other):
@@ -108,39 +127,93 @@ def _continuation(replies, cut, alternative):
 class PublicRun:
     """Keep the sampled starts and first outcomes private until the pick arrives."""
 
-    def __init__(self, events, seat, n, model, seed=51423, condition=True):
+    def __init__(self, events, seat, n, model, seed=51423, condition=True, base_run=None):
         self.position = PublicPosition.from_events(events, seat)
         self.n, self.model, self.seed = n, model, seed
         self.condition = condition
         self.worlds = None
         self.stats = {}
+        self.raw_stats = {}
+        self.diagnostics = None
+        self._base_n = 0
+        self._base_raw_stats = None
+        self._base_diagnostics = None
         self.completed = 0
         self.other = None
+        if (base_run is not None and base_run.n < n and base_run.seed == seed
+                and base_run.condition == condition and base_run.diagnostics and base_run.raw_stats):
+            self._base_n = self.completed = base_run.n
+            self._base_raw_stats = dict(base_run.raw_stats)
+            self._base_diagnostics = dict(base_run.diagnostics)
 
     def _progress(self, completed):
         self.completed = completed
 
-    def compute(self, first, other, cancelled):
-        self.completed = 0
-        self.other = other
-        position = self.position
-        if self.worlds is None:
-            self.worlds, self.diagnostics = sample_worlds(
-                position, self.n, self.seed, self.model, condition=self.condition, cancelled=cancelled)
-        options = [first, other] if other else [first]
-        # PuzzleBank supplies server-computed counts. _legal_pair strips caller metadata.
-        missing = [o for o in options if o["action_idx"] not in self.stats]
+    def _analyze(self, missing, cancelled, *, worlds=None, offset=0, expected_n=None, seed_stats=None, progress=None):
+        raw_out = {}
+        target_n = self.n if expected_n is None else expected_n
         stats = analyze_puzzle_options(
-            position.seat, position.board, missing, public_worlds=self.worlds,
-            policy_seed=self.seed + 92821, on_progress=self._progress,
+            self.position.seat, self.position.board, missing,
+            public_worlds=self.worlds if worlds is None else worlds,
+            policy_seed=self.seed + 92821, on_progress=progress,
+            world_offset=offset, seed_raw_stats=seed_stats, raw_stats_out=raw_out,
             cancel_check=cancelled, model=self.model)
-        if stats is None:
+        if stats is None or (cancelled and cancelled()):
             raise InterruptedError
         for item in missing:
             idx = item["action_idx"]
-            if idx not in stats or stats[idx]["truncated"] or set(stats[idx]["world_points"]) != set(range(self.n)):
+            if idx not in stats or stats[idx]["truncated"] or set(stats[idx]["world_points"]) != set(range(target_n)):
                 raise ValueError("部分公开局面未能完整结束")
         self.stats.update(stats)
+        self.raw_stats.update(raw_out)
+
+    def prewarm_option(self, option, cancelled):
+        if self.worlds is None or option["action_idx"] in self.stats or (cancelled and cancelled()):
+            return False
+        try:
+            self._analyze([option], cancelled)
+        except InterruptedError:
+            return False
+        return True
+
+    def compute(self, first, other, cancelled):
+        position = self.position
+        options = [first, other] if other else [first]
+        missing = [o for o in options if o["action_idx"] not in self.stats]
+        offset, seed_stats = 0, None
+        if (self.worlds is None and self._base_n and other and self._base_raw_stats
+                and all(o["action_idx"] in self._base_raw_stats for o in options)):
+            offset = self._base_n
+            seed_stats = {o["action_idx"]: self._base_raw_stats[o["action_idx"]] for o in options}
+        self.completed = offset if missing else self.n
+        self.other = other
+        if self.n == 500 and self.worlds is None and missing:
+            diagnostics = dict(self._base_diagnostics) if offset else None
+            running_raw = seed_stats
+            for batch_start in range(offset, self.n, 20):
+                batch_stop = min(self.n, batch_start + 20)
+                batch_worlds, batch_diag = sample_worlds(
+                    position, batch_stop, self.seed, self.model, condition=self.condition,
+                    cancelled=cancelled, start_idx=batch_start, chunk_size=20)
+                if diagnostics is None:
+                    diagnostics = dict(batch_diag)
+                else:
+                    for key in ("attempts", "accepted", "selected"):
+                        diagnostics[key] += batch_diag[key]
+                self._analyze(missing, cancelled, worlds=batch_worlds, offset=batch_start,
+                              expected_n=batch_stop, seed_stats=running_raw, progress=self._progress)
+                running_raw = {o["action_idx"]: self.raw_stats[o["action_idx"]] for o in missing}
+            self.diagnostics = diagnostics
+        else:
+            if self.worlds is None:
+                self.worlds, self.diagnostics = sample_worlds(
+                    position, self.n, self.seed, self.model, condition=self.condition,
+                    cancelled=cancelled, start_idx=offset)
+                if offset:
+                    for key in ("attempts", "accepted", "selected"):
+                        self.diagnostics[key] += self._base_diagnostics[key]
+            if missing:
+                self._analyze(missing, cancelled, offset=offset, seed_stats=seed_stats, progress=self._progress)
         rows = [self.stats[o["action_idx"]] for o in options]
         report = None
         if other:
@@ -152,9 +225,11 @@ class PublicRun:
                 if k not in ("world_points", "outcomes", "replies")} for row in rows}
         if other:
             data[str(other["action_idx"])]["comparison"] = report["comparison"]
-        if other or self.n == 500:
+        if self.n == 500:
             self.worlds = None
             self.stats.clear()
+            self.raw_stats.clear()
+            self._base_raw_stats = None
         return dict(data=data, report=report, n=self.n)
 
 

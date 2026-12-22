@@ -180,21 +180,21 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.4.1 and userscript 4.0 share the Satori model", () => {
+test("dojo 4.4.2 and userscript 4.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.4.1 · " + MODEL));
+  assert.ok(page.includes("魂天道场 v4.4.2 · " + MODEL));
   assert.match(plugin, /@version\s+4\.0\s*$/m);
   assert.ok(plugin.includes("const VERSION = '4.0'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.4.1"));
+  assert.ok(assets.includes("js/table.js?v=4.4.2"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.4.1", file);
+    assert.equal(query, "v=4.4.2", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -865,7 +865,7 @@ for (const [choice, other] of [["A", 28], ["D", 28], ["tie", 28], ["free", 0]]) 
     ui.triggerDeepRollout();
     await flush();
     assert.deepEqual(calls.filter(([url])=>url.endsWith("public_rollout")).at(-1)[1],
-      copy({puzzle_id:"paired-eight",n:500,other_idx:other}));
+      copy({puzzle_id:"paired-eight",n:500,other_idx:other,base_job_id:"run80"}));
     assert.equal(run("pzData.n_rollouts"),500);
     assert.deepEqual(Object.keys(run("pzData.analysis")).sort(),keys);
     ui.stopRollout();

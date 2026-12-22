@@ -151,13 +151,16 @@ async function rolloutPost(path, body) {
   return data.job_id;
 }
 
-function stopRollout() {
+function stopRollout(preserveBase = false) {
   const job = rollout;
   if (!job) return;
   rollout = null;
   // The start may still be in flight. Cancel its own ID even after navigation.
   const cancel = job_id => rolloutPost("cancel_analysis", {job_id});
-  (job.job_id ? cancel(job.job_id) : job.id.then(cancel)).catch(() => {});
+  const keepBase = preserveBase && job.done && job.n === 80 && job.job_id && job.job_id === job.target._base80JobId;
+  if (!keepBase) {
+    (job.job_id ? cancel(job.job_id) : job.id.then(cancel)).catch(() => {});
+  }
   job.target.analysis_status = job.target.analysis ? "ready" : "cancelled";
   if (job.target.live) {
     job.target.analysis_total = null;
@@ -176,12 +179,15 @@ function startRollout(n = 80) {
   if (libraryOpen || !pzData || activeTab !== "puzzle" || !pzData.puzzle_id) return;
   const other_idx = pzRevealed ? pickedAlternative() : undefined;
   if (n === 80 && (rollout || (pzRevealed && pzData.analysis?.[other_idx ?? pzData.ranked[0].action_idx]))) return;
-  stopRollout();
+  stopRollout(n === 500);
   launchRollout(pzData, n, other_idx);
 }
 
 function launchRollout(target, n, other_idx) {
-  const id = rolloutPost("public_rollout", {puzzle_id: target.puzzle_id, n, other_idx: n === 500 ? other_idx : undefined});
+  const id = rolloutPost("public_rollout", {
+    puzzle_id: target.puzzle_id, n, other_idx: n === 500 ? other_idx : undefined,
+    base_job_id: n === 500 ? target._base80JobId : undefined,
+  });
   rollout = {target, id, n, other_idx};
   watchRollout(rollout);
 }
@@ -201,9 +207,10 @@ async function watchRollout(job) {
     if (target.live) drawLiveCard();
     else if (pzRevealed) renderPuzzleAnswer();
   };
+  job.done = false;
   target.analysis_status = "computing";
   target.analysis_total = job.n;
-  target.analysis_completed = 0;
+  target.analysis_completed = job.n === 500 && target.n_rollouts === 80 && target._base80JobId ? 80 : 0;
   try {
     const job_id = await job.id;
     if (!current()) return;
@@ -228,6 +235,8 @@ async function watchRollout(job) {
         continue;
       }
       if (data.status !== "ready") throw new Error(data.detail || "模拟已失效");
+      job.done = true;
+      if (data.n === 80) target._base80JobId = job_id;
       target.analysis = data.data;
       target.n_rollouts = data.n;
       target.analysis_status = "ready";

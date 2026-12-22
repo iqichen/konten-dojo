@@ -3,6 +3,7 @@ import random
 import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -52,6 +53,8 @@ class Job:
     options: list
     other: Optional[dict] = None
     stop: threading.Event = field(default_factory=threading.Event)
+    prewarm_stop: threading.Event = field(default_factory=threading.Event)
+    prewarm_done: bool = False
     status: str = "computing"
     result: dict = field(default_factory=dict)
 
@@ -93,6 +96,7 @@ class PuzzleBank:
         self._prefetch_target: Optional[PrefetchKey] = None
         self._next_ready = None
         self._job_metas: Dict[str, dict] = {}
+        self._recent_seeds = deque(maxlen=60)
 
     def start_worker(self):
         with self._worker_cv:
@@ -121,20 +125,30 @@ class PuzzleBank:
                        for o in meta["all_legal"]]
             return public_history(meta["kyoku_events"], seat), seat, actions
 
-    def start_analysis(self, events, seat, options, n, other_idx=None):
+    def start_analysis(self, events, seat, options, n, other_idx=None, base_job_id=None):
         if n not in (80, 500) or (n == 80 and other_idx is not None):
             raise ValueError("仅支持80盘模拟和500盘模拟，80盘模拟从首选开始")
         self.start_worker()
-        job = Job(PublicRun(events, seat, n, self.model), options)
         job_id = uuid.uuid4().hex
         with self._worker_cv:
+            base = self._jobs.get(base_job_id) if n == 500 and base_job_id else None
+            base_run = None
+            if (base and base.status == "ready" and base.run.n == 80 and base.run.raw_stats
+                    and base.run.position.seat == seat and base.run.position.events == events):
+                base_run = base.run
+            job = Job(PublicRun(events, seat, n, self.model, base_run=base_run), options)
             if other_idx is not None:
                 self._select(job, other_idx)
             if len(self._jobs) >= self.ANALYSIS_CACHE_LIMIT:
-                old = next((k for k, v in self._jobs.items() if v.status != "computing"), None)
+                old = next((k for k, v in self._jobs.items()
+                            if k != base_job_id and v.status != "computing"), None)
                 if old is None:
                     raise ValueError("模拟任务已满")
+                self._jobs[old].prewarm_stop.set()
                 del self._jobs[old]
+            for prior in self._jobs.values():
+                if prior.status == "ready" and prior.other is None:
+                    prior.prewarm_stop.set()
             self._jobs[job_id] = job
             self._worker_cv.notify_all()
         return {"job_id": job_id}
@@ -155,6 +169,8 @@ class PuzzleBank:
             if job.run.n != 80:
                 raise ValueError("500盘模拟不可追加动作")
             self._select(job, idx)
+            if idx != job.options[1]["action_idx"]:
+                job.prewarm_stop.set()
             self._worker_cv.notify_all()
         return {"job_id": job_id}
 
@@ -172,7 +188,7 @@ class PuzzleBank:
                 return {"job_id": job_id, "status": "not_found"}
             if job.status == "computing":
                 # When a pick arrives mid-batch, count only worlds finished for both moves.
-                completed = job.run.completed if job.run.other is job.other else 0
+                completed = job.run.completed if job.run.n == 500 or job.run.other is job.other else 0
                 return dict(job_id=job_id, status=job.status, completed=completed, n=job.run.n)
             return dict(job.result, job_id=job_id, status=job.status)
 
@@ -193,14 +209,21 @@ class PuzzleBank:
     def _pending(self):
         return next((j for j in self._jobs.values() if j.status == "computing"), None)
 
+    def _pending_prewarm(self):
+        return next((j for j in self._jobs.values()
+                     if j.status == "ready" and j.run.n == 80 and j.other is None
+                     and not j.prewarm_done and not j.stop.is_set() and not j.prewarm_stop.is_set()
+                     and len(j.options) > 1 and j.options[1]["action_idx"] not in j.run.stats), None)
+
     def _worker_loop(self):
         while True:
             with self._worker_cv:
                 self._worker_cv.wait_for(lambda: not self._pause_bg and (
-                    self._pending() or (self._prefetch_target and not self._next_ready)))
+                    self._pending() or self._pending_prewarm() or (self._prefetch_target and not self._next_ready)))
                 job = self._pending()
+                prewarm_job = None if job else self._pending_prewarm()
                 key = self._prefetch_target
-                self._prefetch_active = job is None
+                self._prefetch_active = job is None and prewarm_job is None
             if job:
                 try:
                     # A pick may arrive during the first batch. Check again at publication.
@@ -210,12 +233,29 @@ class PuzzleBank:
                         job.result = result
                         if job.other is other:
                             job.status = "ready"
+                        self._worker_cv.notify_all()
                 except InterruptedError:
                     continue
                 except Exception as exc:
                     with self._worker_cv:
                         job.result = {"detail": str(exc)}
                         job.status = "error"
+                        self._worker_cv.notify_all()
+                continue
+
+            if prewarm_job:
+                def prewarm_cancelled():
+                    return (prewarm_job.stop.is_set() or prewarm_job.prewarm_stop.is_set()
+                            or bool(self._pause_bg))
+
+                try:
+                    prewarm_job.run.prewarm_option(prewarm_job.options[1], prewarm_cancelled)
+                except Exception:
+                    # Speculative work must never invalidate a published result.
+                    pass
+                with self._worker_cv:
+                    prewarm_job.prewarm_done = True
+                    self._worker_cv.notify_all()
                 continue
 
             def cancelled():
@@ -612,6 +652,19 @@ class PuzzleBank:
 
         return collected
 
+    @staticmethod
+    def _snap_seed(item: dict) -> Optional[int]:
+        replay = item.get("replay")
+        return replay.get("seed") if isinstance(replay, dict) else None
+
+    def _purge_seed(self, seed: Optional[int]):
+        if seed is None:
+            return
+        if hasattr(self, "_recent_seeds"):
+            self._recent_seeds.append(seed)
+        for items in self.pool.values():
+            items[:] = [x for x in items if self._snap_seed(x) != seed]
+
     def _pop_matching(
         self,
         stage: str,
@@ -623,7 +676,11 @@ class PuzzleBank:
     ) -> Optional[dict]:
         cands = []
         pool = self.pool[self.SHARED_BUCKETS.get(stage, stage)]
+        recent = set(getattr(self, "_recent_seeds", ()))
         for i, item in enumerate(pool):
+            item_seed = self._snap_seed(item)
+            if item_seed is not None and item_seed in recent and not relax_window:
+                continue
             if relax_window:
                 # Calls and riichi may have fewer than four legal choices.
                 min_size = 2 if stage in ("call", "riichi") else (num_choices or 4)
@@ -644,7 +701,9 @@ class PuzzleBank:
             return None
         cands.sort()
         if level == "gold" and stage != "shape_value":
-            return pool.pop(cands[0][-1])
+            picked = pool.pop(cands[0][-1])
+            self._purge_seed(self._snap_seed(picked))
+            return picked
 
         def preference(entry):
             item = pool[entry[-1]]
@@ -652,7 +711,9 @@ class PuzzleBank:
             return lesson_rank(level, display_stage, num_choices, item["board"], item["valid_cands"])
 
         chosen = max(cands[:SAMPLE_SIZE], key=preference)
-        return pool.pop(chosen[-1])
+        picked = pool.pop(chosen[-1])
+        self._purge_seed(self._snap_seed(picked))
+        return picked
 
     def _expand_riichi_candidates(
         self,
@@ -950,11 +1011,23 @@ class PuzzleBank:
             )
             if collected:
                 with self.lock:
+                    recent = set(self._recent_seeds)
                     for tags, snap in collected:
+                        snap_seed = self._snap_seed(snap)
+                        if snap_seed is not None and snap_seed in recent:
+                            continue
                         for t in tags:
-                            if len(self.pool[t]) >= self.POOL_CAP:
-                                self.pool[t].pop(0)
-                            self.pool[t].append(snap)
+                            bucket_pool = self.pool[t]
+                            if snap_seed is not None:
+                                dup_idx = next((i for i, x in enumerate(bucket_pool)
+                                                if self._snap_seed(x) == snap_seed), None)
+                                if dup_idx is not None:
+                                    if random.random() < 0.5:
+                                        bucket_pool[dup_idx] = snap
+                                    continue
+                            if len(bucket_pool) >= self.POOL_CAP:
+                                bucket_pool.pop(0)
+                            bucket_pool.append(snap)
             if cancel_check is not None and cancel_check():
                 return None
 

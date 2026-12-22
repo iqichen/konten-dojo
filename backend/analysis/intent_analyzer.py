@@ -410,6 +410,13 @@ def _next_discard(events, seat):
     return None
 
 
+def _copy_raw_stats(st):
+    return dict(st, win_pts_list=list(st["win_pts_list"]),
+                world_winsor_deltas=dict(st["world_winsor_deltas"]),
+                outcomes=dict(st["outcomes"]), replies=dict(st["replies"]),
+                yaku_cnt=Counter(st["yaku_cnt"]))
+
+
 def analyze_puzzle_options(
     pov_seat: int,
     board: dict,
@@ -421,6 +428,9 @@ def analyze_puzzle_options(
     on_progress: Optional[Callable[[int], None]] = None,
     on_partial: Optional[Callable[[Dict[int, Dict[str, Any]], int, int], None]] = None,
     model=None,
+    world_offset: int = 0,
+    seed_raw_stats: Optional[Dict[int, dict]] = None,
+    raw_stats_out: Optional[Dict[int, dict]] = None,
 ) -> Optional[Dict[int, Dict[str, Any]]]:
     """Compare every option on the same reconstructed public worlds.
 
@@ -456,6 +466,9 @@ def analyze_puzzle_options(
     stats: Dict[int, dict] = {}
     for opt in ranked_options:
         aidx = opt["action_idx"]
+        if seed_raw_stats is not None and aidx in seed_raw_stats:
+            stats[aidx] = _copy_raw_stats(seed_raw_stats[aidx])
+            continue
         world_winsor_deltas: Dict[int, float] = {}
         stats[aidx] = {
             "n": 0,
@@ -477,10 +490,8 @@ def analyze_puzzle_options(
         chunk_ranges = [(s, min(n_rollouts, s + size)) for s in range(0, n_rollouts, size)]
     elif on_progress is None and on_partial is None:
         chunk_ranges = [(0, n_rollouts)]
-    elif n_rollouts > 120:
-        chunk_ranges = [(s, min(n_rollouts, s + 100)) for s in range(0, n_rollouts, 100)]
-    elif n_rollouts > 24:
-        chunk_ranges = [(0, 20), (20, n_rollouts)]
+    elif n_rollouts > 20:
+        chunk_ranges = [(s, min(n_rollouts, s + 20)) for s in range(0, n_rollouts, 20)]
     else:
         chunk_ranges = [(0, n_rollouts)]
 
@@ -490,6 +501,7 @@ def analyze_puzzle_options(
             return None
 
         def _build_world_games(r: int):
+            world_id = world_offset + r
             source, world_events = public_worlds[r]
             det_env = source.clone()
             world_ev_strs = _serialize_events_by_seat(world_events)
@@ -526,8 +538,8 @@ def analyze_puzzle_options(
                         "tsumogiri": (g_states[pov_seat].last_self_tsumo() == rpai),
                     }
                 out_g.append({
-                    "world": r,
-                    "rngs": [random.Random(policy_seed + r * 7919 + p) for p in range(4)],
+                    "world": world_id,
+                    "rngs": [random.Random(policy_seed + world_id * 7919 + p) for p in range(4)],
                     "opt_idx": opt["action_idx"],
                     "env": g_env,
                     "obs_map": obs_map,
@@ -720,11 +732,13 @@ def analyze_puzzle_options(
                 stats[g["opt_idx"]]["truncated"] += 1
 
         if on_progress is not None:
-            on_progress(end_r)
+            on_progress(world_offset + end_r)
         if on_partial is not None and end_r < n_rollouts:
             on_partial(_summarize_rollout_stats(ranked_options, stats, static_info, is_oya,
-                                                model_tag=model_tag), end_r, n_rollouts)
+                                                model_tag=model_tag), world_offset + end_r, world_offset + n_rollouts)
 
+    if raw_stats_out is not None:
+        raw_stats_out.update({idx: _copy_raw_stats(st) for idx, st in stats.items()})
     # 4) Format clean outlier-resistant results per option
     return _summarize_rollout_stats(ranked_options, stats, static_info, is_oya, model_tag=model_tag)
 

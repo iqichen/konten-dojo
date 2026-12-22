@@ -163,6 +163,21 @@ class LessonSelection(unittest.TestCase):
             self.assertEqual(len(self.bank.pool["all"]), 1)
             self.assertEqual(len(self.bank.pool["efficiency"]), 1)
 
+    def test_pop_purges_same_kyoku_seed_across_buckets(self):
+        s1a = dict(snapshot(.4), turn=6, replay={"seed": 111})
+        s1b = dict(snapshot(.4), turn=7, replay={"seed": 111})
+        s2 = dict(snapshot(.4), turn=8, replay={"seed": 222})
+        self.bank.pool["all"] = [s1a, s1b, s2]
+        self.bank.pool["efficiency"] = [s1b, s2]
+        first = self.bank._pop_matching("all", 4, target_turn=6, level="gold")
+        self.assertEqual(first["replay"]["seed"], 111)
+        # Same kyoku seed must be purged from every bucket and blocked from re-serving.
+        self.assertEqual([x["replay"]["seed"] for x in self.bank.pool["all"]], [222])
+        self.assertEqual([x["replay"]["seed"] for x in self.bank.pool["efficiency"]], [222])
+        self.bank.pool["all"].append(dict(snapshot(.4), turn=6, replay={"seed": 111}))
+        second = self.bank._pop_matching("all", 4, target_turn=6, level="gold")
+        self.assertEqual(second["replay"]["seed"], 222)
+
     def test_foreground_miss_pauses_prefetch_until_success_or_failure(self):
         def build(stage, choices, level):
             self.assertGreater(self.bank._pause_bg, 0)
