@@ -20,6 +20,7 @@ class RouteTests(unittest.TestCase):
         result = explain_discard(board, a, b)
         exp = result["explanation"]
         self.assertEqual(exp["topic"], "做役路线")
+        self.assertEqual(exp["theme"], "打点做役")
         self.assertIn(yaku, exp["tip"]["lead"])
         proof = exp["plan"]["yaku_route"]
         self.assertEqual(proof["name"], yaku)
@@ -84,7 +85,7 @@ class RouteTests(unittest.TestCase):
         b["riichi_declared"][2] = True
         b["discards"][2] = [dict(pai="6s")]
         exp = explain_discard(b, "6s", "2s")["explanation"]
-        self.assertIn("对家", exp["tip"]["follow"])
+        self.assertIn("现物六索能防对家", exp["tip"]["lead"])
         self.assertNotIn("yaku_route", exp["plan"])
 
     def test_score_changes_actual_ron_condition(self):

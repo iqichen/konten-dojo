@@ -254,14 +254,14 @@ def _compare(board, first, other):
             lead, follow = lines
     else:
         if closed and not calls and sum(n == 2 for n in Counter(map(mjai_to_deaka, hand)).values()) >= 4:
-            passing = "过了能保住门清，还能往七对子做。"
+            passing = "不鸣牌保留门清，可继续做七对子。"
         elif closed:
             enough = (board.get("scores") or [0])[0] >= 1000 and (board.get("live_left") or 0) >= 8
-            passing = "过了能保留门清，给立直留机会。" if enough else "过了能保留门清，牌形也还能改。"
+            passing = "不鸣牌保留门清，仍可争取立直。" if enough else "不鸣牌保留门清，仍可改良牌形。"
         elif kind == "pon" and sum(mjai_to_deaka(t) == mjai_to_deaka(pai) for t in hand) == 2:
             passing = f"不鸣牌可将这对{TILE_CN[mjai_to_deaka(pai)]}留作雀头。"
         else:
-            passing = "过了不用马上出牌，手里的牌还能重新组合。"
+            passing = "不鸣牌可保留手牌，等待改良。"
         lines[1-i] = passing
         lead, follow = lines
         if kind == "daiminkan":

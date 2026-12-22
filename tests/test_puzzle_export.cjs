@@ -517,6 +517,8 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   run("activeTab='play'; busy=false");
   const [other,pick] = example.satori_options;
   const bad = {puzzle_id:"live:one",grade:"mid",pick,other,text:"选择",topic:"牌效",defensive_ok:true};
+  bad.theme = "防守避铳";
+  bad.points = [{label:"代价",tone:"warn",text:"退到三向听"}];
   const requests = [];
   let resolveStart, resolvePoll;
   const reply = data => ({ok:true,json:async()=>data});
@@ -529,6 +531,7 @@ test("live decisions share the puzzle card and cancel pending starts and late po
     return new Promise(resolve=>resolveStart=resolve);
   };
   ui.renderPlayCoach(bad);
+  assert.match(box.innerHTML,/pz-ai-theme">· 防守避铳[^]*pz-ai-tag warn">代价<\/span><span>退到三向听/);
   assert.equal(requests.length,0);
   assert.equal(box.innerHTML.match(/pz-score-row/g).length,2);
   assert.match(box.innerHTML,/防守合理[^]*pz-legend[^]*>模拟<[^]*playDeepBtn[^]*500盘[^]*pz-radar[^]*AI解析/);
@@ -567,7 +570,34 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   assert.doesNotMatch(box.innerHTML,/playDeepBtn|>500盘</);
 });
 
-test("pressure renders the expert tip without a diagram or redundant table recap", async () => {
+test("structured lessons keep the recommendation, costs and risks in order", async () => {
+  const {ui,run} = session();
+  await ui.applyImportedJson(fixture("riichi-pressure"));
+  const data = run("pzRevealed = true; pzData");
+  for (const [theme,lead,facts] of [
+    ["防守避铳","现物七索能防对家立直，西尚未确认安全。",[
+      ["代价","切七索退到三向听，切西可留两向听"],
+      ["风险","预计即铳率：切七索约 0.4%，切西约 3.7%"]]],
+    ["迂回兜牌","面对上家副露，切五筒在保一向听的同时更稳。",[
+      ["代价","同为一向听，切四万多 4 枚进张"],
+      ["风险","预计即铳率：切五筒约 0.5%，切四万约 10.0%"]]],
+    ["攻守对攻","切九索维持一向听，切一万退到两向听。",[
+      ["风险","一万是对家的现物，切九索尚未确认安全"],
+      ["风险","预计即铳率：切九索约 10.7%，切一万约 1.4%"]]],
+    ["牌效推进","切六万后，三筒、六筒都能配成雀头。",[["牌效","进听后平均等 6 枚"]]],
+  ]) {
+    const points = facts.map(([label,text]) => ({label,text,tone:label === "牌效" ? "" : "warn"}));
+    const explanation = {theme,points,tip:{lead,follow:"保留门清，争取立直。"},diagram:null};
+    const html = ui.puzzleDiffCard(data,data.ranked[1],[],{explanation});
+    assert.ok(html.includes(`data-topic="AI解析">AI解析<span class="pz-ai-theme">· ${theme}</span>`));
+    assert.ok(html.includes(`class="pz-ai-lead">${lead}</div>`));
+    assert.deepEqual([...html.matchAll(/<li class="has-tag"><span class="pz-ai-tag( warn)?">([^<]+)<\/span><span>([^<]+)<\/span><\/li>/g)]
+      .map(([,tone,label,text]) => ({tone:(tone || "").trim(),label,text})), points);
+    assert.doesNotMatch(html,/保留门清|pz-hand-diagram/);
+  }
+});
+
+test("legacy pressure renders the expert tip without a diagram or redundant table recap", async () => {
   const {ui,run} = session();
   await ui.applyImportedJson(fixture("riichi-pressure"));
   const data = run("pzRevealed = true; pzData");

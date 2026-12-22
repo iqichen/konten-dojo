@@ -28,6 +28,8 @@ class PlacingTipTests(unittest.TestCase):
             self.assertEqual(exp["topic"], "南四顺位")
             self.assertIsNone(exp["diagram"])
             self.assertEqual(exp["tip"], tip)
+            self.assertEqual(exp["theme"], "顺位决策")
+            self.assertEqual(exp["points"], [dict(label="点况", text=tip["follow"].rstrip("。"), tone="")])
             self.assertTrue(all(t.endswith("。") for t in tip.values()))
             self.assertNotRegex("".join(tip.values()), "终局|第一|第[二三四]|胜率|必胜|逆转|Satori")
         return tip

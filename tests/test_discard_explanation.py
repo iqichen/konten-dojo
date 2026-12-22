@@ -43,6 +43,10 @@ class ExplanationTests(unittest.TestCase):
                               for o in options]
                 for pick in legal:
                     note = live_feedback(events, seat, 4, legal, pick, candidates)
+                    self.assertEqual(note["theme"], exp["theme"])
+                    self.assertEqual(note["points"], exp["points"])
+                    self.assertLessEqual(len(exp["points"]), 2)
+                    self.assertEqual("；".join(p["text"] for p in exp["points"]), note["plan"].rstrip("。"))
                     self.assertEqual(note["topic"], exp["topic"])
                     self.assertEqual(note["text"], exp["tip"]["lead"])
                     self.assertEqual(note["plan"], exp["tip"]["follow"])
@@ -86,6 +90,7 @@ class ExplanationTests(unittest.TestCase):
 
     def test_declare_or_dama_same_discard(self):
         r = explain_discard(board(), "3s", "3s", ai_reach=True)
+        self.assertEqual(r["explanation"]["theme"], "听口立直")
         self.assertEqual(r["explanation"]["reason"], "riichi")
         self.assertIn("无役", r["explanation"]["summary"])
         self.assertNotIn("ai", r["explanation"]["dama"])

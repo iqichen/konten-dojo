@@ -1109,12 +1109,17 @@
   font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
   color: #5cd4a3; margin-bottom: 4px;
 }
+.pz-ai-theme { margin-left: 5px; font-weight: 500; color: #9ec4b5; }
 .pz-ai-lead { font-size: 13px; font-weight: 600; color: #eef9f4; line-height: 1.45; }
 .pz-ai-list {
   margin: 4px 0 0; padding: 0; list-style: none;
   font-size: 12px; color: #a9c9bc; line-height: 1.5;
 }
 .pz-ai-list li { position: relative; padding-left: 11px; }
+.pz-ai-list li.has-tag { display: flex; align-items: baseline; padding-left: 0; }
+.pz-ai-list li.has-tag::before { display: none; }
+.pz-ai-tag { width: 2em; color: #7ea89a; font-weight: 600; flex: 0 0 auto; margin-right: 7px; }
+.pz-ai-tag.warn { color: #e6b566; }
 .pz-ai-list li::before {
   content: ""; position: absolute; left: 0; top: 7px;
   width: 4px; height: 4px; border-radius: 50%; background: #48b88a;

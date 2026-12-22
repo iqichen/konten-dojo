@@ -117,12 +117,14 @@ def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=Fa
     result = None
     if not declared and observation is not None and observation.player_id == seat:
         result = _win_comparison(observation, legal, chosen, mine, compare)
+    theme, points = "", []
     defensive_ok = False
     if {first["mjai_type"], other["mjai_type"]} <= _CUTS:
         exp = _cut(view, first, other, (best, compare if agreed else mine))
         if not exp:
             return None
         result = exp["topic"], exp["tip"]["lead"], exp["tip"]["follow"], exp["diagram"]
+        theme, points = exp.get("theme", ""), exp.get("points", [])
         defense = exp["public"]["defense"]
         defensive_ok = (not agreed and pick["mjai_type"] == "dahai"
                         and defense["threats"] == defense["user_safe"] != defense["ai_safe"])
@@ -153,6 +155,6 @@ def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=Fa
                     grade=grade_q(best["q"], candidate["q"])[1],
                     defensive_ok=move is pick and defensive_ok)
     return dict(turn=turn, topic=topic, grade=grade, agreed=agreed, pick=pick, other=alt,
-                defensive_ok=defensive_ok, text=line, plan=plan,
+                defensive_ok=defensive_ok, text=line, plan=plan, theme=theme, points=points,
                 diagram=diagram, dora=view["dora_tiles"])
 

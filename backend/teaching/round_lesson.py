@@ -81,7 +81,7 @@ def _call(view, moment):
     route = result["diagram"]["rows"][int(passed)]["note"]
     if passed and moment.agreed and route in ("没有更接近听牌", "反而离听牌更远"):
         return None
-    action = {"none": "你过了", "chi": "你选吃", "pon": "你选碰"}[moment.pick["mjai_type"]]
+    action = {"none": "你选跳过", "chi": "你选吃", "pon": "你选碰"}[moment.pick["mjai_type"]]
     source = _SEATS[view["last_actor"]]
     tip = result["tip"]
     line = tip["lead"] + tip["follow"]

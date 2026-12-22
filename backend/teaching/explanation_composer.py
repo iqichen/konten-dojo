@@ -1,0 +1,129 @@
+"""Rank decision-time evidence once for puzzles, live feedback and settlement."""
+from backend.ai.satori_engine import TILE_CN
+from backend.analysis.pressure_read import distance, pressure_read
+from backend.analysis.yaku_routes import yaku_route
+from backend.teaching.decision_tip import attribution, hand_direction, shape_detail
+from backend.teaching.hand_diagram import hand_diagram
+from backend.teaching.listening_tip import listening_tip, ready_or_wait
+from backend.teaching.placing_tip import placing_tip
+
+
+def _card(topic, theme, lead, diagram, *facts):
+    head, _, rest = lead.partition("。")
+    points = []
+    for label, text in (("听口", rest), *facts):
+        text = text.rstrip("。").replace("。", "，")
+        if text and text != head and all(p["text"] != text for p in points):
+            points.append(dict(label=label, text=text, tone="warn" if label in ("代价", "风险") else ""))
+        if len(points) == 2:
+            break
+    follow = "；".join(p["text"] for p in points)
+    tip = dict(lead=head + "。", follow=follow + "。" if follow else "")
+    return dict(topic=topic, theme=theme, tip=tip, points=points, diagram=diagram)
+
+
+def _listening(view, c, exp, ar, ur, risk):
+    tip = ready_or_wait(c, exp, ar, ur)
+    lines = listening_tip(view, c, exp, ar, ur)
+    if lines:
+        lead, follow = lines
+        if c["user_furiten"] and not c["ai_furiten"] and min(c["ai_ukeire"], c["user_ukeire"]):
+            lead, follow = follow.removeprefix("改"), lead
+    elif tip:
+        lead, follow = tip["lead"], tip["follow"]
+    elif exp["reason"] in ("furiten", "exhausted", "yaku"):
+        lead, follow = exp["summary"], ""
+    else:
+        a, b = TILE_CN[c["ai_pai"]], TILE_CN[c["user_pai"]]
+        lead = f"切{a}有 {c['ai_ukeire']} 枚待牌未见，切{b}有 {c['user_ukeire']} 枚。"
+        follow = exp["public"]["dora"]["summary"]
+    label = "防守" if "现物" in follow else "打点" if "宝牌" in follow or "点" in follow else "听口"
+    return _card("立直抉择" if ar != ur else "听口取舍", "听口立直", lead,
+                 hand_diagram(view, c, exp, ar, ur), (label, follow), risk)
+
+
+def compose(view, c, ar, ur, evidence):
+    exp = c["explanation"]
+    placing = placing_tip(view, c, exp, ar, ur)
+    if placing:
+        return _card("南四顺位", "顺位决策", placing["lead"], None, ("点况", placing["follow"]))
+
+    a, b = TILE_CN[c["ai_pai"]], TILE_CN[c["user_pai"]]
+    sa, sb = c["ai_shanten"], c["user_shanten"]
+    delta = c["ai_ukeire"] - c["user_ukeire"]
+    da, db = distance(sa), distance(sb)
+    p = pressure_read(view, c, evidence)
+    defend = bool(p["cover"]) or p["safer"]
+    risk = ("风险", p["estimate"] if a != b else "")
+    if min(sa, sb) == 0 and not (sa > sb and defend):
+        return _listening(view, c, exp, ar, ur, risk)
+
+    speed = ""
+    if sa > sb:
+        speed = f"切{a}退到{da}，切{b}可{'直接听牌' if not sb else '留' + db}"
+    elif sa < sb:
+        speed = f"切{a}维持{da}，切{b}退到{db}"
+    elif delta:
+        speed = f"同为{da}，切{a if delta > 0 else b}多 {abs(delta)} 枚进张"
+    efficiency = ("代价" if sa > sb or (sa == sb and delta < 0) else "牌效", speed)
+    dora = exp["public"]["dora"]
+    bonus = dora["summary"]
+    if defend and sa >= sb and a != b:
+        if p["cover"]:
+            lead = f"现物{a}能防{p['cover']}"
+            if sa == sb:
+                lead += f"，且保住{da}"
+            if p["exposed"]:
+                lead += f"，仍须防{p['exposed']}"
+            elif sa > sb:
+                lead += f"，{b}尚未确认安全"
+        else:
+            facing = f"面对{p['target']}，" if p["target"] else ""
+            lead = facing + (f"切{a}在保{da}的同时更稳" if sa == sb else f"切{a}优先避铳")
+        pairs = "两手都保留七对子路线" if exp["plan"]["pairs"] else ""
+        return _card("押退判断", "防守避铳" if sa > sb else "迂回兜牌", lead, None,
+                     efficiency, risk, ("打点", bonus), ("牌形", pairs))
+
+    route = None if bonus else yaku_route(view, c)
+    kind, direction, structure = hand_direction(view, c)
+    other = hand_direction(view, dict(ai_pai=c["user_pai"], user_pai=c["ai_pai"]))[1] if kind else ""
+    value = ""
+    if bonus and dora["ai_lost"] < dora["user_lost"]:
+        value = bonus
+    elif route and route["keep"] == c["ai_pai"]:
+        value = route["tip"]["lead"]
+    elif kind and direction != other:
+        value = f"切{a}后，{direction}"
+
+    warning = ""
+    if p["alternative"]:
+        warning = f"{b}是{p['alternative']}的现物，切{a}尚未确认安全"
+    if warning or (p["riskier"] and p["exposed"]):
+        attack = speed if sa < sb or (sa == sb and delta > 0) else value
+        if attack:
+            return _card("押退判断", "攻守对攻", attack, None, ("风险", warning), risk,
+                         ("打点", value), efficiency)
+
+    if route:
+        exp["plan"]["yaku_route"] = {k: v for k, v in route.items() if k not in ("diagram", "tip")}
+        return _card("做役路线", "打点做役", route["tip"]["lead"], route["diagram"],
+                     efficiency, ("风险", warning), risk, ("牌形", route["tip"]["follow"]))
+
+    diagram = hand_diagram(view, c, exp, ar, ur) if structure or bonus else None
+    topic = "手牌路线" if structure or bonus else "牌效何切"
+    shape = shape_detail(view, c, exp, diagram)
+    if bonus or value:
+        lead = shape if bonus and "宝牌" in shape else bonus or value
+        return _card(topic, "打点做役", lead, diagram, efficiency, ("风险", warning), risk, ("牌形", shape))
+
+    tc = c["tenpai_compare"]
+    waits = ""
+    if tc and min(c["ai_ukeire"], c["user_ukeire"]) and tc["ai_avg_waits"] != tc["user_avg_waits"]:
+        waits = f"进听后切{a}平均等{tc['ai_avg_waits']:g}枚，切{b}等{tc['user_avg_waits']:g}枚"
+    model = attribution(c, p["gains"])
+    lead = (speed if sa != sb else "") or shape or speed or waits or model
+    theme = "牌效推进" if lead else ""
+    if not lead:
+        lead = "两手进张枚数相同，单看牌效难以解释首选"
+    return _card(topic, theme, lead, diagram, efficiency, ("风险", warning), risk, ("牌形", shape),
+                 ("听口", waits), ("牌形", model), ("打点", direction))

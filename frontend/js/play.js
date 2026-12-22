@@ -127,7 +127,7 @@ function drawLiveCard() {
   if (!liveCard) return;
   const d = liveCard;
   const lesson = d.grade === "ok" ? null : {
-    topic:d.topic, tip:{lead:d.text, follow:d.plan}, diagram:d.diagram,
+    topic:d.topic, theme:d.theme, points:d.points, tip:{lead:d.text, follow:d.plan}, diagram:d.diagram,
   };
   document.getElementById("playCoach").innerHTML =
     puzzleDiffCard(d, d.pick, d.dora || [], {explanation:lesson});

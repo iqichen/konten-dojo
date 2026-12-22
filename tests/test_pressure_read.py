@@ -30,15 +30,19 @@ def same_finish():
 
 
 class ReadTests(unittest.TestCase):
-    @patch("backend.teaching.discard_explanation.hand_diagram", side_effect=AssertionError)
+    @patch("backend.teaching.explanation_composer.hand_diagram", side_effect=AssertionError)
     def test_last_terminal_is_not_genbutsu_by_count(self, diagram):
         for a, b in [("1m", "9s"), ("9s", "1m")]:
             e = explain_discard(last_nine(), a, b)["explanation"]
             self.assertEqual(e["topic"], "押退判断")
             self.assertIsNone(e["diagram"])
-            self.assertIn("退到两向听", e["tip"]["lead"])
-            self.assertIn("一万能防对家", e["tip"]["follow"])
-            self.assertIn("九索还没确认安全", e["tip"]["follow"])
+            fold = a == "1m"
+            self.assertEqual(e["theme"], "防守避铳" if fold else "攻守对攻")
+            self.assertIn("退到两向听", e["tip"]["follow" if fold else "lead"])
+            self.assertEqual(e["points"][0]["label"], "代价" if fold else "风险")
+            safety = e["tip"]["lead" if fold else "follow"]
+            self.assertIn("现物一万能防对家" if fold else "一万是对家的现物", safety)
+            self.assertIn("九索尚未确认安全", safety)
             self.assertNotRegex(str(e["tip"]), "断幺|一发|庄家")
 
     def test_post_declaration_discard_changes_coverage(self):
@@ -53,7 +57,7 @@ class ReadTests(unittest.TestCase):
                     ["E 9p 2s", "S C 3s 2m", "W 1p", "E N F"], 1, "4m")
         before = explain_discard(b, "2m", "9s")["explanation"]["tip"]
         self.assertIn("两向听", before["lead"])
-        self.assertIn("枚进张", before["lead"])
+        self.assertIn("枚进张", before["follow"])
         b["oya"] = 2
         del b["reach_offsets"]
         self.assertEqual(before, explain_discard(b, "2m", "9s")["explanation"]["tip"])
@@ -63,6 +67,6 @@ class ReadTests(unittest.TestCase):
         for marker, keep in (("7p", "九索"), ("8s", "八筒")):
             b["dora_markers"] = [marker]
             e = explain_discard(b, "8p", "9s")["explanation"]
-            self.assertIn(f"切{keep}比", e["tip"]["lead"])
-            self.assertIn("1 番宝牌", e["tip"]["lead"])
-            self.assertIn("八筒能防上家", e["tip"]["follow"])
+            self.assertIn(f"切{keep}比", e["tip"]["follow"])
+            self.assertIn("1 番宝牌", e["tip"]["follow"])
+            self.assertIn("八筒能防上家", e["tip"]["lead"])

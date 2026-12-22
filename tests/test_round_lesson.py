@@ -41,7 +41,8 @@ class RoundLessonTests(unittest.TestCase):
         events, seat, m = discard("riichi-pressure", False)
         note = round_lesson(events, seat, [m])
         self.assertEqual(note["tile"], "9m")
-        self.assertIn("防上家", note["text"])
+        self.assertTrue(note["text"].startswith("现物三索能防上家立直"))
+        self.assertIn("七对子", note["text"])
         self.assertIn("对家", note["text"])
         self.assertNotRegex(note["text"], "错|恶手|失误|Q值")
 
@@ -58,7 +59,7 @@ class RoundLessonTests(unittest.TestCase):
                   dict(type="dahai", actor=0, pai="P", tsumogiri=True)]
         pon = dict(mjai_type="pon", pai="P", consumed=["P"]*2)
         passed = dict(mjai_type="none")
-        for pick, other, label in ((pon, passed, "你选碰"), (passed, pon, "你过了")):
+        for pick, other, label in ((pon, passed, "你选碰"), (passed, pon, "你选跳过")):
             note = round_lesson(events, 3, [Moment(3, 1, pick, other, True, 0.)])
             self.assertEqual((note["tile"], note["source"], note["action"]), ("P", "下家", label))
             self.assertIn("碰白就有役", note["text"])

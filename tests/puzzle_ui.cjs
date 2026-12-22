@@ -73,7 +73,8 @@ async function run(browser) {
   await page.keyboard.press("D");
   await answered();
   await compact();
-  assert.match(await bar.innerText(), /立直.*平和/);
+  assert.equal(await bar.locator(".pz-ai-theme").innerText(), "· 牌效推进");
+  assert.deepEqual(await bar.locator(".pz-ai-tag.warn").allTextContents(), ["代价","风险"]);
   assert.equal(await bar.locator(".pz-score-shape").first().innerText(), "1向听·15枚");
   assert.deepEqual(await bar.locator(".pz-score-action small").allTextContents(), ["A","D","C","B"]);
   assert.deepEqual(await bar.locator(".pz-score-weight strong").allTextContents(), ["40.8%","24.2%","18.2%","16.8%"]);
@@ -106,7 +107,8 @@ async function run(browser) {
   assert.match(await bar.innerText(), /七对子/);
   assert.equal(await bar.locator(".pz-hand-diagram").count(), 0);
   assert.match(await bar.innerText(), /三索能防上家/);
-  assert.equal(await bar.locator(".pz-ai-kicker").innerText(),"AI解析");
+  assert.equal(await bar.locator(".pz-ai-theme").innerText(),"· 迂回兜牌");
+  assert.match(await bar.locator(".pz-ai-lead").innerText(), /现物三索能防上家立直.*保住两向听/);
   assert.doesNotMatch(await bar.locator(".pz-diff-bar-txt").innerText(), /预计即铳率/);
   await checkWidth();
 

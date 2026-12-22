@@ -56,7 +56,7 @@ class CallLessonTests(unittest.TestCase):
         self.assertEqual(rows[1]["groups"], [["P", "P"]])
         reverse, reverse_rows = self.lesson(b, PASS, pon)
         self.assertEqual(rows[::-1], reverse_rows)
-        self.assertTrue(reverse.startswith("过"))
+        self.assertTrue(reverse.startswith("不鸣牌"))
         b["live_left"] = 3
         self.assertNotIn("立直", self.lesson(b, PASS, pon)[0])
 

@@ -33,7 +33,6 @@ class DecisionTipTests(unittest.TestCase):
 
         def explanation():
             tip = explain_discard(b, "1m", "9s", evidence=pair)["explanation"]["tip"]
-            # A two-sentence lead absorbs the estimate to keep the lesson short.
             text = tip["lead"] + tip["follow"]
             self.assertLessEqual(text.count("。"), 2)
             return text
@@ -54,27 +53,71 @@ class DecisionTipTests(unittest.TestCase):
 
     def test_short_player_facing_plans(self):
         for name, idea, reason in (
-            ("paired-eight", "门清", "留一对八万当雀头"),
-            ("riichi-pressure", "七对子", "防上家"),
-            ("discard-6m-vs-3p", "平和", "三筒、六筒都能配成雀头"),
+            ("paired-eight", "保留七八九万和宝牌南", "留一对八万当雀头"),
+            ("riichi-pressure", "防上家", "七对子"),
+            ("discard-6m-vs-3p", "三筒、六筒都能配成雀头", "切三筒多 8 枚进张"),
             ("exhausted-wait", "立直补役", "九万虽已见尽"),
         ):
             with self.subTest(name=name):
                 tip = lesson(name)
                 self.assertIn(idea, tip["lead"])
-                self.assertIn(reason, tip["follow"])
+                self.assertNotIn("保留门清，争取立直", tip["lead"])
                 text = tip["lead"] + tip["follow"]
+                self.assertIn(reason, tip["lead"] if name == "paired-eight" else tip["follow"])
                 self.assertLessEqual(len(text), 60)
                 self.assertNotRegex(text, r"%|推演|下巡|下一巡|估计|模型")
+
+    def test_fold_and_push_are_opposite_lessons(self):
+        b = board_for("1m 2m 3m 4p 5p 6s 7s 2s 3s 8m 8m E W N")
+        b["riichi_declared"][2] = True
+        b["discards"][2] = [dict(pai="7s")]
+        ev = [dict(p_deal_in_now=.004), dict(p_deal_in_now=.037)]
+        e = explain_discard(b, "7s", "W", evidence=ev)["explanation"]
+        self.assertEqual(e["theme"], "防守避铳")
+        self.assertEqual(e["tip"]["lead"], "现物七索能防对家立直，西尚未确认安全。")
+        self.assertEqual(e["points"], [
+            dict(label="代价", tone="warn", text="切七索退到三向听，切西可留两向听"),
+            dict(label="风险", tone="warn", text="预计即铳率：切七索约 0.4%，切西约 3.7%"),
+        ])
+        self.assertIsNone(e["diagram"])
+        push = explain_discard(b, "W", "7s", evidence=ev[::-1])["explanation"]
+        self.assertEqual(push["theme"], "攻守对攻")
+        self.assertEqual(push["tip"]["lead"], "切西维持两向听，切七索退到三向听。")
+        self.assertEqual([p["label"] for p in push["points"]], ["风险", "风险"])
+        self.assertIn("七索是对家的现物", push["points"][0]["text"])
+        self.assertIn("切西约 3.7%，切七索约 0.4%", push["points"][1]["text"])
+
+        b["discards"][2] = [dict(pai="9p")]
+        ev = [dict(p_deal_in_now=.107), dict(p_deal_in_now=.014)]
+        push = explain_discard(b, "W", "7s", evidence=ev)["explanation"]
+        self.assertEqual(push["theme"], "攻守对攻")
+        self.assertEqual(push["points"], [
+            dict(label="风险", tone="warn", text="预计即铳率：切西约 10.7%，切七索约 1.4%"),
+        ])
+
+    def test_genbutsu_fold_overrides_tenpai_only_when_retreating(self):
+        b = board_for("1m 2m 3m 4m 5m 6m 7p 8p 9p 3s 4s W W N")
+        b["riichi_declared"][2] = True
+        b["discards"][2] = [dict(pai="3s")]
+        fold = explain_discard(b, "3s", "N")["explanation"]
+        self.assertEqual(fold["theme"], "防守避铳")
+        self.assertEqual(fold["points"], [
+            dict(label="代价", tone="warn", text="切三索退到一向听，切北可直接听牌"),
+        ])
+        self.assertIsNone(fold["diagram"])
+        ready = explain_discard(b, "N", "3s")["explanation"]
+        self.assertEqual(ready["theme"], "听口立直")
+        self.assertIn("切北听二五索", ready["tip"]["lead"])
 
     def test_pairs_keep_a_real_sequence_option(self):
         b = board_for("1m 1m 3m 3m 5p 5p 6s 6s 2p 3p 8s E W N")
         exp = explain_discard(b, "N", "3p")["explanation"]
         self.assertEqual(exp["topic"], "手牌路线")
         self.assertEqual(exp["diagram"]["kind"], "pairs")
-        self.assertIn("七对子", exp["tip"]["lead"])
-        self.assertIn("二三筒的两面", exp["tip"]["follow"])
-        self.assertIn("普通手", exp["tip"]["follow"])
+        self.assertEqual(exp["theme"], "牌效推进")
+        self.assertIn("七对子", exp["tip"]["follow"])
+        self.assertIn("二三筒的两面", exp["tip"]["lead"])
+        self.assertIn("普通手", exp["tip"]["lead"])
 
     def test_optional_draw_does_not_rewrite_plan(self):
         self.assertEqual(lesson("riichi-pressure"), lesson("riichi-pressure", ["6s"]))
@@ -83,24 +126,27 @@ class DecisionTipTests(unittest.TestCase):
         b = board_for("1m 1m 5mr 7m 8m 1p 2p 2p 2p 2p 4p 5p 6p 9s")
         b["discards"][2] = [{"pai": "1m"}]
         b["riichi_declared"][2] = True
-        for pair in [("1m", "9s"), ("9s", "1m")]:
-            tip = explain_discard(b, *pair)["explanation"]["tip"]
-            self.assertEqual(tip["lead"], "切九索能留一向听，切一万要退到两向听。")
-            self.assertIn("现物一万能防对家", tip["follow"])
-            self.assertIn("九索还没确认安全", tip["follow"])
+        fold = explain_discard(b, "1m", "9s")["explanation"]
+        self.assertIn("现物一万能防对家", fold["tip"]["lead"])
+        self.assertIn("九索尚未确认安全", fold["tip"]["lead"])
+        self.assertEqual(fold["points"][0]["text"], "切一万退到两向听，切九索可留一向听")
+        push = explain_discard(b, "9s", "1m")["explanation"]
+        self.assertEqual(push["theme"], "攻守对攻")
+        self.assertEqual(push["tip"]["lead"], "切九索维持一向听，切一万退到两向听。")
+        self.assertIn("一万是对家的现物", push["tip"]["follow"])
         b["riichi_declared"][2] = False
-        self.assertNotIn("立直后不能荣和", explain_discard(b, *pair)["explanation"]["tip"]["follow"])
+        self.assertNotIn("立直后不能荣和", explain_discard(b, "9s", "1m")["explanation"]["tip"]["follow"])
 
     def test_satori_trade_compares_counts_when_distance_is_equal(self):
         b = board_for("2m 3m 7m 8m 9m 1p 1p 2p 6p 7p 6s 6s 7s 9s")
         b["discards"][1] = [{"pai": "2m"}]
         b["riichi_declared"][1] = True
         tip = explain_discard(b, "2m", "9s")["explanation"]["tip"]
-        self.assertRegex(tip["lead"], r"切九索多\d+枚进张")
-        self.assertIn("现物二万能防下家", tip["follow"])
+        self.assertRegex(tip["follow"], r"切九索多 \d+ 枚进张")
+        self.assertIn("现物二万能防下家", tip["lead"])
         b["discards"][1].append({"pai": "9s"})
         tip = explain_discard(b, "2m", "9s")["explanation"]["tip"]
-        self.assertNotIn("还没确认安全", tip["follow"])
+        self.assertNotIn("尚未确认安全", tip["follow"])
 
     def test_suited_middle_tiles(self):
         b = board_for("2m 3m 5m 6m 4p 5p 6p 6p 7p 2s 3s 3s 5s 1s")
@@ -111,7 +157,7 @@ class DecisionTipTests(unittest.TestCase):
         b = board_for("1p 3p 5pr 6p 8p 9p 9p 8s 9s N C")
         b["melds"][0] = [{"type": "pon", "tiles": ["F"]*3}]
         tip = explain_discard(b, "C", "8s")["explanation"]["tip"]
-        self.assertIn("发这组役牌", tip["lead"])
+        self.assertIn("发这组役牌", tip["follow"])
         self.assertNotIn("立直", tip["lead"] + tip["follow"])
 
     def test_risk_led_defense_against_open_melds_and_sibling_guards(self):
@@ -138,8 +184,12 @@ class DecisionTipTests(unittest.TestCase):
         exp = explain_discard(b, "5p", "4m", evidence=ev)["explanation"]
         self.assertEqual(exp["topic"], "押退判断")
         self.assertIsNone(exp["diagram"])
-        self.assertIn("上家副露", exp["tip"]["lead"])
-        self.assertIn("切四万多 4 枚进张", exp["tip"]["lead"])
+        self.assertEqual(exp["theme"], "迂回兜牌")
+        self.assertEqual(exp["tip"]["lead"], "面对上家副露，切五筒在保一向听的同时更稳。")
+        self.assertEqual(exp["points"], [
+            dict(label="代价", tone="warn", text="同为一向听，切四万多 4 枚进张"),
+            dict(label="风险", tone="warn", text="预计即铳率：切五筒约 0.5%，切四万约 10.0%"),
+        ])
         self.assertIn("预计即铳率", exp["tip"]["follow"])
         self.assertLessEqual((exp["tip"]["lead"] + exp["tip"]["follow"]).count("。"), 2)
 
@@ -155,7 +205,7 @@ class DecisionTipTests(unittest.TestCase):
         b_gen["discards"][3] = [{"pai": "5p"}, {"pai": "8p"}]
         exp_gen = explain_discard(b_gen, "5p", "4m", evidence=ev)["explanation"]
         self.assertEqual(exp_gen["topic"], "押退判断")
-        self.assertIn("先切现物五筒", exp_gen["tip"]["lead"])
+        self.assertIn("现物五筒能防上家副露", exp_gen["tip"]["lead"])
 
         # Contradiction guard: risk component high but AI p_deal_in_now is higher -> do NOT trigger defense tip
         ev_bad = [

@@ -293,14 +293,19 @@ function puzzleDiffCard(target, pick, dt, diff) {
   const lead = leadParts.length ? leadParts[0] + (/[。！？…]$/.test(leadParts[0]) ? "" : "。") : rawLead;
   const follow = lesson?.tip?.follow;
   const points = [...leadParts.slice(1), ...(follow || "").split(/[。；]/).map(s => s.trim()).filter(Boolean)];
+  const theme = lesson?.theme;
+  const tagged = Array.isArray(lesson?.points) && lesson.points.length;
+  const items = tagged ? lesson.points.slice(0, 2).map(p =>
+    `<li class="has-tag"><span class="pz-ai-tag${p.tone === "warn" ? " warn" : ""}">${evidenceText(p.label)}</span><span>${evidenceText(p.text)}</span></li>`
+  ).join("") : points.map(s => `<li>${evidenceText(s)}</li>`).join("");
   const meta = target.majsoul_meta;
   return `<section class="pz-diff-card"><div class="pz-diff-bar">
     ${puzzleScores(target, choices, pick, other, dt, diff)}
     ${target.live && !other ? "" : publicEvidence(target, pick, puzzleRadar(target, choices, other), other)}
     ${lead ? `<div class="pz-diff-bar-txt">
-      ${lesson ? '<div class="pz-ai-kicker" data-topic="AI解析">AI解析</div>' : ""}
+      ${lesson ? `<div class="pz-ai-kicker" data-topic="AI解析">AI解析${theme ? `<span class="pz-ai-theme">· ${evidenceText(theme)}</span>` : ""}</div>` : ""}
       <div class="pz-ai-lead">${evidenceText(lead)}</div>
-      ${points.length ? `<ul class="pz-ai-list">${points.map(s => `<li>${evidenceText(s)}</li>`).join("")}</ul>` : ""}
+      ${items ? `<ul class="pz-ai-list">${items}</ul>` : ""}
       ${diff?.error ? '<button class="pz-diff-retry" type="button">重试</button>' : ""}
     </div>` : ""}
     ${puzzleDiagram(lesson?.diagram, dt, target.board.human_hand, !target.live)}
