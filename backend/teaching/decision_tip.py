@@ -80,7 +80,7 @@ def shape_detail(view, c, exp, diagram):
     if diagram and diagram["kind"] == "blocks":
         names = "、".join(TILE_CN[mjai_to_deaka(r["ghost"][0])] for r in diagram["rows"])
         follow = f"切{a}后，{names}都能配成雀头。"
-    elif dora["summary"]:
+    elif dora["summary"] and dora["ai_lost"] is not None and dora["ai_lost"] < dora["user_lost"]:
         follow = ""
         if diagram and diagram["rows"][0]["label"] == "成顺":
             group = diagram["rows"][0]["groups"][0]

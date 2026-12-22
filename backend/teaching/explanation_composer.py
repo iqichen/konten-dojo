@@ -25,19 +25,34 @@ def _card(topic, theme, lead, diagram, *facts):
 def _listening(view, c, exp, ar, ur, risk):
     tip = ready_or_wait(c, exp, ar, ur)
     lines = listening_tip(view, c, exp, ar, ur)
+    dora = exp["public"]["dora"]
+    ai_loses_dora = bool(dora["summary"]) and dora["ai_lost"] is not None and dora["ai_lost"] > dora["user_lost"]
+    ai_keeps_dora = bool(dora["summary"]) and dora["ai_lost"] is not None and dora["ai_lost"] < dora["user_lost"]
     if lines:
         lead, follow = lines
         if c["user_furiten"] and not c["ai_furiten"] and min(c["ai_ukeire"], c["user_ukeire"]):
             lead, follow = follow.removeprefix("改"), lead
     elif tip:
         lead, follow = tip["lead"], tip["follow"]
+        # When AI stays 1-shanten to keep dora while user reaches tenpai with yaku, put AI's reason first.
+        if c["ai_shanten"] > 0 and c["user_shanten"] == 0 and ai_keeps_dora and "无役" not in lead and "宝牌" in follow:
+            lead, follow = follow, lead
     elif exp["reason"] in ("furiten", "exhausted", "yaku"):
         lead, follow = exp["summary"], ""
     else:
         a, b = TILE_CN[c["ai_pai"]], TILE_CN[c["user_pai"]]
         lead = f"切{a}有 {c['ai_ukeire']} 枚待牌未见，切{b}有 {c['user_ukeire']} 枚。"
-        follow = exp["public"]["dora"]["summary"]
-    label = "防守" if "现物" in follow else "打点" if "宝牌" in follow or "点" in follow else "听口"
+        follow = dora["summary"]
+    if "现物" in follow:
+        label = "防守"
+    elif "宝牌" in follow:
+        label = "代价" if ai_loses_dora else "打点"
+    elif "点" in follow:
+        label = "打点"
+    elif "进张" in follow:
+        label = "牌效"
+    else:
+        label = "听口"
     return _card("立直抉择" if ar != ur else "听口取舍", "听口立直", lead,
                  hand_diagram(view, c, exp, ar, ur), (label, follow), risk)
 
@@ -102,7 +117,7 @@ def compose(view, c, ar, ur, evidence):
     warning = ""
     if p["alternative"]:
         warning = f"{b}是{p['alternative']}的现物，切{a}尚未确认安全"
-    if warning or (p["riskier"] and p["exposed"]):
+    if warning or (p["riskier"] and p["target"]):
         attack = speed if sa < sb or (sa == sb and delta > 0) else value
         if attack:
             return _card("押退判断", "攻守对攻", attack, None, ("风险", warning), risk,
@@ -136,4 +151,5 @@ def compose(view, c, ar, ur, evidence):
     route_cost = ("代价", route["tip"]["lead"]) if route and not ai_keeps_route else ("", "")
     return _card(topic, theme, lead, diagram, dora_fact if ai_loses_dora else ("", ""),
                  route_cost, efficiency, ("风险", warning), risk, ("牌形", shape),
-                 ("代价" if waits and not waits_favor_ai else "听口", waits), ("牌形", model), ("打点", direction))
+                 ("代价" if waits and not waits_favor_ai else "听口", waits), ("牌形", model),
+                 ("打点" if kind else "牌形", direction))
