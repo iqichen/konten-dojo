@@ -220,3 +220,14 @@ class DecisionTipTests(unittest.TestCase):
         exp_nan = explain_discard(b, "5p", "4m", evidence=ev_nan)["explanation"]
         self.assertNotEqual(exp_nan["topic"], "押退判断")
 
+    def test_cutting_dora_for_speed_puts_speed_as_lead_and_dora_as_cost(self):
+        # Dora indicator 9p -> dora is 1p. AI cuts dora 1p (3-shanten, 70 tiles) over 6m (3-shanten, 66 tiles).
+        b = board_for("2m 3m 3m 6m 1p 4p 5p 1s 1s 2s 7s 7s 8s 9s", seat="东", round_label="东4局")
+        b["dora_markers"] = ["9p"]
+        exp = explain_discard(b, "1p", "6m")["explanation"]
+        self.assertEqual(exp["theme"], "牌效推进")
+        self.assertIn("切一筒", exp["tip"]["lead"])
+        self.assertNotIn("切六万比切一筒多留", exp["tip"]["lead"])
+        self.assertTrue(any(p["label"] == "代价" and p["tone"] == "warn" and "宝牌" in p["text"]
+                            for p in exp["points"]))
+

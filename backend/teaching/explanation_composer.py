@@ -68,6 +68,9 @@ def compose(view, c, ar, ur, evidence):
     efficiency = ("代价" if sa > sb or (sa == sb and delta < 0) else "牌效", speed)
     dora = exp["public"]["dora"]
     bonus = dora["summary"]
+    ai_keeps_dora = bool(bonus) and dora["ai_lost"] is not None and dora["ai_lost"] < dora["user_lost"]
+    ai_loses_dora = bool(bonus) and dora["ai_lost"] is not None and dora["ai_lost"] > dora["user_lost"]
+    dora_fact = ("代价" if ai_loses_dora else "打点", bonus)
     if defend and sa >= sb and a != b:
         if p["cover"]:
             lead = f"现物{a}能防{p['cover']}"
@@ -82,15 +85,16 @@ def compose(view, c, ar, ur, evidence):
             lead = facing + (f"切{a}在保{da}的同时更稳" if sa == sb else f"切{a}优先避铳")
         pairs = "两手都保留七对子路线" if exp["plan"]["pairs"] else ""
         return _card("押退判断", "防守避铳" if sa > sb else "迂回兜牌", lead, None,
-                     efficiency, risk, ("打点", bonus), ("牌形", pairs))
+                     efficiency, risk, dora_fact, ("牌形", pairs))
 
     route = None if bonus else yaku_route(view, c)
+    ai_keeps_route = bool(route) and route["keep"] == c["ai_pai"]
     kind, direction, structure = hand_direction(view, c)
     other = hand_direction(view, dict(ai_pai=c["user_pai"], user_pai=c["ai_pai"]))[1] if kind else ""
     value = ""
-    if bonus and dora["ai_lost"] < dora["user_lost"]:
+    if ai_keeps_dora:
         value = bonus
-    elif route and route["keep"] == c["ai_pai"]:
+    elif ai_keeps_route:
         value = route["tip"]["lead"]
     elif kind and direction != other:
         value = f"切{a}后，{direction}"
@@ -102,28 +106,34 @@ def compose(view, c, ar, ur, evidence):
         attack = speed if sa < sb or (sa == sb and delta > 0) else value
         if attack:
             return _card("押退判断", "攻守对攻", attack, None, ("风险", warning), risk,
-                         ("打点", value), efficiency)
+                         dora_fact if ai_loses_dora else ("打点", value), efficiency)
 
     if route:
         exp["plan"]["yaku_route"] = {k: v for k, v in route.items() if k not in ("diagram", "tip")}
+    if ai_keeps_route:
         return _card("做役路线", "打点做役", route["tip"]["lead"], route["diagram"],
                      efficiency, ("风险", warning), risk, ("牌形", route["tip"]["follow"]))
 
     diagram = hand_diagram(view, c, exp, ar, ur) if structure or bonus else None
     topic = "手牌路线" if structure or bonus else "牌效何切"
     shape = shape_detail(view, c, exp, diagram)
-    if bonus or value:
-        lead = shape if bonus and "宝牌" in shape else bonus or value
+    if ai_keeps_dora or value:
+        lead = shape if ai_keeps_dora and "宝牌" in shape else (bonus if ai_keeps_dora else value)
         return _card(topic, "打点做役", lead, diagram, efficiency, ("风险", warning), risk, ("牌形", shape))
 
     tc = c["tenpai_compare"]
     waits = ""
+    waits_favor_ai = False
     if tc and min(c["ai_ukeire"], c["user_ukeire"]) and tc["ai_avg_waits"] != tc["user_avg_waits"]:
         waits = f"进听后切{a}平均等{tc['ai_avg_waits']:g}枚，切{b}等{tc['user_avg_waits']:g}枚"
+        waits_favor_ai = tc["ai_avg_waits"] > tc["user_avg_waits"]
     model = attribution(c, p["gains"])
-    lead = (speed if sa != sb else "") or shape or speed or waits or model
+    speed_favor_ai = speed if (sa < sb or (sa == sb and delta > 0)) else ""
+    lead = (speed_favor_ai if sa < sb else "") or shape or speed_favor_ai or (waits if waits_favor_ai else "") or model
     theme = "牌效推进" if lead else ""
     if not lead:
         lead = "两手进张枚数相同，单看牌效难以解释首选"
-    return _card(topic, theme, lead, diagram, efficiency, ("风险", warning), risk, ("牌形", shape),
-                 ("听口", waits), ("牌形", model), ("打点", direction))
+    route_cost = ("代价", route["tip"]["lead"]) if route and not ai_keeps_route else ("", "")
+    return _card(topic, theme, lead, diagram, dora_fact if ai_loses_dora else ("", ""),
+                 route_cost, efficiency, ("风险", warning), risk, ("牌形", shape),
+                 ("代价" if waits and not waits_favor_ai else "听口", waits), ("牌形", model), ("打点", direction))

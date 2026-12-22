@@ -55,7 +55,8 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(exp, explain_discard(other, "6s", "2s")["explanation"])
         reverse = explain_discard(other, "2s", "6s")["explanation"]
         self.assertEqual(reverse["plan"]["yaku_route"]["keep"], "6s")
-        self.assertEqual(reverse["tip"], exp["tip"])
+        self.assertIn("切二索", reverse["tip"]["lead"])
+        self.assertIn("三色同顺", reverse["tip"]["follow"])
 
     def test_exhausted_missing_tile_or_no_fourth_meld(self):
         for tiles in (["4s"]*4, ["6p"]*4+["9p"]*4):
