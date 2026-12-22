@@ -132,7 +132,7 @@ def explain_discard(board: dict, ai_pai: str, user_pai: str, *,
             if tip["follow"]:
                 tip["follow"] = tip["follow"].rstrip("。") + "；" + note + "。"
             elif tip["lead"].count("。") >= 2:
-                tip["lead"] = tip["lead"].rstrip("。") + "，" + note + "。"
+                tip["lead"] = tip["lead"].rstrip("。") + "；" + note + "。"
             else:
                 tip["follow"] = note + "。"
     return c

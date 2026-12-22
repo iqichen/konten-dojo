@@ -284,10 +284,12 @@ function puzzleDiffCard(target, pick, dt, diff) {
   const other = others.find(o => o.action_idx === target._compareIdx)
     || others.find(o => o.action_idx === pick.action_idx) || others[0];
   const lesson = diff?.explanation || diff?.call;
-  const lead = lesson?.tip?.lead || lesson?.summary || (target._missingTable ? "存档缺少完整牌面。"
+  const rawLead = lesson?.tip?.lead || lesson?.summary || (target._missingTable ? "存档缺少完整牌面。"
     : diff === null ? "正在核对牌形…" : diff?.error ? "未能核对牌形。" : "");
+  const leadParts = rawLead.split(/[。；]/).map(s => s.trim()).filter(Boolean);
+  const lead = leadParts.length ? leadParts[0] + (/[。！？…]$/.test(leadParts[0]) ? "" : "。") : rawLead;
   const follow = lesson?.tip?.follow;
-  const points = (follow || "").split(/[。；]/).map(s => s.trim()).filter(Boolean);
+  const points = [...leadParts.slice(1), ...(follow || "").split(/[。；]/).map(s => s.trim()).filter(Boolean)];
   const meta = target.majsoul_meta;
   return `<section class="pz-diff-card"><div class="pz-diff-bar">
     ${puzzleScores(target, choices, pick, other, dt, diff)}
