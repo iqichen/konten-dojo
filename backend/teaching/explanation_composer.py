@@ -146,10 +146,24 @@ def compose(view, c, ar, ur, evidence):
     speed_favor_ai = speed if (sa < sb or (sa == sb and delta > 0)) else ""
     lead = (speed_favor_ai if sa < sb else "") or shape or speed_favor_ai or (waits if waits_favor_ai else "") or model
     theme = "牌效推进" if lead else ""
+    axes_note = ("", "")
     if not lead:
-        lead = "两手进张枚数相同，单看牌效难以解释首选"
+        gains = p["gains"]
+        top_axes = [
+            label for key, label in sorted(
+                (("speed", "速"), ("shape", "形"), ("value", "番"), ("risk", "守"), ("residual", "势")),
+                key=lambda item: -gains.get(item[0], 0),
+            )
+            if gains.get(key, 0) > 0.05
+        ][:2] if gains else []
+        if top_axes:
+            theme = "五维综合"
+            lead = f"同为{da}且进张相近，Satori 2.0 综合更偏向切{a}"
+            axes_note = ("五维", f"切{a}在{'、'.join(top_axes)}上领先切{b}")
+        else:
+            lead = "两手进张枚数相同，单看牌效难以解释首选"
     route_cost = ("代价", route["tip"]["lead"]) if route and not ai_keeps_route else ("", "")
-    return _card(topic, theme, lead, diagram, dora_fact if ai_loses_dora else ("", ""),
+    return _card(topic, theme, lead, diagram, axes_note, dora_fact if ai_loses_dora else ("", ""),
                  route_cost, efficiency, ("风险", warning), risk, ("牌形", shape),
                  ("代价" if waits and not waits_favor_ai else "听口", waits), ("牌形", model),
                  ("打点" if kind else "牌形", direction))

@@ -180,21 +180,21 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.4.2 and userscript 4.0 share the Satori model", () => {
+test("dojo 4.4.3 and userscript 4.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.4.2 · " + MODEL));
+  assert.ok(page.includes("魂天道场 v4.4.3 · " + MODEL));
   assert.match(plugin, /@version\s+4\.0\s*$/m);
   assert.ok(plugin.includes("const VERSION = '4.0'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.4.2"));
+  assert.ok(assets.includes("js/table.js?v=4.4.3"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.4.2", file);
+    assert.equal(query, "v=4.4.3", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -312,13 +312,13 @@ test("four leaders plus only an outside pick, radar defaults and local switching
   assert.doesNotMatch(ui.puzzleScores(data,[{...a,mjai_type:"pon"}],a,null,[]),/即铳/);
   const close = [.007,.004,.006,.002];
   close.forEach((p,i) => { data.ranked[i].p_deal_in_now = p; });
-  assert.doesNotMatch(render(a),/pz-cut-risk/);
+  assert.equal(render(a).match(/即铳 /g).length, 4);
   assert.equal(render(extra).match(/即铳 /g).length,5);
   const riskRows = (p, mjai_type = "dahai") => ui.puzzleScores(data,
     [{...a,p_deal_in_now:.01},{...b,mjai_type,p_deal_in_now:p}],a,null,[]);
-  assert.doesNotMatch(riskRows(.02999),/即铳/);
+  assert.equal(riskRows(.02999).match(/即铳 /g).length,2);
   assert.equal(riskRows(.03).match(/即铳 /g).length,2);
-  assert.doesNotMatch(riskRows(.9,"pon"),/即铳/);
+  assert.equal(riskRows(.9,"pon").match(/即铳 /g).length,1);
   assert.match(render(a),/pz-radar/);
   for (const mjai_type of ["reach","chi","pon","ankan","hora"]) {
     assert.equal(ui.puzzleRadar(data,[{...a,mjai_type},b],b),"");
@@ -535,7 +535,7 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   assert.equal(requests.length,0);
   assert.equal(box.innerHTML.match(/pz-score-row/g).length,2);
   assert.match(box.innerHTML,/防守合理[^]*pz-legend[^]*>模拟<[^]*playDeepBtn[^]*500盘[^]*pz-radar[^]*AI解析/);
-  assert.doesNotMatch(box.innerHTML,/pz-cut-risk/);
+  assert.equal(box.innerHTML.match(/pz-cut-risk/g).length,2);
   ui.triggerDeepRollout(true);
   assert.deepEqual(requests[0][1],{puzzle_id:"live:one",n:500,other_idx:pick.action_idx});
   assert.match(box.innerHTML,/模拟中 \(0\/500\)…[^]*取消/);
