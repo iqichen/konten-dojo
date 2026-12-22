@@ -72,7 +72,7 @@ py -3.12 -m venv .venv
 - 直接跳到「第四步」双击 `启动魂天道场.bat`，脚本会自动通过国内镜像下载并校验 `models\satori-2.0\model.pt`；
 - 若想提前手动下载，也可运行：
   ```powershell
-  Invoke-WebRequest -Uri https://gh-proxy.com/https://github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt -OutFile models/satori-2.0/model.pt
+  New-Item -ItemType Directory -Force models/satori-2.0 | Out-Null; Invoke-WebRequest -Uri https://gh-proxy.com/https://github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt -OutFile models/satori-2.0/model.pt
   ```
   *(海外 / 代理原站直链：`https://github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt`，SHA-256：`2FAAA3607A9F55076D4CE5CCD0F3173A9BE59B365FFB06EC4C2853B42F630875`)*
 
