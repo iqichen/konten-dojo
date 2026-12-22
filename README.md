@@ -29,16 +29,16 @@
 
 - **CPU 版（无独显 / AMD 显卡通用）**
   ```powershell
-  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; py -3.12 -m venv .venv; .\.venv\Scripts\python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+  git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; py -3.12 -m venv .venv; .\.venv\Scripts\python.exe -m pip install https://gh-proxy.com/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
   ```
 
 - **GPU 版（NVIDIA 独显 10× 加速；RTX 50 系可将 `cu128` 换为 `cu130`）**
   ```powershell
-  git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; py -3.12 -m venv .venv; .\.venv\Scripts\python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+  git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git; cd konten-dojo; py -3.12 -m venv .venv; .\.venv\Scripts\python.exe -m pip install https://gh-proxy.com/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl; .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128; .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
   ```
-  *(默认全程走国内镜像：`ghfast.top` + 清华源；如一键命令中途报错，建议改按 [**保姆级图文教程**](docs/GUIDE.md) 逐条运行，更容易定位具体卡在哪一步。)*
+  *(默认全程走国内镜像：`gh-proxy.com` + 清华源；如一键命令中途报错，建议改按 [**保姆级图文教程**](docs/GUIDE.md) 逐条运行，更容易定位具体卡在哪一步。)*
 
-- **自动获取 Satori 2.0 权重（无需手动折腾）**：首次双击 [`启动魂天道场.bat`](启动魂天道场.bat) 时会自动从 GitHub Releases（`satori-2.0`，优先走 `ghfast.top` 国内镜像，失败回退 GitHub 原站）下载并校验 `models/satori-2.0/model.pt`（约 52MB）；老版本 `v4.0.x` 用户双击原启动脚本即可自动拉代码、下权重、迁移旧牌谱并直达新版。
+- **自动获取 Satori 2.0 权重（无需手动折腾）**：首次双击 [`启动魂天道场.bat`](启动魂天道场.bat) 时会自动从 GitHub Releases（`satori-2.0`，优先走 `gh-proxy.com` 国内镜像，失败回退 GitHub 原站）下载并校验 `models/satori-2.0/model.pt`（约 52MB）；老版本 `v4.0.x` 用户双击原启动脚本即可自动拉代码、下权重、迁移旧牌谱并直达新版。
 
 ### 2. 启动与自动更新
 - 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 自动检查更新（断网 5 秒跳过，不阻塞启动）、自动补齐 Satori 2.0 权重并打开 `http://127.0.0.1:8765`。
@@ -46,7 +46,7 @@
 
 ### 3. 魂天道场·雀魂助手（油猴脚本 `v4.0`，支持老版本自动无缝升级）
 1. 浏览器安装 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)，进入扩展程序管理页 → 点开篡改猴 **「详细信息」** → 勾选开启 **「允许用户脚本」**（旧版 Chrome/Edge 为开启右上角「开发者模式」）。
-2. 点击 [**一键安装 / 更新至 v4.0（国内镜像）**](https://ghfast.top/https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js) ｜ [**本地直装（需已启动道场）**](http://127.0.0.1:8765/konten-dojo.user.js) ｜ [GitHub 原站](https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js)（或手动导入 [`integrations/konten-dojo.user.js`](integrations/konten-dojo.user.js)）。
+2. 点击 [**一键安装 / 更新至 v4.0（国内镜像）**](https://gh-proxy.com/https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js) ｜ [**本地直装（需已启动道场）**](http://127.0.0.1:8765/konten-dojo.user.js) ｜ [GitHub 原站](https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js)（或手动导入 [`integrations/konten-dojo.user.js`](integrations/konten-dojo.user.js)）。
 3. 复盘时需保持本地 `启动魂天道场.bat` 运行。
 
 ---

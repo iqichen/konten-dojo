@@ -18,7 +18,7 @@ class MigrationTests(unittest.TestCase):
 
         def fake_download(url: str, dest: Path, label: str):
             attempts.append((url, label))
-            if label == "model.pt" and "ghfast.top" in url:
+            if label == "model.pt" and "gh-proxy.com" in url:
                 raise OSError("mirror timeout")
             data = payload if label == "model.pt" else b'{"ok":true}'
             dest.write_bytes(data)
@@ -31,7 +31,7 @@ class MigrationTests(unittest.TestCase):
             self.assertTrue((mdir / "manifest.json").is_file())
             self.assertTrue((mdir / "config.json").is_file())
             # Mirror tried first, then GitHub direct for model.pt
-            self.assertIn("ghfast.top", attempts[0][0])
+            self.assertIn("gh-proxy.com", attempts[0][0])
             self.assertIn("github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt", attempts[1][0])
 
             # Second call is a complete no-op when hashes match

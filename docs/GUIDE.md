@@ -40,7 +40,7 @@
 
 **① 下载魂天道场代码（约 5 秒，默认走国内加速镜像）**
 ```powershell
-git clone https://ghfast.top/https://github.com/iqichen/konten-dojo.git; cd konten-dojo
+git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git; cd konten-dojo
 ```
 *(若已开代理或处于海外，也可直接用原站：`git clone https://github.com/iqichen/konten-dojo.git; cd konten-dojo`)*
 
@@ -52,7 +52,7 @@ py -3.12 -m venv .venv
 
 **③ 安装基础组件（约 1 分钟，默认全程走国内镜像 + 清华源）**
 ```powershell
-.\.venv\Scripts\python.exe -m pip install https://ghfast.top/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl
+.\.venv\Scripts\python.exe -m pip install https://gh-proxy.com/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 *(海外或已开代理也可直接运行 `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`。)*
@@ -72,7 +72,7 @@ py -3.12 -m venv .venv
 - 直接跳到「第四步」双击 `启动魂天道场.bat`，脚本会自动通过国内镜像下载并校验 `models\satori-2.0\model.pt`；
 - 若想提前手动下载，也可运行：
   ```powershell
-  Invoke-WebRequest -Uri https://ghfast.top/https://github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt -OutFile models/satori-2.0/model.pt
+  Invoke-WebRequest -Uri https://gh-proxy.com/https://github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt -OutFile models/satori-2.0/model.pt
   ```
   *(海外 / 代理原站直链：`https://github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt`，SHA-256：`2FAAA3607A9F55076D4CE5CCD0F3173A9BE59B365FFB06EC4C2853B42F630875`)*
 
@@ -100,7 +100,7 @@ py -3.12 -m venv .venv
    - 打开 **[Tampermonkey 官网](https://www.tampermonkey.net/)** → 点 **「去商店」** 跳转到对应浏览器扩展商店 → 点击安装。
 2. **重要（新版浏览器必做）**：打开浏览器扩展管理页（Chrome 地址栏输入 `chrome://extensions`，Edge 输入 `edge://extensions`）→ 确认篡改猴已开启 → 点 **「详细信息」** → 勾选开启 **「允许用户脚本」**（旧版浏览器为开启右上角「开发者模式」）。
 3. 以上两步都完成后，点击一键安装链接（任选其一）：
-   - [**国内镜像一键安装（推荐）**](https://ghfast.top/https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js)
+   - [**国内镜像一键安装（推荐）**](https://gh-proxy.com/https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js)
    - [**本地直装（需先启动魂天道场，零网络依赖）**](http://127.0.0.1:8765/konten-dojo.user.js)
    - [GitHub 原站备用](https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js)
 4. 浏览器弹出油猴安装确认页后点击 **「安装」** 即可。
@@ -140,7 +140,7 @@ py -3.12 -m venv .venv
   说明油猴在后台拉取 `raw.githubusercontent.com` 时被国内网络拦截/超时。直接用下面任一办法即可秒装：
   1. **最稳（零网络依赖）**：打开篡改猴「管理面板 → 实用工具 → 从文件导入」，直接选中电脑里的 **`konten-dojo\integrations\konten-dojo.user.js`** 点安装；
   2. **本地服务直装**：先双击运行 `启动魂天道场.bat`，然后在浏览器打开 `http://127.0.0.1:8765/konten-dojo.user.js`；
-  3. **国内镜像链接**：打开 `https://ghfast.top/https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js`。
+  3. **国内镜像链接**：打开 `https://gh-proxy.com/https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js`。
 - **点油猴脚本链接后直接下载了 `.user.js` 或提示「无法从此网站添加应用、扩展或用户脚本」**
   说明当前浏览器还没装好或未启用 Tampermonkey 扩展。请先完成「第五步」的第 1–2 步，再重新点击安装链接（**切勿在文件夹里直接双击 `.user.js`**）。
 - **雀魂右上角不显示金色「王」图标，或点开牌谱没反应**

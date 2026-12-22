@@ -17,7 +17,7 @@ _CHECK_INTERVAL_SEC = 600  # Skip remote check if already checked within 10 minu
 
 RELEASE_TAG = "satori-2.0"
 RELEASE_BASE = f"https://github.com/iqichen/konten-dojo/releases/download/{RELEASE_TAG}"
-RELEASE_MIRROR = f"https://ghfast.top/{RELEASE_BASE}"
+RELEASE_MIRROR = f"https://gh-proxy.com/{RELEASE_BASE}"
 REQUIRED_MODEL_FILES = ("model.pt", "manifest.json", "config.json")
 
 
