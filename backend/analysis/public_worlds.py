@@ -5,8 +5,20 @@ from random import Random
 
 from backend.engine.board_utils import reconstruct_kyoku_state, rotate_kyoku_state
 from backend.engine.seat_history import public_history, visible_tile_counts
-from backend.ai.satori_engine import TILE_NAMES_37, tile136_to_mjai
-from backend.analysis.public_context import safe_tiles
+from backend.ai.satori_engine import TILE_NAMES_37, mjai_to_deaka, tile136_to_mjai
+from backend.analysis.public_context import open_meld_count, safe_tiles
+
+
+def _open_tenpai_prob(open_melds: int, opp_turn: int) -> float:
+    """Conservative proposal probability for multi-meld non-riichi opponents."""
+    late = max(0, opp_turn - 4)
+    if open_melds >= 4:
+        return 1.0
+    if open_melds == 3:
+        return min(0.75, max(0.45, 0.45 + 0.04 * late))
+    if open_melds == 2:
+        return min(0.55, max(0.12, 0.12 + 0.045 * late))
+    return 0.0
 
 
 def unseen_tiles(history, seat):
@@ -27,6 +39,7 @@ class PublicPosition:
     board: dict
     pool: list
     forbidden: dict
+    open_threats: dict
 
     @classmethod
     def from_events(cls, events, seat):
@@ -47,6 +60,7 @@ class PublicPosition:
         board["opp_hand_counts"] = [len(board["human_hand"])] + [
             13 - 3*len(calls) for calls in board["melds"][1:]]
         forbidden = {}
+        open_threats = {}
         # A pending discard is visible, but other seats have not passed it yet.
         settled = board
         pending_actor = None
@@ -56,14 +70,21 @@ class PublicPosition:
             rivers[pending_actor] = rivers[pending_actor][:-1]
             settled = dict(board, discards=rivers)
         for i in (1,2,3):
+            abs_seat = (seat+i)%4
             if board["riichi_declared"][i]:
                 if any(m["type"]!="ankan" for m in board["melds"][i]) or not board["reach_offsets"][i]:
                     raise ValueError("立直手存在副露或缺少立直成立时序")
                 history = board if i == pending_actor else settled
-                forbidden[(seat+i)%4] = set(safe_tiles(history, i))
+                forbidden[abs_seat] = set(safe_tiles(history, i))
+            else:
+                open_n = open_meld_count(board["melds"][i])
+                if open_n >= 2:
+                    history = board if i == pending_actor else settled
+                    own_river = {mjai_to_deaka(d["pai"]) for d in history["discards"][i]}
+                    open_threats[abs_seat] = (open_n, len(history["discards"][i]), own_river)
         if board["riichi_declared"][0]:
             raise ValueError("本家已立直")
-        return cls(h,seat,board,unseen_tiles(h,seat),forbidden)
+        return cls(h,seat,board,unseen_tiles(h,seat),forbidden,open_threats)
 
     def propose(self, rng: Random):
         """Assign every consumed tile to a private origin before filling survivors."""
@@ -117,10 +138,33 @@ class PublicPosition:
                 pool.remove(tile)
                 assign(p,rng.randrange(len(slots[p])),tile)
 
-        # For seats without a declared hand, draw unseen copies uniformly
-        # without replacement. Replay and public action scoring follow.
+        # Condition multi-meld non-riichi threats on a turn-scaled tenpai prior,
+        # falling back cleanly to uniform draws if the pool cannot support tenpai.
+        sampled_open = set()
+        open_seats = list(self.open_threats)
+        if open_seats:
+            rng.shuffle(open_seats)
+            for p in open_seats:
+                open_n, opp_turn, own_river = self.open_threats[p]
+                groups = len(self.board["melds"][(p-self.seat)%4])
+                if len(slots[p]) != 13-3*groups:
+                    raise ValueError("副露手张数异常")
+                if rng.random() >= _open_tenpai_prob(open_n, opp_turn):
+                    continue
+                # Allow ~10% natural furiten while favoring non-furiten ron-capable hands.
+                block = own_river if rng.random() < 0.9 else set()
+                chosen = sample_tenpai(pool, block, rng, fixed=groups, attempts=80)
+                if not chosen:
+                    continue
+                for tile in chosen:
+                    pool.remove(tile)
+                    assign(p,rng.randrange(len(slots[p])),tile)
+                sampled_open.add(p)
+
+        # For remaining seats without a sampled tenpai hand, draw unseen copies
+        # uniformly without replacement. Replay and public action scoring follow.
         rng.shuffle(pool)
-        remaining = [p for p in slots if p not in self.forbidden]
+        remaining = [p for p in slots if p not in self.forbidden and p not in sampled_open]
         rng.shuffle(remaining)
         for p in remaining:
             count = len(slots[p])

@@ -53,9 +53,9 @@ def _plausibility(model, histories, sites):
 
 
 def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None):
-    """Independently propose two worlds per pair and sample one with a soft policy tilt."""
+    """Independently propose candidate worlds per pair and sample one with a soft policy tilt."""
     sites = _evidence_sites(position.events,position.seat) if condition else []
-    width = 2 if sites else 1
+    width = (3 if getattr(position, "open_threats", None) else 2) if sites else 1
     attempts, worlds = 0, []
     for start in range(0,n,16):
         if cancelled and cancelled():
@@ -67,10 +67,10 @@ def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None):
         gaps = _plausibility(model,[h for _,h,_ in proposals],sites)
         for k, idx in enumerate(range(start,stop)):
             offset = k*width
-            if width == 2:
-                # Temperature 1, clipped mean loss. Both proposals retain support.
-                weights = np.exp(-gaps[offset:offset+2])
-                offset += Random(seed+idx*10007+673).choices([0,1],weights=weights,k=1)[0]
+            if width > 1:
+                # Temperature 1, clipped mean loss. All proposals retain support.
+                weights = np.exp(-gaps[offset:offset+width])
+                offset += Random(seed+idx*10007+673).choices(range(width),weights=weights,k=1)[0]
             env,h,_ = proposals[offset]
             worlds.append((env,h))
     return worlds, dict(attempts=attempts, accepted=n*width, selected=n, sites=len(sites))
@@ -178,9 +178,13 @@ def _report(position, options, stats, diagnostics, deltas, seed, model):
     diagnostics["blocks"] = [int(round(float(np.mean(chunk)))) for chunk in np.array_split(deltas,4)] if n>=32 else []
     diagnostics["sampling"] = "public-constraints-v2"
     diagnostics["policy_weighted"] = bool(diagnostics["sites"])
-    diagnostics["sampling_note"] = ("未立直家的暗手从未见牌中抽取，可能低估中后巡的听牌和放铳风险。"
-                                    if len(position.forbidden) < 3 else
-                                    "立直家的听口按公开牌面模拟，实际等待和危险度可能不同。")
+    diagnostics["open_meld_conditioned"] = bool(getattr(position, "open_threats", None))
+    if len(position.forbidden) >= 3:
+        diagnostics["sampling_note"] = "立直家的听口按公开牌面模拟，实际等待和危险度可能不同。"
+    elif getattr(position, "open_threats", None):
+        diagnostics["sampling_note"] = "多副露家按巡目引入了听牌采样，其余未立直家从未见牌抽取，仍可能低估特定读牌和放铳风险。"
+    else:
+        diagnostics["sampling_note"] = "未立直家的暗手从未见牌中抽取，可能低估中后巡的听牌和放铳风险。"
     return dict(version=1,seed=seed,diagnostics=diagnostics,model_tag=getattr(model,"tag",None),
                 actions=[[o["mjai_type"],o["pai"]] for o in options],
                 sides=[dict(counts[i],**{k:stats[i][k] for k in fields}) for i in (0,1)],

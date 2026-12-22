@@ -410,6 +410,40 @@ class PublicJobs(unittest.TestCase):
             dict(action_idx=38, mjai_type="chi", pai="4m", consumed=["6m","5mr"]), None)
         self.assertEqual(result["data"]["38"]["paired_n"], 3)
 
+    def test_open_meld_threats_condition_tenpai_and_fallback_cleanly(self):
+        h, seat, _ = example(PRESSURE)
+        view = PublicPosition.from_events(h, seat)
+        # Seat (seat + 1) % 4 has 2 open melds and is not riichi; forbidden stays riichi-only.
+        open_seat = (seat + 1) % 4
+        self.assertEqual(set(view.forbidden), {2, 3})
+        self.assertIn(open_seat, view.open_threats)
+        open_n, opp_turn, own_river = view.open_threats[open_seat]
+        self.assertEqual(open_n, 2)
+        self.assertGreater(opp_turn, 0)
+        self.assertTrue(own_river)
+
+        # Across 30 seeds, 2-meld opponent gets real tenpai proposals while conserving pool.
+        tenpai_count = 0
+        for seed in range(30):
+            env, sampled, _ = view.sample(seed)
+            self.assertEqual(public_history(sampled, seat), h)
+            if riichienv.calculate_shanten(env.hands[open_seat]) == 0:
+                tenpai_count += 1
+        self.assertGreaterEqual(tenpai_count, 5)
+
+        # If sample_tenpai returns None for the open-meld seat, fallback to uniform draw must still succeed.
+        real_sampler = __import__("backend.analysis.public_tenpai", fromlist=["sample_tenpai"]).sample_tenpai
+
+        def fail_only_open(pool, forbidden, rng, *, attempts=160, fixed=0):
+            if fixed >= 2:
+                return None
+            return real_sampler(pool, forbidden, rng, attempts=attempts, fixed=fixed)
+
+        with patch("backend.analysis.public_tenpai.sample_tenpai", side_effect=fail_only_open):
+            env, sampled, _ = view.sample(7)
+            self.assertEqual(len(env.hands[open_seat]), 7)
+            self.assertEqual(public_history(sampled, seat), h)
+
 
 if os.getenv("DOJO_MODEL_TEST"):
     class PublicSimulationTests(unittest.TestCase):

@@ -144,7 +144,9 @@ def _choice(view, c):
         draw = TILE_CN[max(c["ai_only"], key=lambda d: d["rem"])["pai"]]
         return f"切{a}保留进{draw}的机会，切{b}会失去这条路线。"
     delta = c["user_ukeire"] - c["ai_ukeire"]
-    return f"切{b}多{delta}枚进张。" if delta else f"切{a}和{b}的进张相同。"
+    if delta:
+        return f"切{b if delta > 0 else a}多{abs(delta)}枚进张。"
+    return f"切{a}和{b}的进张相同。"
 
 
 def hand_direction(view, c):

@@ -150,6 +150,8 @@ def _shapes(view, cuts, simple):
             note = "还留着幺九牌"
         rows.append(dict(label="保留", cut=cut, groups=real_groups(raw, [group]), note=note))
     if rows:
+        if len(rows) == 1 and rows[0].get("cut") != cuts[0]:
+            return None
         title = "两手各留什么" if len(rows) == 2 else "可以保留的牌组"
         if simple:
             title = f"切{TILE_CN[cuts[0]]} · 往断幺九做"

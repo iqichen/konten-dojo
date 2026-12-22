@@ -41,8 +41,10 @@ def spare_tiles(view, first, other, *, pairs=False):
     na, nb = remaining(a), remaining(b)
     x, y = TILE_CN[first], TILE_CN[other]
     counts[a] -= 1
+    pair_count = sum(1 for n in counts.values() if n >= 2)
+    need_pair = pairs or pair_count == 0
     block = tile_block(counts, b)
-    if na == 0 and nb:
+    if na == 0 and nb and need_pair:
         return f"{x}四张全见，留着也配不成对子，{y}还有{nb}张没露面。"
     if block:
         group, label = block
@@ -56,7 +58,7 @@ def spare_tiles(view, first, other, *, pairs=False):
             link = TILE_CN[max(adjacent, key=remaining)]
             start = "两张都不拆对，" if pairs else ""
             return start + f"切{x}留下{y}，还能接{link}做顺子。"
-    if nb > na:
+    if nb > na and need_pair:
         return f"想再配一对，{y}还有{nb}张未见，{x}只剩{na}张未见。"
     if pairs:
         return f"单看七对子，{y}有{nb}张未见，{x}有{na}张。"

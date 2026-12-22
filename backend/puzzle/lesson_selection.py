@@ -8,7 +8,7 @@ from collections import Counter
 
 from backend.analysis.intent_analyzer import compute_discard_ukeire, count_visible_tiles
 from backend.ai.satori_engine import TILE_NAMES_37, mjai_to_deaka
-from backend.analysis.public_context import compare_public_context, safe_tiles
+from backend.analysis.public_context import compare_public_context, open_meld_count, safe_tiles
 
 
 LEVELS = ("silver", "gold", "jade", "throne")
@@ -43,7 +43,7 @@ def threat_safety(board):
     for seat in range(1, 4):
         if declared[seat]:
             safe.append(set(safe_tiles(board, seat)))
-        elif sum(m["type"] in ("chi", "pon", "daiminkan", "kakan") for m in melds[seat]) >= 2:
+        elif open_meld_count(melds[seat]) >= 2:
             # No riichi acceptance time, so only that player's river counts.
             safe.append({mjai_to_deaka(d["pai"]) for d in rivers[seat]})
     return safe

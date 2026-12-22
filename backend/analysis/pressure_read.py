@@ -1,6 +1,7 @@
 """Compare public genbutsu coverage against actual progress and dora cost."""
 
 from backend.ai.satori_engine import TILE_CN
+from backend.analysis.public_context import opponent_threats
 
 _SEATS = ("自家", "下家", "对家", "上家")
 
@@ -9,7 +10,7 @@ def distance(shanten):
     return "听牌" if shanten == 0 else "一两三四五六七八"[shanten - 1] + "向听"
 
 
-def pressure_read(c, context, pairs):
+def pressure_read(c, context, pairs, view=None):
     defense = context["defense"]
     if not defense["summary"]:
         return None
@@ -31,8 +32,20 @@ def pressure_read(c, context, pairs):
         lead += "，" + dora["summary"].rstrip("。")
     follow = defense["summary"]
     if not defense[push+"_safe"]:
-        covered = "、".join(_SEATS[i] for i in defense[safe+"_safe"])
-        rest = "、".join(_SEATS[i] for i in defense["threats"] if i not in defense[safe+"_safe"])
+        covered_seats = defense[safe+"_safe"]
+        covered = "、".join(_SEATS[i] for i in covered_seats)
+        rest = "、".join(_SEATS[i] for i in defense["threats"] if i not in covered_seats)
         caution = f"仍须防{rest}" if rest else f"{b}还没确认安全"
-        follow = f"现物{a}能防{covered}的立直，{caution}。"
+        if view is not None:
+            r_seats, o_seats = opponent_threats(view)
+            riichi, open_m = set(r_seats), set(o_seats)
+        else:
+            riichi, open_m = set(defense["threats"]), set()
+        if covered_seats and all(i in riichi for i in covered_seats):
+            target = f"{covered}的立直"
+        elif covered_seats and all(i in open_m for i in covered_seats):
+            target = f"{covered}的副露"
+        else:
+            target = covered
+        follow = f"现物{a}能防{target}，{caution}。"
     return dict(lead=lead + "。", follow=follow)

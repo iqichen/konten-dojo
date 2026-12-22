@@ -5,10 +5,29 @@ from backend.ai.satori_engine import TILE_CN, mjai_to_deaka
 
 
 _SEATS = ("自家", "下家", "对家", "上家")  # rotate_kyoku_state order
+_OPEN_MELD_TYPES = frozenset(("chi", "pon", "daiminkan", "kakan"))
 
 
 def _seats(indices: list[int]) -> str:
     return "、".join(_SEATS[i] for i in indices)
+
+
+def open_meld_count(calls) -> int:
+    """Count visible open melds (chi/pon/daiminkan/kakan), excluding closed ankans."""
+    if not isinstance(calls, list):
+        return 0
+    return sum(1 for m in calls if isinstance(m, dict) and m.get("type") in _OPEN_MELD_TYPES)
+
+
+def opponent_threats(board: dict) -> tuple[list[int], list[int]]:
+    """Return (riichi_seats, open_meld_seats) among relative opponent seats 1..3."""
+    declared = board.get("riichi_declared")
+    riichi = ([i for i in range(1, 4) if declared[i] is True]
+              if isinstance(declared, list) and len(declared) == 4 else [])
+    melds = board.get("melds")
+    open_seats = ([i for i in range(1, 4) if i not in riichi and open_meld_count(melds[i]) >= 2]
+                  if isinstance(melds, list) and len(melds) == 4 else [])
+    return riichi, open_seats
 
 
 def safe_tiles(board, seat):
@@ -17,6 +36,10 @@ def safe_tiles(board, seat):
     if not isinstance(rivers, list) or len(rivers) != 4 or not rivers[seat]:
         return {}
     safe = {mjai_to_deaka(t["pai"]): seat for t in rivers[seat]}
+    declared = board.get("riichi_declared")
+    is_riichi = isinstance(declared, list) and len(declared) == 4 and declared[seat] is True
+    if not is_riichi:
+        return safe
     timing = board.get("reach_offsets")
     offsets = timing[seat] if isinstance(timing, list) and len(timing) == 4 else None
     if (isinstance(offsets, list) and len(offsets) == 4
@@ -29,10 +52,7 @@ def safe_tiles(board, seat):
 
 
 def compare_defense(board: dict, ai: str | None, user: str | None) -> dict:
-    declared = board.get("riichi_declared")
-    threats = []
-    if isinstance(declared, list) and len(declared) == 4:
-        threats = [i for i in range(1, 4) if declared[i] is True]
+    threats, _ = opponent_threats(board)
     result = {"threats": threats, "ai_safe": [], "user_safe": [], "summary": "", "detail": ""}
     rivers = board.get("discards")
     if not (threats and ai and user and isinstance(rivers, list) and len(rivers) == 4):

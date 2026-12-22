@@ -114,3 +114,59 @@ class DecisionTipTests(unittest.TestCase):
         self.assertIn("发这组役牌", tip["lead"])
         self.assertNotIn("立直", tip["lead"] + tip["follow"])
 
+    def test_risk_led_defense_against_open_melds_and_sibling_guards(self):
+        from backend.analysis.public_context import open_meld_count, opponent_threats
+
+        # 1 open + 1 ankan or 2 ankans must NOT count as 2 open melds
+        self.assertEqual(open_meld_count([{"type": "ankan", "tiles": ["1m"] * 4},
+                                          {"type": "ankan", "tiles": ["2m"] * 4}]), 0)
+        self.assertEqual(open_meld_count([{"type": "kakan", "tiles": ["C"] * 4},
+                                          {"type": "ankan", "tiles": ["2m"] * 4}]), 1)
+        self.assertEqual(open_meld_count([{"type": "pon", "tiles": ["C"] * 3},
+                                          {"type": "pon", "tiles": ["6p"] * 3}]), 2)
+
+        # Reproduce 5p vs 4m hand: 4m 4p 4p 5p 7p 8p 123s 567s 88s with 2-meld kamicha
+        b = board_for("4m 4p 4p 5p 7p 8p 1s 2s 3s 5s 6s 7s 8s 8s", seat="西", round_label="南2局")
+        b["melds"][3] = [{"type": "pon", "tiles": ["C"] * 3}, {"type": "pon", "tiles": ["6p"] * 3}]
+        b["discards"][3] = [{"pai": "W"}, {"pai": "8p"}, {"pai": "7p"}]
+        self.assertEqual(opponent_threats(b), ([], [3]))
+
+        ev = [
+            dict(p_deal_in_now=0.005, components=dict(speed=1.78, shape=0.24, value=-0.14, risk=2.89, residual=0.37)),
+            dict(p_deal_in_now=0.100, components=dict(speed=2.06, shape=2.52, value=-0.13, risk=-1.10, residual=0.27)),
+        ]
+        exp = explain_discard(b, "5p", "4m", evidence=ev)["explanation"]
+        self.assertEqual(exp["topic"], "押退判断")
+        self.assertIsNone(exp["diagram"])
+        self.assertIn("上家副露", exp["tip"]["lead"])
+        self.assertIn("切四万多 4 枚进张", exp["tip"]["lead"])
+        self.assertIn("即时放铳风险", exp["tip"]["follow"])
+        self.assertLessEqual((exp["tip"]["lead"] + exp["tip"]["follow"]).count("。"), 2)
+
+        # Without evidence: never hallucinate "想再配一对" when 2 pairs already exist, and never draw one-sided user diagram
+        no_ev = explain_discard(b, "5p", "4m")["explanation"]
+        self.assertNotIn("想再配一对", no_ev["tip"]["lead"] + no_ev["tip"]["follow"])
+        self.assertNotIn("多-", no_ev["tip"]["follow"])
+        self.assertIsNone(no_ev["diagram"])
+
+        # Genbutsu against 2-meld opponent under risk-led evidence names 现物
+        b_gen = board_for("4m 4p 4p 5p 7p 8p 1s 2s 3s 5s 6s 7s 8s 8s", seat="西", round_label="南2局")
+        b_gen["melds"][3] = [{"type": "pon", "tiles": ["C"] * 3}, {"type": "pon", "tiles": ["6p"] * 3}]
+        b_gen["discards"][3] = [{"pai": "5p"}, {"pai": "8p"}]
+        exp_gen = explain_discard(b_gen, "5p", "4m", evidence=ev)["explanation"]
+        self.assertEqual(exp_gen["topic"], "押退判断")
+        self.assertIn("先切现物五筒", exp_gen["tip"]["lead"])
+
+        # Contradiction guard: risk component high but AI p_deal_in_now is higher -> do NOT trigger defense tip
+        ev_bad = [
+            dict(p_deal_in_now=0.10, components=dict(speed=1.0, shape=0.0, value=0.0, risk=3.0, residual=0.0)),
+            dict(p_deal_in_now=0.02, components=dict(speed=1.0, shape=0.0, value=0.0, risk=-1.0, residual=0.0)),
+        ]
+        exp_bad = explain_discard(b, "5p", "4m", evidence=ev_bad)["explanation"]
+        self.assertNotEqual(exp_bad["topic"], "押退判断")
+
+        # Missing / NaN evidence must not crash or default to zero
+        ev_nan = [dict(p_deal_in_now=float("nan")), dict(p_deal_in_now=0.1)]
+        exp_nan = explain_discard(b, "5p", "4m", evidence=ev_nan)["explanation"]
+        self.assertNotEqual(exp_nan["topic"], "押退判断")
+
