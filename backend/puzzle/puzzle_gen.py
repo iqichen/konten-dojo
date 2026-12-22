@@ -21,12 +21,16 @@ from backend.engine.board_utils import (
     rotate_kyoku_state,
 )
 from backend.analysis.intent_analyzer import compute_discard_ukeire, count_visible_tiles
-from backend.puzzle.lesson_selection import LEVELS, SAMPLE_SIZE, lesson_rank, practice_goal
-from backend.analysis.public_context import safe_tiles
+from backend.puzzle.lesson_selection import (
+    LEVELS, LEVEL_ALIASES, SAMPLE_SIZE, lesson_choices, lesson_rank, practice_goal,
+    push_fold_alternative, threat_safety,
+)
 from backend.analysis.public_rollout import PublicRun
 from backend.engine.seat_history import public_history
 from backend.ai.satori_network import OUTCOME_COMPONENTS
 from backend.ai.satori_engine import (
+    Q_BAD_MIN,
+    Q_BEST_MAX,
     display_weight,
     grade_q,
     SatoriModel,
@@ -57,10 +61,17 @@ class PuzzleBank:
 
     POOL_CAP = 40
     ANALYSIS_CACHE_LIMIT = 20
-    SCENARIO_KEYS = ("all", "efficiency", "call", "riichi", "defense", "all_last")
+    SCENARIO_KEYS = ("all", "efficiency", "call", "riichi", "safe_fold", "push_fold", "defense", "all_last")
+    # Teaching preferences reuse broad buckets, including their turn sampling.
+    SHARED_BUCKETS = {"basic_eff": "efficiency", "shape_value": "efficiency", "counter_intuitive": "all"}
     SCENARIO_CN = {
-        "all": "综合随机",
-        "efficiency": "牌效何切",
+        "all": "本场综合",
+        "efficiency": "基础牌效",
+        "basic_eff": "基础牌效",
+        "shape_value": "好形打点",
+        "safe_fold": "现物避铳",
+        "push_fold": "攻守押引",
+        "counter_intuitive": "逆直觉切",
         "defense": "无现避铳",
         "riichi": "立直抉择",
         "call": "鸣牌判断",
@@ -230,7 +241,7 @@ class PuzzleBank:
     @classmethod
     def _normalize_stage(cls, stage: str) -> str:
         s = cls.LEGACY_STAGE_MAP.get(stage, stage)
-        return s if s in cls.SCENARIO_KEYS else "all"
+        return s if s in cls.SCENARIO_CN else "all"
 
     @staticmethod
     def _classify_scenarios(
@@ -245,13 +256,10 @@ class PuzzleBank:
         # All seat numbers below are relative to the player on the rotated board.
         # A threat is visible pressure, independent of the actual waits or ron tiles.
         declared = board["riichi_declared"]
-        threats = [
-            seat for seat in range(1, 4)
-            if declared[seat] or sum(m["type"] in ("chi", "pon", "daiminkan", "kakan")
-                                     for m in board["melds"][seat]) >= 2
-        ]
+        threats = threat_safety(board)
         hand = board["human_hand"]
-        is_defense = False
+        pressure = None
+        push_fold = False
         shanten = None
         if (
             threats
@@ -259,27 +267,25 @@ class PuzzleBank:
             and not is_riichi
             and not declared[0]
             and len(hand) % 3 == 2
-            and (shanten := int(riichienv.calculate_shanten(hand_to_136(hand)))) >= 1
+            and "dahai" in mtypes
         ):
-            common_safe = set(map(mjai_to_deaka, hand))
-            for seat in threats:
-                if declared[seat]:
-                    # Includes discards by any player after riichi was accepted.
-                    common_safe.intersection_update(safe_tiles(board, seat))
-                else:
-                    common_safe.intersection_update(mjai_to_deaka(d["pai"]) for d in board["discards"][seat])
-            is_defense = not common_safe
+            shanten = int(riichienv.calculate_shanten(hand_to_136(hand)))
+            common_safe = set(map(mjai_to_deaka, hand)).intersection(*threats)
+            pressure = "safe_fold" if common_safe else "defense"
+            push_fold = push_fold_alternative(board, all_cands, threats) is not None
 
         is_all_last = int(env.round_wind) == 1 and int(env.kyoku_idx) == 3
-        is_eff = not is_call and not is_riichi and not threats
+        is_eff = mtypes == {"dahai"} and not threats and not declared[0]
 
         tags: List[str] = ["all"]
         if is_call:
             tags.append("call")
         if is_riichi:
             tags.append("riichi")
-        if is_defense:
-            tags.append("defense")
+        if pressure:
+            tags.append(pressure)
+        if push_fold:
+            tags.append("push_fold")
         if is_all_last:
             tags.append("all_last")
         if is_eff:
@@ -289,12 +295,12 @@ class PuzzleBank:
             primary = "call"
         elif is_riichi:
             primary = "riichi"
-        elif is_defense:
-            primary = "defense"
+        elif pressure:
+            primary = pressure
         elif is_all_last:
             primary = "all_last"
         else:
-            primary = "efficiency"
+            primary = "efficiency" if is_eff else "all"
         return primary, tags, shanten
 
     @staticmethod
@@ -320,11 +326,11 @@ class PuzzleBank:
         q0, q1 = float(qs[0]), float(qs[1])
         dq01 = q0 - q1
         if num_choices == 2 or (allow_small and len(qs) < 4):
-            return (float(ps[0]) + float(ps[1])) >= 72.0 and 0.18 <= dq01 <= 0.95
+            return (float(ps[0]) + float(ps[1])) >= 72.0 and 0.18 <= dq01 <= Q_BAD_MIN
         if len(qs) < 4:
             return False
         dq03 = q0 - float(qs[3])
-        return float(sum(ps[:4])) >= 72.0 and 0.15 <= dq01 <= 0.90 and 0.60 <= dq03 <= 3.00
+        return float(sum(ps[:4])) >= 72.0 and 0.15 <= dq01 <= Q_BAD_MIN and 0.60 <= dq03 <= 3.00
 
     @classmethod
     def _matches_any_window_np(cls, q_row: np.ndarray, prob_row: np.ndarray, mask_row: np.ndarray) -> bool:
@@ -406,6 +412,8 @@ class PuzzleBank:
     SCENARIO_TURN_POOL = {
         "all": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
         "efficiency": [3, 4, 5, 6, 7, 8],
+        "safe_fold": [7, 8, 9, 10, 11, 12, 13, 14],
+        "push_fold": [7, 8, 9, 10, 11, 12, 13, 14],
         "defense": [7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
         "riichi": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
         "call": [4, 5, 6, 7, 8, 9, 10],
@@ -414,6 +422,8 @@ class PuzzleBank:
     SCENARIO_MIN_TURN = {
         "all": 4,
         "efficiency": 3,
+        "safe_fold": 6,
+        "push_fold": 6,
         "defense": 6,
         "riichi": 4,
         "call": 4,
@@ -543,7 +553,8 @@ class PuzzleBank:
                         board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
                         primary_st, tags, sh = self._classify_scenarios(env, all_cands, board)
                         # For scarce riichi/defense decisions, any turn >= min_turn is an immediate high-value hit
-                        eff_min_turn = self.SCENARIO_MIN_TURN.get(target_stage, min_turn) if target_stage in ("riichi", "defense") else min_turn
+                        scarce = target_stage in ("riichi", "defense", "safe_fold", "push_fold")
+                        eff_min_turn = self.SCENARIO_MIN_TURN[target_stage] if scarce else min_turn
                         is_target_hit = (
                             target_stage in tags
                             and turn >= eff_min_turn
@@ -607,11 +618,12 @@ class PuzzleBank:
         num_choices: int,
         target_turn: Optional[int] = None,
         max_turn_diff: Optional[int] = None,
-        level: str = "standard",
+        level: str = "gold",
         relax_window: bool = False,
     ) -> Optional[dict]:
         cands = []
-        for i, item in enumerate(self.pool[stage]):
+        pool = self.pool[self.SHARED_BUCKETS.get(stage, stage)]
+        for i, item in enumerate(pool):
             if relax_window:
                 # Calls and riichi may have fewer than four legal choices.
                 min_size = 2 if stage in ("call", "riichi") else (num_choices or 4)
@@ -622,20 +634,25 @@ class PuzzleBank:
             dist = abs(item["turn"] - target_turn) if target_turn is not None else 0
             if max_turn_diff is not None and dist > max_turn_diff:
                 continue
-            cands.append((dist, random.random(), i))
+            # Prefer distinct grades, but retain close calls for sparse pools.
+            options = item["valid_cands"]
+            tied = num_choices == 2 and options[0]["q"] - options[1]["q"] <= Q_BEST_MAX
+            # For four choices favor a full spread within the same turn distance.
+            spread = num_choices == 4 and len(options) >= 4 and options[0]["q"] - options[3]["q"] >= Q_BAD_MIN
+            cands.append((tied, dist, not spread, random.random(), i))
         if not cands:
             return None
         cands.sort()
-        if level == "standard":
-            return self.pool[stage].pop(cands[0][2])
+        if level == "gold" and stage != "shape_value":
+            return pool.pop(cands[0][-1])
 
         def preference(entry):
-            item = self.pool[stage][entry[2]]
+            item = pool[entry[-1]]
             display_stage = item["stage"] if stage == "all" else stage
             return lesson_rank(level, display_stage, num_choices, item["board"], item["valid_cands"])
 
         chosen = max(cands[:SAMPLE_SIZE], key=preference)
-        return self.pool[stage].pop(chosen[2])
+        return pool.pop(chosen[-1])
 
     def _expand_riichi_candidates(
         self,
@@ -813,7 +830,7 @@ class PuzzleBank:
         all_cands = self._expand_riichi_candidates(all_cands, env_snap, kyoku_events, pov_seat)
         is_free = (num_choices == 0)
         top_k = 4 if is_free else num_choices
-        cands = all_cands[: max(2, min(len(all_cands), top_k))]
+        cands = lesson_choices(stage, num_choices, board, all_cands)
         if not is_free and top_k >= 4:
             # Keep the 4 core choices intact AND attach any extra legal self-turn special actions
             # (立直·切 X / 暗杠 / 加杠 / 自摸) outside the 4 discard slots (up to 6 total options)
@@ -839,10 +856,6 @@ class PuzzleBank:
                         break
                 if extra_special:
                     cands = cands + extra_special
-        elif stage == "riichi" and not any(c["mjai"].get("type") == "reach" for c in cands):
-            best_reach = next((c for c in all_cands if c["mjai"].get("type") == "reach"), None)
-            if best_reach is not None and len(cands) >= 2:
-                cands = cands[:-1] + [best_reach]
 
         actual_cand = self._find_matching_candidate(all_cands, must_include_idx, must_include_label)
         actual_idx = actual_cand["idx"] if actual_cand is not None else None
@@ -870,7 +883,7 @@ class PuzzleBank:
         for i, opt in enumerate(ordered):
             opt["letter"] = letters[i] if i < len(letters) else str(i + 1)
 
-        stage_cn = self.SCENARIO_CN.get(stage, "综合随机")
+        stage_cn = self.SCENARIO_CN.get(stage, "本场综合")
         puzzle_id = uuid.uuid4().hex[:12]
 
         pz_obj = {
@@ -910,10 +923,12 @@ class PuzzleBank:
         stage: str,
         num_choices: int,
         cancel_check: Optional[Callable[[], bool]] = None,
-        level: str = "standard",
+        level: str = "gold",
     ) -> Optional[Tuple[dict, dict]]:
         picked = None
-        target_turn = self._sample_target_turn(stage)
+        bucket = self.SHARED_BUCKETS.get(stage, stage)
+        sample_lessons = level != "gold" or stage == "shape_value"
+        target_turn = self._sample_target_turn(bucket)
         max_batches = 6 if stage in ("call", "riichi", "defense") else 4
         for attempt in range(max_batches):
             if cancel_check is not None and cancel_check():
@@ -921,17 +936,17 @@ class PuzzleBank:
             with self.lock:
                 max_diff = 2 if attempt == 0 else (3 if attempt == 1 else None)
                 picked = self._pop_matching(stage, num_choices, target_turn=target_turn,
-                                            max_turn_diff=max_diff if level == "standard" else None,
+                                            max_turn_diff=None if sample_lessons else max_diff,
                                             level=level)
             if picked is not None:
                 break
             collected = self._rollout_batch_rounds(
-                target_stage=stage,
+                target_stage=bucket,
                 target_n=num_choices,
                 n_rounds=self._batch_rounds,
-                min_turn=target_turn if attempt < 2 else self.SCENARIO_MIN_TURN.get(stage, self.MIN_COLLECT_TURN),
+                min_turn=target_turn if attempt < 2 else self.SCENARIO_MIN_TURN.get(bucket, self.MIN_COLLECT_TURN),
                 cancel_check=cancel_check,
-                sample_lessons=level != "standard",
+                sample_lessons=sample_lessons,
             )
             if collected:
                 with self.lock:
@@ -943,27 +958,13 @@ class PuzzleBank:
             if cancel_check is not None and cancel_check():
                 return None
 
-        if picked is None and level != "standard":
+        if picked is None:
             # Check the last batch as well. Relax only the original Q window,
             # never borrow another scenario or generate more for difficulty.
             with self.lock:
                 picked = self._pop_matching(stage, num_choices, target_turn, level=level)
                 if picked is None:
                     picked = self._pop_matching(stage, num_choices, target_turn, level=level, relax_window=True)
-        elif picked is None:
-            with self.lock:
-                pool_list = self.pool[stage] or self.pool["all"]
-                if pool_list:
-                    eff_k = 4 if num_choices == 0 else num_choices
-                    def _score_fallback(item):
-                        vc = item["valid_cands"]
-                        enough = 1 if len(vc) >= eff_k else 0
-                        dq01 = vc[0]["q"] - vc[1]["q"]
-                        has_trap = 1 if (eff_k == 4 and len(vc) >= 4 and (vc[0]["q"] - vc[3]["q"]) >= 0.60) else 0
-                        return (enough, has_trap, -abs(dq01 - 0.35))
-
-                    best_i = max(range(len(pool_list)), key=lambda i: _score_fallback(pool_list[i]))
-                    picked = pool_list.pop(best_i)
 
         if picked is None:
             raise RuntimeError("未能生成足够有效选项的题目，请重试")
@@ -990,7 +991,11 @@ class PuzzleBank:
             replay_info=picked["replay"],
         )
         pz_obj["level"] = level
-        if level != "standard":
+        # Keep the specific scenario for action expansion and prompts, while
+        # exporting the actual room filter, including 本场综合.
+        pz_obj["stage"] = stage
+        pz_obj["stage_cn"] = self.SCENARIO_CN[stage]
+        if level != "gold":
             pz_obj["practice_goal"] = practice_goal(display_stage, pz_obj["board"], pz_obj["ranked"])
         return pz_obj, job_meta
 
@@ -1057,10 +1062,13 @@ class PuzzleBank:
         )
         return pz_obj
 
-    def get_puzzle(self, stage: str = "all", num_choices: int = 4, level: str = "standard") -> dict:
+    def get_puzzle(self, stage: str = "all", num_choices: int = 4, level: str = "gold") -> dict:
+        level = LEVEL_ALIASES.get(level, level)
         if level not in LEVELS:
-            raise ValueError("未知的练习难度")
+            raise ValueError("未知的训练场")
         stage = self._normalize_stage(stage)
+        if stage == "efficiency":
+            stage = {"silver": "basic_eff", "gold": "shape_value"}.get(level, "efficiency")
         num_choices = self._normalize_num_choices(num_choices)
         key = (stage, num_choices, level)
         with self.pause_background():

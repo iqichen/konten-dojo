@@ -15,16 +15,16 @@ async function run(browser) {
     if (r.url().endsWith("/api/puzzle_public_rollout")) requests.push(r.postDataJSON());
   });
   const card = page.locator(".pz-diff-card");
-  const box = card.locator(".pz-public-box");
+  const box = card.locator(".pz-comparison");
   const deep = page.locator("#pzDeepBtn");
   const done = n => page.waitForFunction(n => pzData.n_rollouts === n &&
     pzData.analysis_status === "ready", n, {timeout:300000});
   // Keep the real puzzle IDs and rollout service, restricting the sample to discards.
   await page.route("**/api/puzzle", route => route.continue({
-    postData:JSON.stringify({...route.request().postDataJSON(), stage:"efficiency", num_choices:4})
+    postData:JSON.stringify({...route.request().postDataJSON(), stage:"shape_value", num_choices:4})
   }));
   const generated = () => page.waitForFunction(() => pzData?.puzzle_id && !pzLoading && !pzRevealed);
-  await page.goto(testOrigin + "/?level=challenge");
+  await page.goto(testOrigin + "/?level=gold&stage=shape_value");
   await generated();
   await done(80);
   const [id,first] = await page.evaluate(() => [pzData.puzzle_id,pzData.ranked[0]]);
@@ -43,7 +43,7 @@ async function run(browser) {
   });
   await card.locator(".pz-score-row").nth(2).click();
   assert.equal(await card.locator(".pz-radar").count(),0);
-  assert(await box.evaluate(el => el.offsetWidth === el.parentElement.clientWidth));
+  assert(await box.locator(".pz-public-box").evaluate(el => el.offsetWidth === el.parentElement.clientWidth));
   await card.locator(".pz-score-row").nth(1).click();
   assert.equal(await card.locator(".pz-radar").count(),1);
   assert.equal(await deep.innerText(),"500盘");

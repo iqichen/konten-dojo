@@ -46,29 +46,46 @@ function puzzleRadar(target, choices, other) {
     const score = o => max === min ? .57 : .18 + .78 * (o.components[key] - min) / (max - min);
     return {point, score};
   });
+  const seals = [
+    ["速","速度：进张与听牌推进"], ["形","牌形：好形与搭子质量"],
+    ["势","局势：场况、顺位与综合余项"], ["守","守备：避铳与防守安全"],
+    ["番","打点：番数与和牌价值"],
+  ];
+  const differences = spokes.map(({score}, i) => ({i, delta:score(first) - score(other)}));
+  const leaders = differences.filter(d => Math.abs(d.delta) >= .12)
+    .sort((a,b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0,2);
+  const seal = ([name, hint], i) => {
+    const lead = leaders.find(d => d.i === i);
+    const tone = lead ? (lead.delta > 0 ? " primary" : " secondary") : "";
+    return `<g class="pz-seal${tone}" transform="translate(${spokes[i].point(90)})">
+      <title>${hint}</title>
+      <text y="0" dy=".35em"><title>${hint}</title>${name}</text>
+    </g>`;
+  };
+  const gradient = target.live ? "playRadarFill" : "pzRadarFill";
   const grid = [24,48,72].map(r => `<path d="M${spokes.map(s => s.point(r)).join("L")}Z"/>`).join("");
   const layer = (o, color, dashed) => {
     const points = spokes.map(s => s.point(72 * s.score(o)));
     return `<g fill="${color}">
-      <polygon points="${points.join(" ")}" stroke="${color}" fill-opacity="${dashed ? .11 : .17}"
-        stroke-width="2" stroke-linejoin="round" ${dashed ? 'stroke-dasharray="5 3"' : ""}/>
-      ${points.map(([x,y]) => `<circle cx="${x}" cy="${y}" r="2.6"/>`).join("")}
+      <polygon points="${points.join(" ")}" stroke="${color}" fill="${dashed ? color : `url(#${gradient})`}"
+        stroke-width="2" stroke-linejoin="round" ${dashed ? 'fill-opacity=".09" stroke-dasharray="5 3"' : ""}/>
+      ${points.map(([x,y]) => `<circle cx="${x}" cy="${y}" r="2.2"/>`).join("")}
     </g>`;
   };
   const label = o => evidenceText(puzzleActionName(o));
   return `<figure class="pz-radar">
-    <svg viewBox="0 0 210 177" role="img" aria-label="首选 ${label(first)} 与 ${label(other)} 五维对比">
-      <title>各轴按本题候选归一化，越外分量越高。安全分与即时放铳概率分开显示。「其他」是其余四项未解释的分数，不代表顺位。</title>
+    <svg viewBox="0 -14 210 202" role="img" aria-label="首选 ${label(first)} 与 ${label(other)} 五维对比">
+      <defs><radialGradient id="${gradient}" gradientUnits="userSpaceOnUse" cx="105" cy="95" r="72">
+        <stop stop-color="#34d399" stop-opacity=".08"/>
+        <stop offset="1" stop-color="#5eead4" stop-opacity=".34"/>
+      </radialGradient></defs>
+      <title>各轴按本题候选归一化，越外分量越高。安全分与即时放铳概率分开显示。「势」是综合余项，不能单独解读为顺位。</title>
       <g fill="none" stroke="#96c6b5" stroke-opacity=".26">
         ${grid}<path d="${spokes.map(s => `M105 95L${s.point(72)}`).join("")}" stroke-opacity=".18"/>
       </g>
-      ${layer(first,"#69e1bd",false)}${layer(other,"#f4c66b",true)}
-      <g fill="#d3e6dc" text-anchor="middle" font-size="15">
-        <text x="105" y="16">速度</text><text x="188" y="58">牌形</text>
-        <text x="151" y="172" fill="#a4bdb4" font-size="14">其他</text><text x="59" y="172">安全</text>
-        <text x="31" y="58">打点</text>
-      </g>
-    </svg><figcaption><span>${label(first)}</span><span>${label(other)}</span></figcaption></figure>`;
+      ${layer(first,"#5eead4",false)}${layer(other,"#f5b95b",true)}
+      <g text-anchor="middle">${seals.map(seal).join("")}</g>
+    </svg></figure>`;
 }
 
 function rolloutStatus(target) {
@@ -77,10 +94,15 @@ function rolloutStatus(target) {
   return {error:"模拟未完成", cancelled:"已取消"}[target.analysis_status] || "";
 }
 
-function publicEvidence(target, pick) {
-  if (!target.puzzle_id) return "";
+function publicEvidence(target, pick, radar = "", other) {
+  if (!target.puzzle_id && !radar) return "";
   const first = target.ranked[0];
   const moves = gradeQ(first.q, pick.q).grade === "ok" ? [first] : [first, pick];
+  const legend = radar ? [first, other] : moves;
+  const key = legend.map(o => `<span>${evidenceText(puzzleActionName(o))}</span>`).join("");
+  // The simulation follows the submitted pick even when the radar selection changes.
+  const scope = radar && moves[1]?.action_idx !== other.action_idx
+    ? (moves[1] ? `仅对比${evidenceText(puzzleActionName(first))}与${evidenceText(puzzleActionName(pick))}` : "仅模拟首选") : "";
   const rows = moves.map(o => target.analysis?.[o.action_idx]);
   const ready = rows.every(Boolean) && target.analysis_status !== "computing";
   const n = ready ? target.n_rollouts : target.analysis_total;
@@ -101,12 +123,22 @@ function publicEvidence(target, pick) {
     </div>`;
   };
   const points = row => (row.robust_ev > 0 ? "+" : "") + row.robust_ev;
-  return `<div class="pz-public-box" role="group" aria-label="模拟，${labels.join(" / ")}">
-    <div class="pz-public-head"><b role="status">${title}</b>${button}</div>
-    ${!running && rolloutStatus(target) ? `<span role="status">${rolloutStatus(target)}</span>` : ""}
-    ${ready ? `${metric("和牌率", "win_rate", 50)}${metric("放铳率", "deal_in_rate", 25)}
-      <div class="pz-public-ev">局均收支<strong>${values(points, " vs ")}</strong></div>` : ""}
-  </div>`;
+  const status = !running && rolloutStatus(target);
+  const body = ready ? `${metric("和牌率", "win_rate", 50)}${metric("放铳率", "deal_in_rate", 25)}
+    <div class="pz-public-ev">局均收支<strong>${values(points, " vs ")}</strong></div>`
+    : radar && !status ? `<span>${running ? "正在估算和牌率、放铳率与局均收支" : "点击「500盘」查看和牌率、放铳率与局均收支"}</span>` : "";
+  return `<section class="pz-comparison" aria-label="${target.puzzle_id ? "模拟，" + labels.join(" / ") : "五维对比"}">
+    <div class="pz-comparison-head">
+      <div class="pz-legend">${key}</div>
+      ${target.puzzle_id ? `<div class="pz-public-head"><b role="status">${title}</b>${button}</div>` : ""}
+    </div>
+    ${radar}
+    ${target.puzzle_id && (body || status) ? `<div class="pz-public-box" role="group" aria-label="模拟，${labels.join(" / ")}">
+      ${scope ? `<small>${scope}</small>` : ""}
+      ${status ? `<span role="status">${status}</span>` : ""}
+      ${body}
+    </div>` : ""}
+  </section>`;
 }
 
 function handLink(tiles, label) {
@@ -230,7 +262,7 @@ function puzzleDiagram(diagram, dt, hand, interactive = true) {
 }
 
 function puzzleGlossary(target, explanation) {
-  if (target.level !== "guided") return "";
+  if (target.level !== "silver") return "";
   const terms = puzzleTerms(explanation).map(t => t.term);
   if (target.ranked.some(o => ["reach","dahai"].includes(o.mjai_type))) {
     const extra = target.ranked.every(o => o.shanten === 0) ? ["听牌"] : ["向听","进张"];
@@ -268,7 +300,7 @@ function puzzleDiffCard(target, pick, dt, diff) {
     ${puzzleDiagram(lesson?.diagram, dt, target.board.human_hand, !target.live)}
     ${target.live ? "" : puzzleGlossary(target, [lead, follow, target.practice_goal].join(" "))}
     ${meta?.actual ? `<div class="ms-origin-note">雀魂原局 · 实打 ${evidenceText(meta.actual)}</div>` : ""}
-    ${target.live && !other ? "" : `<div class="pz-comparison">${puzzleRadar(target, choices, other)}${publicEvidence(target, pick)}</div>`}
+    ${target.live && !other ? "" : publicEvidence(target, pick, puzzleRadar(target, choices, other), other)}
     </div></section>`;
 }
 

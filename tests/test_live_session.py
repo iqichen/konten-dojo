@@ -128,8 +128,8 @@ class DecisionGradeTests(unittest.TestCase):
         session._round_eval = session._make_empty_round_eval()
         session._human_match_eval = dict(decisions=0, top1_hits=0, bad_moves=0, q_loss_sum=0,
                                          weight_sum=0, recent=[])
-        for loss, expected in [(0, "ok"), (.10, "ok"), (.1001, "mid"), (.20, "mid"),
-                               (.9999, "mid"), (1.00, "bad"), (1.10, "bad")]:
+        for loss, expected in [(0, "ok"), (.20, "ok"), (.25, "ok"), (.2501, "mid"),
+                               (1.00, "mid"), (1.2499, "mid"), (1.25, "bad")]:
             with self.subTest(loss=loss):
                 qs = [0, -loss] + [-float("inf")] * (ACTION_SPACE - 2)
                 candidates = [dict(idx=i, mjai=dict(type="dahai", pai=p), q=qs[i])

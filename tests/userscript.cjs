@@ -6,6 +6,11 @@ const fs = require("node:fs");
 const script = fs.readFileSync(require.resolve("../integrations/konten-dojo.user.js"), "utf8");
 const noop = () => {};
 
+test("the connector stays at 3.3 and displays the server's bad moves", () => {
+  assert.match(script, /@version\s+3\.3\s*$/m);
+  assert.match(script, /\$\{s\.bad_moves\}恶手/);
+});
+
 test("full review panel uses Satori scores and retries an expired import with the replay", async () => {
   const requests = [], opened = [];
   const seat = {seat:2, name:"玩家", overall_play:85, overall_luck:60, bad_moves:1};

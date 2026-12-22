@@ -28,8 +28,8 @@ const pressure = () => ({
 const choice = (board, move = other, first = best) => assess({board, ranked: [first, move]}, move);
 
 test("unrounded Q loss determines the grade independently of genbutsu", () => {
-  for (const [loss, grade] of [[0, "ok"], [0.10, "ok"], [0.1001, "mid"], [0.20, "mid"],
-                               [0.9999, "mid"], [1.00, "bad"], [1.10, "bad"], [3, "bad"]]) {
+  for (const [loss, grade] of [[0, "ok"], [0.20, "ok"], [0.25, "ok"], [0.2501, "mid"],
+                               [1.00, "mid"], [1.2499, "mid"], [1.25, "bad"], [3, "bad"]]) {
     const move = cut("5m", -loss);
     assert.equal(choice(null, move).grade, grade);
     const result = choice(pressure(), move);
@@ -41,7 +41,7 @@ test("unrounded Q loss determines the grade independently of genbutsu", () => {
 });
 
 test("multiple correct answers, independent of pool size and rounded display weights", () => {
-  const options = [best, cut("4s", -0.10), cut("9p", -0.20), cut("N", -1)];
+  const options = [best, cut("4s", -0.25), cut("9p", -0.26), cut("N", -1.25)];
   ui.pzData = {ranked: options};
   assert.deepEqual(options.map(ui.puzzleGrade), ["ok", "ok", "mid", "bad"]);
   const alt = {...options[1], rel_prob: 0, q_diff: -2, is_best: false};

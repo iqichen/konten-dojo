@@ -16,7 +16,7 @@ def review(points=80, pov=2):
     seats = []
     for i in range(4):
         moves = [dict(ev_idx=12, turn=4, actual_label="5s", best_label="8p",
-                      actual_idx=22, q_loss=1.2)] if i == 2 else []
+                      actual_idx=22, q_loss=1.25)] if i == 2 else []
         seats.append(dict(seat=i, name=f"player{i}", rank=i+1, score=40000-10000*i,
                           overall_play=points+i, overall_luck=60-i, bad_moves=len(moves),
                           rounds=[dict(idx=3, label="东四局", bad_moves=moves)]))

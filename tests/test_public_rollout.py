@@ -341,7 +341,7 @@ class PublicJobs(unittest.TestCase):
     def test_prefetch_builds_only_one_static_puzzle(self):
         bank = self.bank
         with patch.object(bank, "_build_one_puzzle", return_value=({"puzzle_id":"next"}, {})) as build:
-            bank._prefetch_target = ("all", 4, "standard")
+            bank._prefetch_target = ("all", 4, "gold")
             bank.start_worker()
             with bank._worker_cv:
                 self.assertTrue(bank._worker_cv.wait_for(lambda: bank._next_ready is not None, 2))

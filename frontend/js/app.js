@@ -29,7 +29,7 @@ function initPickers() {
       item.type = "button";
       item.value = option.value;
       item.disabled = option.disabled;
-      item.textContent = option.label;
+      item.textContent = option.textContent || option.label;
       item.onclick = () => {
         closePicker();
         button.focus();
@@ -40,7 +40,10 @@ function initPickers() {
       return item;
     }
     function sync() {
-      button.textContent = sel.selectedOptions[0]?.label ?? "";
+      const opt = sel.selectedOptions[0];
+      button.textContent = opt?.dataset?.short || opt?.label || "";
+      if (opt?.dataset?.short) button.setAttribute("aria-label", opt.label);
+      else button.removeAttribute("aria-label");
       for (const item of menu.children) item.setAttribute("aria-pressed", String(item.value === sel.value));
     }
     // Direct value assignments during history navigation do not emit change.
@@ -54,7 +57,7 @@ function initPickers() {
     rebuild();
     new MutationObserver(rebuild).observe(sel, {
       childList:true, subtree:true, characterData:true,
-      attributeFilter:["disabled", "selected", "value", "label"],
+      attributeFilter:["disabled", "selected", "value", "label", "data-short"],
     });
     button.onclick = () => {
       const opening = menu.hidden;
@@ -113,7 +116,6 @@ function _applyDockModeUi(dockMode) {
   if (fabPl) fabPl.style.display = isPl ? "inline-flex" : "none";
   const fabPp = document.getElementById("fabPaipu");
   if (fabPp) fabPp.style.display = isPp ? "inline-flex" : "none";
-  if (!isPp && typeof setPaipuCleanMode === "function") setPaipuCleanMode(false);
 }
 
 function onMainModeChange(val) {
@@ -366,7 +368,10 @@ function exportCurrentJson() {
     alert("牌局尚未加载完成，请稍候再导出。");
     return;
   }
-  const { payload, filename } = built;
+  downloadJson(built.payload, built.filename);
+}
+
+function downloadJson(payload, filename) {
 
   const jsonStr = JSON.stringify(payload, null, 2);
   const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
@@ -474,7 +479,35 @@ async function takeOverPuzzleInPlay() {
   }
 }
 
+async function importPaipuBundle(entries) {
+  let saved = 0;
+  // The store prepends new records. Restore oldest first.
+  for (const entry of [...entries].reverse()) {
+    try {
+      const { category, payload, source, pov_seat } = entry;
+      if (!["puzzle", "play", "majsoul"].includes(category) || !payload ||
+          typeof payload !== "object" || Array.isArray(payload)) throw new Error("无效的牌谱条目");
+      const res = await fetch("/api/paipu/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category, payload, source, pov_seat }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      saved++;
+    } catch (e) {
+      console.error("Paipu import failed", e);
+    }
+  }
+  const refreshed = await refreshPaipuLibrary();
+  const failed = entries.length - saved;
+  showToast("已导入 " + saved + " 份牌谱" + (failed ? "，失败 " + failed + " 份" : "")
+    + (refreshed ? "" : "，列表刷新失败"));
+}
+
 async function applyImportedJson(data, targetTab = null) {
+  if (data?.format === "konten-dojo-paipu-bundle" && Array.isArray(data.entries)) {
+    return importPaipuBundle(data.entries);
+  }
   if (!data || typeof data !== "object") throw new Error("无效的牌局 JSON 数据");
 
   // Replay-backed imports need a server decision prefix for public sampling.
@@ -901,11 +934,7 @@ initHandHoverHighlight("pzHumanHand", "pzTableWrap");
     fetchState();
     const params = new URLSearchParams(window.location.search);
     if (params.has("review")) return openPaipuReview(params.get("review"), params.get("seat"));
-    const level = params.get("level");
-    if (level === "guided" || level === "challenge") {
-      pzLevel = level;
-      document.getElementById("pzLevelSel").value = level;
-    }
+    initPuzzleRoom(params.get("level"), params.get("stage"));
     switchTab("puzzle");
   }
 })();

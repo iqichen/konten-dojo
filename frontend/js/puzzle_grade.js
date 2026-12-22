@@ -2,7 +2,7 @@
 function gradeQ(bestQ, chosenQ) {
   if (!Number.isFinite(bestQ) || !Number.isFinite(chosenQ)) return {grade:"", q_loss:null};
   const q_loss = Math.max(0, bestQ - chosenQ);
-  return {grade: q_loss <= 0.10 ? "ok" : q_loss >= 1.00 ? "bad" : "mid", q_loss};
+  return {grade: q_loss <= 0.25 ? "ok" : q_loss >= 1.25 ? "bad" : "mid", q_loss};
 }
 
 function puzzleSaferCut(board, best, move) {

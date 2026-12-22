@@ -5,7 +5,8 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from backend.puzzle.lesson_selection import LEVELS, SAMPLE_SIZE, lesson_rank, practice_goal
+from backend.api.schemas import PuzzleReq
+from backend.puzzle.lesson_selection import LEVELS, SAMPLE_SIZE, lesson_choices, lesson_rank, practice_goal
 from backend.puzzle.puzzle_gen import SatoriModel, PuzzleBank
 
 
@@ -36,7 +37,8 @@ class LessonSelection(unittest.TestCase):
             self.bank = PuzzleBank()
 
     def test_same_pool_different_lessons_and_original_grades(self):
-        expected = {"standard": .35, "guided": .7, "challenge": .20}
+        # With identical public signals jade and throne follow turn proximity.
+        expected = {"silver": .7, "gold": .35, "jade": .35, "throne": .35}
         with (patch.object(self.bank, "_sample_target_turn", return_value=6),
               patch.object(self.bank, "_rollout_batch_rounds") as generate,
               patch("backend.puzzle.puzzle_gen.extract_hidden_hands", return_value={}),
@@ -52,19 +54,19 @@ class LessonSelection(unittest.TestCase):
                 self.assertEqual(puzzle["level"], level)
                 self.assertEqual(meta["ranked"][1]["q"], -expected[level])
                 self.assertFalse(meta["ranked"][1]["is_best"])
-                self.assertEqual("practice_goal" in puzzle, level != "standard")
+                self.assertEqual("practice_goal" in puzzle, level != "gold")
                 self.assertEqual(pool, before)
                 self.assertEqual(len(self.bank.pool["efficiency"]), 2)
             generate.assert_not_called()
 
-    def test_challenge_rewards_a_real_safety_speed_trade(self):
+    def test_jade_rewards_a_real_safety_speed_trade(self):
         # 6s keeps two-sided 34s, 3s keeps closed 46s. Only 3s is safe.
         sample = snapshot(.30)
         raw, actions = sample["board"], sample["valid_cands"]
         defense = dict(raw, riichi_declared=[False, True, False, False],
                        discards=[[], [{"pai": "3s"}], [], []])
         def rank(board):
-            return lesson_rank("challenge", "all", 4, board, actions)
+            return lesson_rank("jade", "all", 4, board, actions)
         self.assertGreater(rank(defense), rank(raw))
         self.assertEqual(rank(raw), rank(dict(raw, hidden_hands=object(), ron_tiles=["3s"],
                                              replay=object(), result=object())))
@@ -73,20 +75,79 @@ class LessonSelection(unittest.TestCase):
     def test_two_choice_riichi_uses_the_offered_declaration(self):
         actions = snapshot(.25)["valid_cands"]
         actions[2] = dict(q=-.8, mjai={"type": "reach"})
-        self.assertFalse(lesson_rank("challenge", "riichi", 2, {}, actions)[0])
-        self.assertTrue(lesson_rank("challenge", "riichi", 4, {}, actions)[0])
+        self.assertGreater(lesson_rank("jade", "riichi", 2, {}, actions),
+                           lesson_rank("jade", "riichi", 4, {}, actions))
         prompt = practice_goal("riichi", {}, [dict(mjai_type="dahai"), dict(mjai_type="reach")])
         self.assertIn("立直", prompt)
+
+    def test_offered_actions_preserve_the_topic_and_original_candidates(self):
+        calls = [dict(mjai={"type": kind}) for kind in ("chi", "pon", "none")]
+        self.assertEqual(lesson_choices("call", 2, {}, calls), [calls[0], calls[2]])
+        actions = snapshot(.4)["valid_cands"]
+        board = dict(human_hand=HAND, riichi_declared=[False, True, False, False],
+                     discards=[[], [{"pai": "4s"}], [], []])
+        before = deepcopy(actions)
+        for stage in ("safe_fold", "push_fold"):
+            self.assertEqual(lesson_choices(stage, 2, board, actions), [actions[0], actions[2]])
+        self.assertEqual(actions, before)
+
+    def test_room_preferences_compare_visible_alternatives(self):
+        sample = snapshot(.45)
+        board, actions = sample["board"], sample["valid_cands"]
+        reverse = deepcopy(actions)
+        reverse[0]["mjai"], reverse[1]["mjai"] = reverse[1]["mjai"], reverse[0]["mjai"]
+        for level, stage, preferred, other in (
+            ("silver", "basic_eff", actions, reverse),
+            ("throne", "counter_intuitive", reverse, actions),
+        ):
+            self.assertGreater(lesson_rank(level, stage, 2, board, preferred),
+                               lesson_rank(level, stage, 2, board, other))
+        self.assertTrue(lesson_rank("silver", "basic_eff", 2, board, actions)[0])
+        self.assertFalse(lesson_rank("silver", "basic_eff", 2, board, snapshot(.44)["valid_cands"])[0])
+        self.assertTrue(lesson_rank("gold", "shape_value", 2, dict(board, dora_markers=["5s"]), actions)[0])
+
+    def test_shared_pools_and_fast_gold(self):
+        for stage, level, bucket in (("basic_eff", "silver", "efficiency"),
+                                     ("shape_value", "gold", "efficiency"),
+                                     ("counter_intuitive", "throne", "all")):
+            self.assertNotIn(stage, self.bank.pool)
+            item = snapshot(.5)
+            self.bank.pool[bucket] = [item]
+            self.assertIs(self.bank._pop_matching(stage, 4, level=level), item)
+        self.bank.pool["all"] = [snapshot(.2), snapshot(.35)]
+        with patch("backend.puzzle.puzzle_gen.lesson_rank", side_effect=AssertionError):
+            picked = self.bank._pop_matching("all", 2)
+            self.assertEqual(picked["valid_cands"][1]["q"], -.35)
+
+    def test_windows_keep_close_calls_and_accept_new_bad_boundary(self):
+        for gap in (.2, .25, .45, 1.25):
+            actions = snapshot(gap)["valid_cands"]
+            actions[2]["q"], actions[3]["q"] = -1.3, -1.6
+            for count in (2, 4, 0):
+                self.assertTrue(self.bank._matches_window(actions, count))
+        self.assertFalse(self.bank._matches_window(snapshot(.05)["valid_cands"], 2))
+
+    def test_legacy_requests_normalize_before_prefetch(self):
+        self.assertEqual(PuzzleReq().level, "gold")
+        with patch.object(self.bank, "start_worker"), patch.object(
+                self.bank, "_build_one_puzzle", return_value=({}, {})) as build:
+            for old, topic, room, stage in (("guided", "early", "silver", "basic_eff"),
+                                             ("standard", "efficiency", "gold", "shape_value"),
+                                             ("standard", "mid", "gold", "all"),
+                                             ("challenge", "late", "jade", "defense")):
+                req = PuzzleReq(level=old, stage=topic)
+                self.bank.get_puzzle(req.stage, req.num_choices, req.level)
+                build.assert_called_with(stage, 4, level=room)
 
     def test_same_scenario_short_pool_and_sample_cap(self):
         call = snapshot(.25, stage="call")
         call["valid_cands"] = [dict(q=0, prob=60, mjai={"type": "pon"}),
                                dict(q=-.25, prob=40, mjai={"type": "none"})]
         self.bank.pool["call"] = [call]
-        self.assertIs(self.bank._pop_matching("call", 4, level="challenge"), call)
+        self.assertIs(self.bank._pop_matching("call", 4, level="jade"), call)
         pool = self.bank.pool["efficiency"] = [snapshot(.24) for _ in range(20)]
         with patch("backend.puzzle.puzzle_gen.lesson_rank", wraps=lesson_rank) as rank:
-            self.bank._pop_matching("efficiency", 0, level="guided")
+            self.bank._pop_matching("efficiency", 0, level="silver")
             self.assertEqual(rank.call_count, SAMPLE_SIZE)
             self.assertEqual(len(pool), 19)
 
@@ -97,7 +158,7 @@ class LessonSelection(unittest.TestCase):
         self.bank.pool["efficiency"] = [short]
         with patch.object(self.bank, "_rollout_batch_rounds", return_value=[]) as generate:
             with self.assertRaises(RuntimeError):
-                self.bank._build_one_puzzle("efficiency", 4, level="guided")
+                self.bank._build_one_puzzle("efficiency", 4, level="silver")
             self.assertEqual(generate.call_count, 4)
             self.assertEqual(len(self.bank.pool["all"]), 1)
             self.assertEqual(len(self.bank.pool["efficiency"]), 1)
@@ -111,7 +172,7 @@ class LessonSelection(unittest.TestCase):
             return {"level": level}, {}
 
         with patch.object(self.bank, "start_worker"), patch.object(self.bank, "_build_one_puzzle", build):
-            self.assertEqual(self.bank.get_puzzle(), {"level": "standard"})
+            self.assertEqual(self.bank.get_puzzle(), {"level": "gold"})
             self.assertEqual(self.bank._pause_bg, 0)
             with self.assertRaisesRegex(ValueError, "no puzzle"):
                 self.bank.get_puzzle(stage="call")
@@ -151,13 +212,27 @@ class PublicDefense(unittest.TestCase):
             for tiles in ([0, 4, 8, 24, 28, 32, 48], [0, 16, 28, 32, 44, 60, 88], None):
                 self.assertEqual(self.classify(tiles), ("defense", ["all", "defense"]))
 
-    def test_concealed_kan_and_own_tenpai_do_not_qualify(self):
+    def test_open_threat_including_tenpai_but_not_concealed_kan(self):
         self.board["melds"][1][1]["type"] = "ankan"
         self.assertNotIn("defense", self.classify()[1])
         self.board["melds"][1][1]["type"] = "kakan"
         self.assertIn("defense", self.classify()[1])
         self.board["human_hand"] = HAND.copy()
-        self.assertNotIn("defense", self.classify()[1])
+        self.assertIn("defense", self.classify()[1])
+
+    def test_safe_fold_needs_common_tile_and_push_fold_needs_tension(self):
+        env = SimpleNamespace(round_wind=1, kyoku_idx=3)
+        self.board["human_hand"] = HAND.copy()
+        self.board["discards"][1] = [{"pai": "3s"}]
+        actions = snapshot(.4)["valid_cands"][:2]
+        _, tags, _ = PuzzleBank._classify_scenarios(env, actions, self.board)
+        self.assertEqual(tags, ["all", "safe_fold", "push_fold", "all_last"])
+        self.board["discards"][1] = [{"pai": "6s"}]
+        _, tags, _ = PuzzleBank._classify_scenarios(env, actions, self.board)
+        self.assertEqual(tags, ["all", "safe_fold", "all_last"])
+        self.board["melds"][1] = []
+        _, tags, _ = PuzzleBank._classify_scenarios(env, actions, self.board)
+        self.assertEqual(tags, ["all", "all_last", "efficiency"])
 
     def test_passed_tiles_only_after_riichi_and_only_against_that_seat(self):
         self.board["discards"][2] = [{"pai": "5mr"}]
@@ -175,4 +250,4 @@ class PublicDefense(unittest.TestCase):
         self.board["discards"][2] = [{"pai": "8p"}]
         self.assertIn("defense", self.classify()[1])
         self.board["discards"][2].append({"pai": "1m"})
-        self.assertNotIn("defense", self.classify()[1])
+        self.assertIn("safe_fold", self.classify()[1])

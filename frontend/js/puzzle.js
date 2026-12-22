@@ -1,5 +1,32 @@
 let pzStage = "all";
-let pzLevel = "standard";
+let pzLevel = "gold";
+const PZ_TOPICS = {
+  silver: {basic_eff:"基础牌效", safe_fold:"现物避铳"},
+  gold: {shape_value:"好形打点", call:"鸣牌判断", riichi:"立直抉择"},
+  jade: {push_fold:"攻守押引", defense:"无现避铳"},
+  throne: {counter_intuitive:"逆直觉切", all_last:"南四决胜"},
+};
+
+function syncPuzzleRoom(level, stage) {
+  pzLevel = Object.hasOwn(PZ_TOPICS, level) ? level : "gold";
+  const topics = {all:"本场综合", ...PZ_TOPICS[pzLevel]};
+  pzStage = Object.hasOwn(topics, stage) ? stage : "all";
+  document.getElementById("pzLevelSel").value = pzLevel;
+  const sel = document.getElementById("pzStageSel");
+  sel.replaceChildren(...Object.entries(topics).map(([key, text]) => new Option(text, key)));
+  sel.value = pzStage;
+}
+
+function initPuzzleRoom(level, stage) {
+  const aliases = {guided:"silver", standard:"gold", challenge:"jade"};
+  if (Object.hasOwn(aliases, level)) level = aliases[level];
+  if (stage === "early" || stage === "efficiency") stage = level === "gold" ? "shape_value" : "basic_eff";
+  if (stage === "mid") stage = "all";
+  if (stage === "late") stage = "defense";
+  // A topic-only link can identify its room. Explicit room selections take priority.
+  if (!level) level = Object.keys(PZ_TOPICS).find(key => Object.hasOwn(PZ_TOPICS[key], stage));
+  syncPuzzleRoom(level, stage);
+}
 let pzNumChoices = 4;
 let pzData = null;
 let pzBestPick = null;      // letter ("A"~"D") in choice mode, or action_idx (number) in free mode
@@ -46,14 +73,14 @@ function setPuzzleLevel(level) {
     document.getElementById("pzLevelSel").value = pzLevel;
     return;
   }
-  pzLevel = level;
+  syncPuzzleRoom(level, pzStage);
   if (msJob) exitMajsoulQueue(true);
   loadPuzzle(true);
 }
 
 function setPuzzleStage(st) {
   pzStage = st;
-  const sel = document.getElementById("pzScenarioSel");
+  const sel = document.getElementById("pzStageSel");
   if (sel && sel.value !== st) sel.value = st;
   if (msJob) exitMajsoulQueue(true);
   loadPuzzle(true);
@@ -267,11 +294,8 @@ function restorePuzzleFromHistory(idx) {
   pzHistIdx = idx;
   const entry = pzHistory[idx];
   pzData = entry.data;
-  pzLevel = entry.filters.level;
-  pzStage = entry.filters.stage;
+  syncPuzzleRoom(entry.filters.level, entry.filters.stage);
   pzNumChoices = entry.filters.count;
-  document.getElementById("pzLevelSel").value = pzLevel;
-  document.getElementById("pzScenarioSel").value = pzStage;
   document.getElementById("pzChoiceSel").value = String(pzNumChoices);
   renderPuzzleStats();
   pzBestPick = entry.bestPick;
@@ -319,7 +343,10 @@ async function loadPuzzle(forceNew = false) {
   optsEl.className = "pz-options";
   optsEl.innerHTML = "";
   document.getElementById("pzAnswerPanel").textContent = {
-    guided:"正在挑选适合看图练习的题目…", challenge:"正在挑选需要权衡的局面…", standard:"正在出题…",
+    silver:"正在挑选思路清晰的局面…",
+    gold:"正在挑选实战局面…",
+    jade:"正在挑选需要权衡攻守的局面…",
+    throne:"正在挑选需要细看取舍的局面…",
   }[pzLevel];
   document.getElementById("pzCardTitle").textContent = "准备下一题";
   try {
@@ -478,7 +505,8 @@ function renderPuzzle() {
   const optsEl = document.getElementById("pzOptions");
   const cardTitleEl = document.getElementById("pzCardTitle");
   if (!pzRevealed) {
-    const scLabel = pzData.stage_cn ? ` · ${pzData.stage_cn}` : "";
+    const topic = PZ_TOPICS[pzData.level]?.[pzData.stage] || pzData.stage_cn;
+    const scLabel = topic ? ` · ${topic}` : "";
     cardTitleEl.textContent = freeMode ? `自由切${scLabel}` : `你会怎么打？${scLabel}`;
   }
   optsEl.className = "pz-options" + ((pzRevealed || freeMode) ? " hidden-opts" : "");
@@ -541,8 +569,8 @@ function renderPuzzleAnswer() {
       </div>`;
     }
     if (pzData.practice_goal) {
-      const topic = pzData.level === "guided" ? "想一想" : "本题取舍";
-      const term = pzData.level === "guided" && puzzleTerms(pzData.practice_goal)[0];
+      const topic = pzData.level === "silver" ? "想一想" : "本题取舍";
+      const term = pzData.level === "silver" && puzzleTerms(pzData.practice_goal)[0];
       ansEl.insertAdjacentHTML("afterbegin", `<div class="pz-lesson-goal"><b>${topic}</b>${evidenceText(pzData.practice_goal)}
         ${term ? `<div class="pz-meaning">${term.term} · ${evidenceText(term.meaning)}</div>` : ""}</div>`);
     }

@@ -45,9 +45,9 @@ async function run(browser) {
   const checkWidth = async () => assert(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   await page.goto(testOrigin + "/");
   await ready();
-  if (await page.locator("#pzScenarioSel").inputValue() !== "efficiency") {
-    await page.click('[aria-controls="pzScenarioSelMenu"]');
-    await page.click('#pzScenarioSelMenu button[value="efficiency"]');
+  if (await page.locator("#pzStageSel").inputValue() !== "shape_value") {
+    await page.click('[aria-controls="pzStageSelMenu"]');
+    await page.click('#pzStageSelMenu button[value="shape_value"]');
     await ready();
   }
   const first = await page.evaluate(() => pzData.ranked[0].letter);
@@ -80,7 +80,7 @@ async function run(browser) {
   assert.match(await bar.innerText(), /六万.*三筒、六筒.*雀头/);
   assert.equal(await bar.locator(".pz-scores ~ .pz-diff-bar-txt ~ .pz-hand-diagram ~ .pz-comparison").count(),1);
   const radar = card.locator(".pz-radar");
-  assert.deepEqual(await radar.locator("text").allTextContents(),["速度","牌形","打点","安全","综合余项"]);
+  assert.deepEqual(await radar.locator("text").evaluateAll(nodes=>nodes.map(n=>n.lastChild.textContent)),["速","形","势","守","番"]);
   const risks = bar.locator(".pz-score-row .pz-cut-risk");
   assert.equal(await radar.locator(".pz-cut-risk").count(),0);
   assert.deepEqual(await risks.allTextContents(), ["即铳 0.9%","即铳 4.4%","即铳 0.5%","即铳 3.9%"]);

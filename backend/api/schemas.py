@@ -20,7 +20,7 @@ class DiffReq(BaseModel):
 class PuzzleReq(BaseModel):
     stage: str = "all"
     num_choices: int = 4
-    level: Literal["standard", "guided", "challenge"] = "standard"
+    level: Literal["silver", "gold", "jade", "throne", "guided", "standard", "challenge"] = "gold"
 
 
 class ExplainDiffReq(BaseModel):
@@ -93,8 +93,10 @@ class MajsoulLoadTurnReq(BaseModel):
 
 
 class SavePaipuReq(BaseModel):
-    category: str = "puzzle"  # "puzzle" | "play"
+    category: str = "puzzle"  # "puzzle" | "play" | "majsoul"
     payload: dict
+    source: Optional[str] = None
+    pov_seat: Optional[int] = None
 
 
 class OpenSavedMajsoulReq(BaseModel):

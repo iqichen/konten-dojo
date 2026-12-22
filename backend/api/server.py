@@ -357,7 +357,18 @@ def api_paipu_list(category: str = "all"):
 @app.post("/api/paipu/save")
 def api_paipu_save(req: SavePaipuReq):
     try:
-        entry = paipu_store.save_dojo_snapshot(req.payload, req.category)
+        if req.category == "majsoul":
+            if req.payload.get("format") == "tenhou-xml":
+                raw = base64.b64decode(req.payload["content_b64"], validate=True)
+            else:
+                raw = json.dumps(req.payload, ensure_ascii=False).encode("utf-8")
+            _, entry = _review_and_archive_paipu(
+                raw, source=req.source or "majsoul", pov_override=req.pov_seat,
+            )
+            if entry is None:
+                raise ValueError("牌谱归档失败")
+        else:
+            entry = paipu_store.save_dojo_snapshot(req.payload, req.category)
         return {"ok": True, "entry": entry}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -367,7 +378,11 @@ def api_paipu_save(req: SavePaipuReq):
 def api_paipu_file(entry_id: str):
     try:
         meta, raw = paipu_store.load_entry_bytes(entry_id)
-        return {"meta": meta, "payload": json.loads(raw)}
+        if raw.lstrip().startswith(b"<"):
+            payload = {"format": "tenhou-xml", "content_b64": base64.b64encode(raw).decode("ascii")}
+        else:
+            payload = json.loads(raw)
+        return {"meta": meta, "payload": payload}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:

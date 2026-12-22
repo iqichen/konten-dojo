@@ -21,8 +21,8 @@ from backend.ai.bundle import load_parameters
 from backend.ai.satori_network import ACTION_SPACE, COMPONENTS, OUTCOME_COMPONENTS, OBS_CHANNELS, OBS_WIDTH, Satori2Network
 
 DISP_TEMP = 0.85
-Q_BEST_MAX = 0.10  # Unified 妙手 threshold (q_loss <= 0.10)
-Q_BAD_MIN = 1.00   # Unified 恶手 threshold (q_loss >= 1.00)
+Q_BEST_MAX = 0.25  # Unified 妙手 threshold (q_loss <= 0.25)
+Q_BAD_MIN = 1.25   # Unified 恶手 threshold (q_loss >= 1.25)
 
 
 def grade_q(best_q, chosen_q) -> tuple[float | None, str]:
