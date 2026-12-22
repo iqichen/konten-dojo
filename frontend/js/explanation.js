@@ -97,7 +97,7 @@ function rolloutStatus(target) {
 function publicEvidence(target, pick, radar = "", other) {
   if (!target.puzzle_id && !radar) return "";
   const first = target.ranked[0];
-  const second = target.live
+  const second = target.live && !target.summary_label
     ? (gradeQ(first.q, pick.q).grade === "ok" ? null : pick)
     : (pick && pick.action_idx !== first.action_idx ? pick : target.ranked[1] || null);
   const moves = second ? [first, second] : [first];
@@ -112,7 +112,9 @@ function publicEvidence(target, pick, radar = "", other) {
   const running = target.analysis_status === "computing";
   const title = running ? rolloutStatus(target) : ready && n ? `${n}盘模拟` : "模拟";
   const done = ready && n === 500;
-  const button = done ? "" : `<button type="button" class="pz-deep-btn${running ? " running" : ""}"
+  const preview = target.live && target.summary_label && !running && !ready
+    ? '<button type="button" class="pz-deep-btn" onclick="triggerDeepRollout(true, 80)">80盘</button>' : "";
+  const button = done ? "" : preview + `<button type="button" class="pz-deep-btn${running ? " running" : ""}"
     id="${target.live ? "playDeepBtn" : "pzDeepBtn"}" onclick="triggerDeepRollout(${!!target.live})"
     >${running ? "取消" : "500盘"}</button>`;
   const labels = moves.map((o,i) => (i ? (o.action_idx === pick?.action_idx ? "你选 " : "次选 ") : "首选 ") + evidenceText(puzzleActionName(o)));

@@ -126,7 +126,7 @@ function toggleLiveCoach() {
 function drawLiveCard() {
   if (!liveCard) return;
   const d = liveCard;
-  const lesson = d.grade === "ok" ? null : {
+  const lesson = d.grade === "ok" && !d.summary_label ? null : {
     topic:d.topic, theme:d.theme, points:d.points, tip:{lead:d.text, follow:d.plan}, diagram:d.diagram,
   };
   document.getElementById("playCoach").innerHTML =
@@ -135,16 +135,25 @@ function drawLiveCard() {
 
 function renderPlayCoach(d) {
   const box = document.getElementById("playCoach");
-  const key = d ? JSON.stringify(d) : "";
-  if (box._lastDecision === key) return;
+  // Keep an ongoing comparison when settlement adds the turn label.
+  const key = d ? JSON.stringify({...d, summary_label:undefined}) : "";
+  if (box._lastDecision === key) {
+    if (liveCard && liveCard.summary_label !== d?.summary_label) {
+      liveCard.summary_label = d?.summary_label;
+      drawLiveCard();
+    }
+    return;
+  }
   if (rollout?.target.live) stopRollout();
   box._lastDecision = key;
   box.hidden = !d;
   box.replaceChildren();
   liveCard = null;
   if (!d) return;
+  const ranked = d.grade === "ok" && !d.summary_label ? [d.pick]
+    : d.agreed ? [d.pick, d.other] : [d.other, d.pick];
   liveCard = {...d, live:true, mode:"free", model_tag:SATORI_MODEL_TAG,
-    board:{human_hand:[]}, ranked:d.grade === "ok" ? [d.pick] : [d.other, d.pick]};
+    board:{human_hand:[]}, ranked};
   drawLiveCard();
   const side = document.getElementById("playSideBody");
   if (side.scrollTop > box.offsetHeight / 2) side.scrollTop = 0;
@@ -250,7 +259,11 @@ function render() {
   // Render right sidebar panels
   const undoBtn = document.getElementById("undoPlayBtn");
   if (undoBtn) undoBtn.disabled = busy || !gState.can_undo;
-  renderPlayCoach(gState.last_decision);
+  const final = gState.pending_round_summary?.final_decision;
+  const label = document.getElementById("playCoachLabel");
+  label.hidden = !final;
+  label.textContent = final?.summary_label || "本局末次决策";
+  renderPlayCoach(gState.last_decision || final);
   renderLiveEvalPanel();
 
   // Modals
@@ -306,7 +319,7 @@ function render() {
     body += `</table>`;
     if (r.final_decision) {
       const d = r.final_decision;
-      body += `<div class="round-lesson"><b>${lastMoveVerdict(d)}</b>
+      body += `<div class="round-lesson"><b>${evidenceText(d.summary_label)} · ${lastMoveVerdict(d)}</b>
         <span>${evidenceText(d.text)}${evidenceText(d.plan)}</span></div>`;
     } else if (rt?.lesson) {
       const { turn, tile, source, action, text } = rt.lesson;

@@ -253,12 +253,12 @@ async function watchRollout(job) {
   }
 }
 
-function triggerDeepRollout(live = false) {
+function triggerDeepRollout(live = false, n = 500) {
   if (live) {
     if (libraryOpen || activeTab !== "play" || !liveCard?.puzzle_id || liveCard.n_rollouts === 500) return;
     if (rollout?.target === liveCard) return stopRollout();
     if (busy && !gState?.waiting_for_bots) return;
-    launchRollout(liveCard, 500, liveCard.pick.action_idx);
+    launchRollout(liveCard, n, liveCard.ranked[1].action_idx);
     drawLiveCard();
     return;
   }

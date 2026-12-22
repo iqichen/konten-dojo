@@ -101,6 +101,7 @@ function _applyDockModeUi(dockMode) {
   if (!isPp) {
     document.getElementById("pzTableWrap").style.display = isPz ? "flex" : "none";
     document.getElementById("playTableWrap").style.display = isPl ? "flex" : "none";
+    document.getElementById("summaryModal").hidden = !isPl;
   }
   document.getElementById("subPuzzle").style.display = isPz ? "flex" : "none";
   document.getElementById("subPlay").style.display = isPl ? "flex" : "none";

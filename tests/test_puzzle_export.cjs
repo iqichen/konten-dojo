@@ -180,21 +180,21 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.4.3 and userscript 4.1 share the Satori model", () => {
+test("dojo 4.4.4 and userscript 4.1 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.4.3 · " + MODEL));
+  assert.ok(page.includes("魂天道场 v4.4.4 · " + MODEL));
   assert.match(plugin, /@version\s+4\.1\s*$/m);
   assert.ok(plugin.includes("const VERSION = '4.1'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.4.3"));
+  assert.ok(assets.includes("js/table.js?v=4.4.4"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.4.3", file);
+    assert.equal(query, "v=4.4.4", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -378,6 +378,11 @@ test("public results stay paired with the answer when the radar changes", async 
   const liveOk = ui.publicEvidence({...pz,live:true},a);
   assert.doesNotMatch(liveOk,/你选|次选|21%/);
   assert.equal(liveOk.match(/pz-public-track/g).length,2);
+  const liveTied = ui.publicEvidence({...pz,live:true},{...b,q:a.q-.05});
+  assert.doesNotMatch(liveTied,/你选|次选|21%/);
+  const settled = ui.publicEvidence({...pz,live:true,summary_label:"本局末次决策 · 第6巡"},a);
+  assert.match(settled,/首选[^]*次选[^]*31%[^]*21%/);
+  assert.equal(settled.match(/pz-public-track/g).length,4);
   assert.doesNotMatch(paired,/<table/);
   Object.assign(pz,{analysis_status:"computing",analysis_total:500,analysis_completed:120});
   assert.match(ui.publicEvidence(pz,b),/模拟中 \(120\/500\)…[^]*取消/);
@@ -707,7 +712,8 @@ test("older reviews show only final scores until a successful Satori 2.0 rescore
   const row = {model_tag:"Satori 1.0",category:"majsoul",id:"replay1",rank:2,score:30900,overall_play:51,bad_count:77};
   ui.row = row;
   run("paipuLibEntries=[row];renderPaipuLibrary()");
-  assert.match(list.innerHTML,/class="pl-rank" data-rank="2">2位<\/b>\s*<span class="pl-score">30,900<\/span>/);
+  assert.match(list.innerHTML,/class="pl-row-card"[^>]*data-rank="2"/);
+  assert.match(list.innerHTML,/class="pl-rank">2位<\/b>\s*<span class="pl-score">30,900<\/span>/);
   assert.match(list.innerHTML,/title="Satori 重评"[^>]*>\s*重评<\/button>/);
   assert.doesNotMatch(list.innerHTML,/51分|错题\(77\)/);
   const entry = {...row,model_tag:MODEL,bad_count:0,overall_play:80};
@@ -746,7 +752,7 @@ test("Paipu selection scopes exports and deletes, and only bulk deletion prompts
   click(true);
   assert.deepEqual(labels(),all);
   click();
-  assert.match(list.innerHTML,/data-selected="true" data-id="p1"/);
+  assert.match(list.innerHTML,/class="pl-row-card"[^>]*data-selected="true"\s+data-id="p1"/);
   assert.equal(buttons.plFabSummary.textContent,"已选 1 份");
   assert.deepEqual(labels(),["删除牌谱","导出牌谱"]);
   let download;
@@ -812,12 +818,14 @@ test("review URL opens a saved replay on the requested seat", async () => {
   await ui.openPaipuReview("ms_demo","2");
   assert.match(list.innerHTML,/data-expanded/);
   assert.match(list.innerHTML,/pl-seat-pill active[^>]+>[^<]*本家/);
-  assert.match(list.innerHTML,/运气分 50 平常 · 里宝×2/);
+  assert.match(list.innerHTML,/pl-bads-box[^]*?pl-metrics[^]*?运气 <span class="luck-mid">50 平常<\/span>[^]*?<div>里宝×2<\/div>/);
   assert.match(list.innerHTML,/1m→2m[\s\S]*-1\.8/);
   assert.match(list.innerHTML,/openSavedMajsoulEntry\('ms_demo','play',2,0\)">转全局/);
-  for (const seat of [0,1]) {
+  for (const [seat, luck] of [[0,"—"],[1,"50"]]) {
     ui.setPaipuSeat("ms_demo",seat);
-    assert.doesNotMatch(list.innerHTML,/运气分|里宝×2/);
+    const details = list.innerHTML.split('class="pl-bads-box"')[1];
+    assert.match(details,new RegExp(`运气 <span class="luck-mid">${luck}\\s*</span>`));
+    assert.doesNotMatch(details,/平常|里宝×2/);
   }
 });
 

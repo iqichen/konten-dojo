@@ -124,6 +124,7 @@ class GameSession:
         self._pending_round_end_idx: Optional[int] = None
         self._pending_next_kyoku_idx: Optional[int] = None
         self.pending_round_summary: Optional[dict] = None
+        self._pending_feedback_history = None
         self._full_review_cache = None
         self._sync_all_present(fast_only=fast_only)
         self._process_new_log_events()
@@ -156,6 +157,7 @@ class GameSession:
             "moments": [],
             "feedback": None,
             "feedback_history": None,
+            "last_valid": None,
             "reach_choice": None,
         }
 
@@ -309,6 +311,7 @@ class GameSession:
                 "moments": list(ev["moments"]),
                 "feedback": ev["feedback"],
                 "feedback_history": ev["feedback_history"],
+                "last_valid": ev["last_valid"],
                 "reach_choice": ev["reach_choice"],
             },
             "human_match_eval": {
@@ -332,6 +335,7 @@ class GameSession:
             self._sync_all_present(fast_only=False)
 
             self.pending_round_summary = None
+            self._pending_feedback_history = None
             self.human_stats = snap["human_stats"]
             self._round_flags = snap["round_flags"]
             self._round_eval = snap["round_eval"]
@@ -442,6 +446,11 @@ class GameSession:
                 kyoku_slice, snap, hora_evs, total_deltas
             )
             order = self._ui_order()
+            ev = self._round_eval
+            note, history = ev["feedback"], ev["feedback_history"]
+            if not note and ev["last_valid"]:
+                note, history = ev["last_valid"]
+            self._pending_feedback_history = history
             self._round_eval = self._make_empty_round_eval()
             self.pending_round_summary = {
                 "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局 {snap['honba']}本场",
@@ -458,6 +467,13 @@ class GameSession:
                 "ratings": ratings,
                 "game_over": self.env.done(),
             }
+
+            if note:
+                label = f"本局末次决策 · 第{note['turn']}巡"
+                final = dict(note, summary_label=label)
+                if history is not None and not final.get("puzzle_id"):
+                    final["puzzle_id"] = "live:" + uuid.uuid4().hex
+                self.pending_round_summary["final_decision"] = final
 
             # Hold kyoku_start_idx on the finished round while settlement modal is open
             self._pending_round_end_idx = end_idx_in_log
@@ -529,6 +545,9 @@ class GameSession:
     def _review_human_choice(self, legal, chosen):
         """Freeze the public position before stepping, even on the final discard."""
         h, ev = self.human_seat, self._round_eval
+        # Forced moves can follow the last reviewable choice.
+        if ev["feedback"]:
+            ev["last_valid"] = (ev["feedback"], ev["feedback_history"])
         ev["feedback"] = None
         ev["feedback_history"] = None
         pending = ev["reach_choice"]
@@ -556,9 +575,10 @@ class GameSession:
                                            declared=bool(pending),
                                            observation=None if pending else self.obs_map.get(h))
             note = ev["feedback"]
-            if note and note["grade"] != "ok":
-                note["puzzle_id"] = "live:" + uuid.uuid4().hex
+            if note:
                 ev["feedback_history"] = history
+                if note["grade"] != "ok":
+                    note["puzzle_id"] = "live:" + uuid.uuid4().hex
         except Exception:
             logging.exception("Could not explain the last decision")
         if pending:
@@ -612,14 +632,12 @@ class GameSession:
 
             self._step_env(actions)
             self._sync_all_present()
-            feedback = self._round_eval["feedback"]
-            if self._process_new_log_events() and feedback:
-                # A human move can settle the hand before a single live frame.
-                self.pending_round_summary["final_decision"] = feedback
+            self._process_new_log_events()
             return self._get_ui_state_unlocked()
 
     def _advance_round_unlocked(self):
         self.pending_round_summary = None
+        self._pending_feedback_history = None
         if self._pending_next_kyoku_idx is not None:
             self.kyoku_start_idx = self._pending_next_kyoku_idx
             self._round_flags = {"riichi": False, "call": False}
@@ -637,13 +655,20 @@ class GameSession:
 
     def live_public_inputs(self, puzzle_id, n, other_idx):
         with self.lock:
-            note = self._round_eval["feedback"]
-            if (not note or note.get("puzzle_id") != puzzle_id or n != 500
-                    or other_idx != note["pick"]["action_idx"]):
+            if self.pending_round_summary is not None:
+                note = self.pending_round_summary.get("final_decision")
+                history = self._pending_feedback_history
+            else:
+                note = self._round_eval["feedback"]
+                history = self._round_eval["feedback_history"]
+            roles = ("pick", "other") if note and note.get("agreed") else ("other", "pick")
+            preview = self.pending_round_summary is not None and n == 80 and other_idx is None
+            if (not note or history is None or not puzzle_id or note.get("puzzle_id") != puzzle_id
+                    or not (preview or (n == 500 and other_idx == note[roles[1]]["action_idx"]))):
                 raise ValueError("上手复盘已失效或模拟选项不匹配")
             keys = ("action_idx", "mjai_type", "pai", "consumed")
-            actions = [{k: note[role][k] for k in keys} for role in ("other", "pick")]
-            return self._round_eval["feedback_history"], self.human_seat, actions
+            actions = [{k: note[role][k] for k in keys} for role in roles]
+            return history, self.human_seat, actions
 
     def set_difficulties(self, diffs: List[str]):
         with self.lock:

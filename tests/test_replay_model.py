@@ -45,6 +45,21 @@ class ArchiveSourceTests(unittest.TestCase):
             self.assertEqual(saved["model_tag"], MODEL_TAG)
             self.assertEqual(store.list_entries(category), [saved])
 
+    def test_pov_metrics_and_legacy_luck_fallback(self):
+        data = review()
+        stats = dict(match_rate=87.5, decisions=8, best_count=7, wins=2, deal_ins=0,
+                     overall_luck=58, overall_luck_tag="好调")
+        data["seats"][2].update(stats)
+        entry = store.archive_majsoul(RAW, data)
+        for key, value in stats.items():
+            self.assertEqual(entry[key], value)
+            self.assertEqual(entry["seats"][2][key], value)
+        legacy = {k: v for k, v in entry.items() if k not in stats}
+        visible = store._visible_entry(legacy)
+        self.assertIsNone(visible["match_rate"])
+        self.assertEqual((visible["overall_luck"], visible["overall_luck_tag"]), (58, "好调"))
+        self.assertNotIn("overall_luck", legacy)
+
     def test_old_scores_hidden_without_altering_snapshot_or_index(self):
         review_entry = store.archive_majsoul(RAW, review())
         snapshot = store.save_dojo_snapshot(dict(model="outdated", stage="old score"), "puzzle")
@@ -73,6 +88,9 @@ class ArchiveSourceTests(unittest.TestCase):
         new = review(90, pov=0)
         new["seats"][2].update(name="different", rank=4, score=0, rounds=[], bad_moves=0)
         new["seats"][2].update(overall_luck=50, luck_version=2, luck_summary=["里宝×2", "一发"])
+        stats = dict(match_rate=75, decisions=4, best_count=3, wins=0, deal_ins=1,
+                     overall_luck=50, overall_luck_tag="平")
+        new["seats"][2].update(stats)
         new["seats"].reverse()
         result = store.refresh_review(old["id"], RAW, new)
         self.assertEqual(store.list_entries(), [snapshot, result])
@@ -81,7 +99,10 @@ class ArchiveSourceTests(unittest.TestCase):
         self.assertEqual(result["seats"][2]["bads"], [])
         seat = result["seats"][2]
         self.assertEqual((seat["overall_luck"], seat["luck_version"], seat["luck_summary"]), (50, 2, ["里宝×2"]))
-        for key in old.keys() - {"overall_play", "bad_count", "model_tag", "seats"}:
+        for key, value in stats.items():
+            self.assertEqual(result[key], value)
+            self.assertEqual(seat[key], value)
+        for key in old.keys() - stats.keys() - {"overall_play", "bad_count", "model_tag", "seats"}:
             self.assertEqual(result[key], old[key])
         for before, after in zip(old["seats"], result["seats"]):
             self.assertEqual(after["overall_play"], 90 + before["seat"])

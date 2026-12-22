@@ -1,0 +1,105 @@
+// Pure rendering checks. No browser, server or replay files.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const context = vm.createContext({});
+const css = fs.readFileSync(__dirname + "/../frontend/css/panel.css", "utf8");
+const palette = {
+  "play-good":"#6ee7b7", "play-mid":"#d5e6de", "play-poor":"#f2a379",
+  "luck-good":"#7dd3fc", "luck-mid":"#8aa99d", "luck-poor":"#c4b5fd",
+};
+for (const [tone, color] of Object.entries(palette)) {
+  assert.match(css, new RegExp(`\\.pl-list\\s+\\.${tone}\\s*\\{[^}]*color:\\s*${color}`));
+}
+assert.match(css, /\.pl-track i\s*\{[^}]*background:\s*currentColor/);
+assert.match(css, /\.pl-row-card\[data-rank="1"\]\s*\{[^}]*--accent:\s*#f5c26b/);
+assert.match(css, /\.pl-row-card\[data-rank="4"\]\s*\{[^}]*--accent:\s*#e06c75/);
+assert.doesNotMatch(css, /\.pl-row-card\[data-play-tone/);
+
+for (const file of ["explanation", "paipu_lib"]) {
+  vm.runInContext(fs.readFileSync(__dirname + "/../frontend/js/" + file + ".js", "utf8"), context);
+}
+
+const game = {category:"majsoul", rank:1, match_rate:87.5, decisions:8, best_count:7,
+  overall_play:89, overall_luck:54, overall_luck_tag:"好调", wins:2, deal_ins:0};
+const old = {...game, rank:3, match_rate:null, overall_play:null, overall_luck:0};
+const snapshots = ["play", "puzzle"].map(category => ({...game, category}));
+assert.equal(context.paipuAverages(snapshots), "");
+const averages = context.paipuAverages([...snapshots, game, old]);
+assert.match(averages, /<b>2.00<\/b><span>均顺 · 2场/);
+assert.match(averages, /均妙手<\/span><b>87\.5%/);
+assert.match(averages, /均操作<\/span><b>89/);
+assert.match(averages, /均运气<\/span><b>27/);
+const widths = html => Array.from(html.matchAll(/width:([\d.-]+)%/g), m => Number(m[1]));
+assert.deepEqual(widths(averages), [87.5, 89, 27]);
+const missing = context.paipuAverages([{...old, rank:null}]);
+assert.match(missing, /<b>—<\/b><span>均顺/);
+assert.match(missing, /均操作<\/span><b>—/);
+assert.match(missing, /均运气<\/span><b>0/);
+assert.deepEqual(widths(missing), [0, 0, 0]);
+assert.deepEqual(widths(context.paipuAverages([{...game, overall_play:101, overall_luck:-1}])), [87.5, 100, 0]);
+assert.match(context.paipuMetrics(game, game), /7\/8手 · 好调 · 和2 铳0/);
+assert.match(context.paipuMetrics(game), /87\.5%.*7\/8手.*操作 .*89.*54 好调.*和2 铳0/);
+assert.match(context.paipuMetrics(old, old), /—.*运气.*补算/);
+const empty = {...game, decisions:0, match_rate:0};
+assert.doesNotMatch(context.paipuMetrics(empty, empty), /0%|补算/);
+assert.match(context.paipuAverages([empty]), /均妙手<\/span><b>—/);
+assert.match(context.paipuMetrics(empty), /妙手 <span class="play-mid">—/);
+
+for (const [rate, play, luck, tone] of [
+  [85, 80, 62, "good"], [84.9, 79, 61, "mid"], [75, 65, 39, "mid"],
+  [74.9, 64, 38, "poor"], [null, null, null, "mid"],
+]) {
+  const row = {...game, match_rate:rate, overall_play:play, overall_luck:luck, overall_luck_tag:null};
+  const expected = ["play-" + tone, "play-" + tone, "luck-" + tone];
+  for (const html of [context.paipuAverages([row]), context.paipuMetrics(row, row), context.paipuMetrics(row)]) {
+    assert.deepEqual(html.match(/(?:play|luck)-(?:good|mid|poor)/g), expected);
+  }
+}
+for (const tag of ["天选", "好调", "天和", "好运"]) assert.equal(context.paipuLuckTone(tag, 0), "luck-good");
+for (const tag of ["天谴", "小背", "大背"]) assert.equal(context.paipuLuckTone(tag, 100), "luck-poor");
+assert.equal(context.paipuLuckTone("平常", 100), "luck-mid");
+assert.match(averages, /pl-average luck-poor/);
+assert.match(context.paipuMetrics(game), /运气 <span class="luck-good">54 好调/);
+
+const list = {};
+context.document = {getElementById: id => id === "paipuLibList" ? list : null};
+context.SATORI_MODEL_TAG = "current";
+const seats = [85, 75, 74, null].map((match_rate, seat) => ({
+  ...game, seat, rank:seat + 1, match_rate, bad_count:0, overall_play:64, overall_luck_tag:"小背",
+}));
+context.entries = [{...game, id:"match", model_tag:"current", score:25000, seats, pov_seat:0},
+  {...old, id:"legacy"}, ...snapshots.map(s => ({...s, id:s.category, title:"快照"}))];
+vm.runInContext('paipuLibEntries = entries; paipuLibExpandedId = "match";', context);
+context.togglePaipuSelection({target:{closest:() => null}}, "match");
+assert.match(list.innerHTML, /pl-row-card" data-rank="1" data-selected="true"/);
+assert.match(list.innerHTML, /pl-row-card" data-rank="3" data-selected="false"/);
+assert.doesNotMatch(list.innerHTML, /data-play-tone=/);
+assert.deepEqual(list.innerHTML.match(/<small class="play-\w+">/g),
+  ["good", "mid", "poor", "mid"].map(tone => `<small class="play-${tone}">`));
+assert.match(list.innerHTML, /pl-bads-box[^]*?操作 <span class="play-poor">64.*运气 <span class="luck-poor">54 小背/);
+assert.match(list.innerHTML, /pl-row-main[^]*?pl-row-sub[^]*?<\/div>\s*<\/div>\s*<div class="pl-bads-box"/);
+assert.equal(list.innerHTML.match(/pl-row-card/g).length, 4);
+assert.equal(list.innerHTML.match(/pl-row-sub/g).length, 1);
+for (const kind of ["play", "puzzle"]) assert(list.innerHTML.includes(`pl-row-card" data-kind="${kind}"`));
+context.togglePaipuSelection({target:{closest:() => true}}, "match");
+context.renderPaipuLibrary();
+assert.match(list.innerHTML, /pl-row-card" data-rank="1" data-selected="true"/);
+context.entries[0].overall_play = 64;
+for (const rank of [1, 2, 3, 4]) {
+  context.entries[0].rank = rank;
+  context.renderPaipuLibrary();
+  assert(list.innerHTML.includes(`pl-row-card" data-rank="${rank}" data-selected="true"`));
+  assert.match(list.innerHTML, /pl-row-sub[^]*?操作 <span class="play-poor">64/);
+}
+context.setPaipuLibFilter("puzzle");
+assert.doesNotMatch(list.innerHTML, /pl-averages|pl-row-sub/);
+
+const ranked = [{action_idx:1, label:"A"}, {action_idx:2, label:"B"}];
+const target = {live:true, puzzle_id:"live:test", ranked, summary_label:"第6巡"};
+context.puzzleActionName = move => move.label;
+for (const pick of ranked) {
+  const html = context.publicEvidence(target, pick);
+  assert.match(html, /80盘<.*500盘</s);
+  assert.doesNotMatch(context.publicEvidence({...target, analysis_status:"computing"}, pick), /80盘</);
+}

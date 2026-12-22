@@ -80,6 +80,7 @@ class DecisionGradeTests(unittest.TestCase):
         session = GameSession.__new__(GameSession)
         session.lock = Lock()
         session.human_seat = 2
+        session.pending_round_summary = None
         history = [{"type": "start_kyoku"}]
         first = dict(action_idx=0, mjai_type="dahai", pai="1m", consumed=[])
         picked = dict(action_idx=1, mjai_type="dahai", pai="2m", consumed=[])
@@ -93,6 +94,51 @@ class DecisionGradeTests(unittest.TestCase):
         session._round_eval = session._make_empty_round_eval()
         with self.assertRaises(ValueError):
             session.live_public_inputs("live:test", 500, 1)
+
+    def test_settlement_keeps_public_inputs_until_advance(self):
+        from threading import Lock
+        from backend.engine.session import GameSession
+
+        history = [{"type": "start_kyoku"}]
+        first = dict(action_idx=0, mjai_type="dahai", pai="1m", consumed=[])
+        pick = dict(action_idx=1, mjai_type="dahai", pai="2m", consumed=[])
+        note = dict(turn=6, puzzle_id="live:test", other=first, pick=pick)
+        snap = dict(hands=[[] for _ in range(4)], melds=[[] for _ in range(4)],
+                    scores=[25000]*4, last_tile="2m", bakaze_cn="东", kyoku=1, honba=0,
+                    dora_markers=[], dora_tiles=[])
+        for event in (dict(type="hora", actor=1, target=0),
+                      dict(type="hora", actor=2, target=2), dict(type="ryukyoku")):
+            with self.subTest(event=event):
+                session = GameSession.__new__(GameSession)
+                session.lock = Lock()
+                session.human_seat = 0
+                session.names = ["A", "B", "C", "D"]
+                session.human_stats = dict(deal_ins=0)
+                session.kyoku_start_idx = 0
+                session.mjai_cursor = 1
+                session.env = SimpleNamespace(mjai_log=history + [event], done=lambda: False)
+                session._round_flags = dict(riichi=False, call=False)
+                session._round_eval = session._make_empty_round_eval()
+                agreed = event.get("actor") == 2
+                feedback = dict(turn=6, agreed=True, grade="ok", pick=pick, other=first) if agreed else note
+                session._round_eval.update(feedback=feedback, feedback_history=history)
+                if event["type"] == "ryukyoku":
+                    session._review_human_choice([None], None)
+                with patch("backend.engine.session.reconstruct_kyoku_state", return_value=snap):
+                    self.assertTrue(session._process_new_log_events(skip_ratings=True))
+                final = session.pending_round_summary["final_decision"]
+                puzzle_id = final["puzzle_id"]
+                self.assertTrue(puzzle_id.startswith("live:"))
+                self.assertEqual(final, dict(feedback, puzzle_id=puzzle_id, summary_label="本局末次决策 · 第6巡"))
+                actions = [pick, first] if agreed else [first, pick]
+                for n, idx in ((80, None), (500, actions[1]["action_idx"])):
+                    self.assertEqual(session.live_public_inputs(puzzle_id, n, idx), (history, 0, actions))
+                with self.assertRaises(ValueError):
+                    session.live_public_inputs(puzzle_id, 500, actions[0]["action_idx"])
+                session._advance_round_unlocked()
+                self.assertIsNone(session._pending_feedback_history)
+                with self.assertRaises(ValueError):
+                    session.live_public_inputs(puzzle_id, 500, actions[1]["action_idx"])
 
     def test_invalid_values_are_ungraded(self):
         from backend.ai.satori_engine import grade_q
@@ -232,6 +278,9 @@ class LiveSessionTests(unittest.TestCase):
         settled = session.step_one_bot()
         self.assertTrue(settled["pending_round_summary"]["winners"])
         self.assertIsNone(settled["last_decision"])
+        final = settled["pending_round_summary"]["final_decision"]
+        self.assertEqual(final["pick"], state["last_decision"]["pick"])
+        self.assertEqual(final["turn"], state["last_decision"]["turn"])
         following = session.continue_next_round()
         self.assertIsNone(following["pending_round_summary"])
         self.assertIsNone(following["last_decision"])

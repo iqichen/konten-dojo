@@ -261,10 +261,77 @@ function _shortKyokuTitle(title) {
     .trim();
 }
 
-function paipuLuckTone(tag) {
-  if (["天选", "好调", "天和", "好运"].includes(tag)) return "good";
-  if (["天谴", "小背", "大背"].includes(tag)) return "poor";
-  return "";
+function paipuLuckTone(tag, score) {
+  if (["天选", "好调", "天和", "好运"].includes(tag)) return "luck-good";
+  if (["天谴", "小背", "大背"].includes(tag)) return "luck-poor";
+  if (!tag && Number.isFinite(score)) return score >= 62 ? "luck-good" : score < 39 ? "luck-poor" : "luck-mid";
+  return "luck-mid";
+}
+
+function paipuRate(s) {
+  return s.decisions === 0 || !Number.isFinite(s.match_rate) ? null : s.match_rate;
+}
+
+function paipuPlayTone(score, good = 80, poor = 65) {
+  if (!Number.isFinite(score)) return "mid";
+  return score >= good ? "good" : score < poor ? "poor" : "mid";
+}
+
+function paipuRateTone(rate) {
+  return "play-" + paipuPlayTone(rate, 85, 75);
+}
+
+function paipuAverages(shown) {
+  const games = shown.filter(e => e.category === "majsoul");
+  if (!games.length) return "";
+  function mean(read) {
+    const values = games.map(read).filter(Number.isFinite);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  }
+  function metric(label, value, tone, percent = false) {
+    const width = Math.min(100, Math.max(0, value ?? 0));
+    const text = value === null ? "—" : percent ? value.toFixed(1) + "%" : value.toFixed(0);
+    return `<div class="pl-average ${tone}">
+      <span>${label}</span><b>${text}</b>
+      <div class="pl-track"><i style="width:${width}%"></i></div>
+    </div>`;
+  }
+  const rank = mean(e => e.rank);
+  const rate = mean(paipuRate);
+  const play = mean(e => e.overall_play);
+  const luck = mean(e => e.overall_luck);
+  return `<div class="pl-averages">
+    <div class="pl-average-rank"><b>${rank === null ? "—" : rank.toFixed(2)}</b><span>均顺 · ${games.length}场</span></div>
+    <div class="pl-average-grid">
+      ${metric("均妙手", rate, paipuRateTone(rate), true)}
+      ${metric("均操作", play, "play-" + paipuPlayTone(play))}
+      ${metric("均运气", luck, paipuLuckTone("", luck))}
+    </div>
+  </div>`;
+}
+
+function paipuMetrics(s, entry = null) {
+  const rate = paipuRate(s);
+  const tone = paipuRateTone(rate);
+  const count = Number.isFinite(s.best_count) && s.decisions > 0 ? `${s.best_count}/${s.decisions}手` : "";
+  const record = [Number.isFinite(s.wins) ? "和" + s.wins : "",
+    Number.isFinite(s.deal_ins) ? "铳" + s.deal_ins : ""].filter(Boolean).join(" ");
+  const tag = s.overall_luck_tag || "";
+  const summary = s.luck_summary?.[0];
+  const tip = [count, tag, summary, record].filter(Boolean).join(" · ");
+  const parts = [
+    `妙手 <span class="${tone}">${rate === null ? "—" : rate.toFixed(1) + "%"}</span>${!entry && count ? " (" + count + ")" : ""}`,
+    `操作 <span class="play-${paipuPlayTone(s.overall_play)}">${Number.isFinite(s.overall_play) ? s.overall_play : "—"}</span>`,
+    `运气 <span class="${paipuLuckTone(tag, s.overall_luck)}">${Number.isFinite(s.overall_luck) ? s.overall_luck : "—"}${entry ? "" : " " + evidenceText(tag)}</span>`,
+  ];
+  if (!entry && record) parts.push(record);
+  const pending = entry && pendingReviews.has(entry.id);
+  const recalc = entry && s.match_rate == null && s.decisions !== 0
+    ? `<button class="pl-mini-btn" onclick="reviewSavedPaipu('${entry.id}')" ${pending ? "disabled" : ""}>${pending ? "补算中…" : "补算"}</button>` : "";
+  return `<div class="pl-metrics ${entry ? "pl-row-sub" : ""}" title="${evidenceText(tip)}">
+    ${parts.map(part => `<span>${part}</span>`).join("")}${recalc}
+    ${!entry && summary ? `<div>${evidenceText(summary)}</div>` : ""}
+  </div>`;
 }
 
 function renderPaipuLibrary() {
@@ -324,9 +391,13 @@ function renderPaipuLibrary() {
     <span>日期</span><span>来源</span><span>顺位</span>
     <span class="pl-score">终局点</span><span class="pl-item-btns">操作</span>
   </div>`;
-  listEl.innerHTML = header + shown.map(e => {
+  listEl.innerHTML = paipuAverages(shown) + header + shown.map(e => {
     const date = `<span class="pl-row-date">${evidenceText(_shortDate(e.time_str))}</span>`;
-    const rowAttrs = `data-selected="${paipuLibSelectedId === e.id}" data-id="${evidenceText(e.id)}" onclick="togglePaipuSelection(event, this.dataset.id)"`;
+    const kind = e.category === "majsoul"
+      ? `data-rank="${evidenceText(e.rank)}"`
+      : `data-kind="${evidenceText(e.category)}"`;
+    const card = `<div class="pl-row-card" ${kind} data-selected="${paipuLibSelectedId === e.id}"
+      data-id="${evidenceText(e.id)}" onclick="togglePaipuSelection(event, this.dataset.id)">`;
 
     if (e.category === "majsoul") {
       const isTenhou = _isTenhouEntry(e);
@@ -337,22 +408,25 @@ function renderPaipuLibrary() {
       const score = Number(e.score).toLocaleString("en-US");
       const columns = `${date}
         <span class="pl-badge ${badgeCls}">${badgeTxt}</span>
-        <b class="pl-rank" data-rank="${rank}">${rank}位</b>
+        <b class="pl-rank">${rank}位</b>
         <span class="pl-score">${score}</span>`;
       if (e.model_tag !== SATORI_MODEL_TAG) {
         const pending = pendingReviews.has(e.id);
         return `<div class="pl-item pl-item-row">
-          <div class="pl-row-main" ${rowAttrs} data-rank="${rank}">
-            ${columns}
-            <span class="pl-item-btns">
-              <button class="pl-mini-btn gold" title="Satori 重评" onclick="reviewSavedPaipu('${e.id}')" ${pending ? "disabled" : ""}>
-                ${pending ? "复盘中…" : "重评"}</button>
-            </span>
+          ${card}
+            <div class="pl-row-main">
+              ${columns}
+              <span class="pl-item-btns">
+                <button class="pl-mini-btn main-action" title="Satori 重评" onclick="reviewSavedPaipu('${e.id}')" ${pending ? "disabled" : ""}>
+                  ${pending ? "复盘中…" : "重评"}</button>
+              </span>
+            </div>
           </div>
         </div>`;
       }
       const isOpen = paipuLibExpandedId === e.id;
       const seats = e.seats || [];
+      const pov = seats.find(s => s.seat === e.pov_seat);
       const activeSeat = (paipuLibSeatByEntry[e.id] !== undefined)
         ? paipuLibSeatByEntry[e.id]
         : (e.pov_seat || 0);
@@ -361,7 +435,7 @@ function renderPaipuLibrary() {
       let badsHtml = "";
       if (isOpen) {
         const seatPills = seats.map(s =>
-          `<button class="pl-seat-pill ${s.seat === sObj.seat ? "active" : ""}" title="${s.rank}位 ${evidenceText(s.name || ("席" + s.seat))}(${s.bad_count})" onclick="setPaipuSeat('${e.id}', ${s.seat})">${s.rank}位 ${evidenceText((s.name || ("席" + s.seat)).slice(0, 5))}(${s.bad_count})</button>`
+          `<button class="pl-seat-pill ${s.seat === sObj.seat ? "active" : ""}" title="${s.rank}位 ${evidenceText(s.name || ("席" + s.seat))}(${s.bad_count})" onclick="setPaipuSeat('${e.id}', ${s.seat})">${s.rank}位 ${evidenceText((s.name || ("席" + s.seat)).slice(0, 5))}(${s.bad_count})<small class="${paipuRateTone(paipuRate(s))}">${paipuRate(s) === null ? "—" : s.match_rate.toFixed(1) + "%"}</small></button>`
         ).join("");
         const rows = bads.length
           ? bads.map((b, bi) => `
@@ -369,25 +443,25 @@ function renderPaipuLibrary() {
                 <b class="pl-bad-txt" title="${evidenceText(b.label)} ${b.turn}巡">${evidenceText(b.label)} ${b.turn}巡</b>
                 <span class="pl-bad-txt" title="实打 ${evidenceText(b.actual)} → Satori ${evidenceText(b.best)}">${evidenceText(b.actual)}→${evidenceText(b.best)}</span>
                 <span class="pl-loss" title="-ΔQ">-${Number(b.q_loss).toFixed(1)}</span>
-                <button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','puzzle',${sObj.seat},${bi})">何切</button>
-                <button class="pl-mini-btn green" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">转全局</button>
+                <button class="pl-mini-btn main-action" onclick="openSavedMajsoulEntry('${e.id}','puzzle',${sObj.seat},${bi})">何切</button>
+                <button class="pl-mini-btn" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">转全局</button>
               </div>`).join("")
           : `<div style="font-size:11px;color:#7fa699;padding:4px 2px;">该视角本场无恶手</div>`;
-        const luck = Number.isFinite(sObj.overall_luck) && (sObj.luck_version || sObj.overall_luck !== 50)
-          ? `<div class="pl-luck ${paipuLuckTone(sObj.overall_luck_tag)}">运气分 ${sObj.overall_luck} ${evidenceText(sObj.overall_luck_tag || (sObj.luck_version ? "" : "旧版"))}${sObj.luck_summary?.[0] ? " · " + evidenceText(sObj.luck_summary[0]) : ""}</div>`
-          : "";
-        badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${luck}${rows}</div>`;
+        badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${paipuMetrics(sObj)}${rows}</div>`;
       }
       const fullTip = `${e.room || badgeTxt} · ${e.rank}位 ${e.score} · Satori 操作分 ${e.overall_play} · 恶手 ${e.bad_count} · ${e.time_str || ""}`;
       return `<div class="pl-item pl-item-row" ${isOpen ? "data-expanded" : ""}>
-        <div class="pl-row-main" ${rowAttrs} data-rank="${rank}" title="${evidenceText(fullTip)}">
-          ${columns}
-          <span class="pl-item-btns">
-            ${sObj.bad_count > 0
-              ? `<button class="pl-mini-btn gold" onclick="openSavedMajsoulEntry('${e.id}','mistakes',${sObj.seat})">错题(${sObj.bad_count})</button>`
-              : `<b class="pl-play-score">${evidenceText(e.overall_play)}分</b>`}
-            <button class="pl-mini-btn" onclick="togglePaipuExpand('${e.id}')">${isOpen ? "收起▴" : "详情▾"}</button>
-          </span>
+        ${card}
+          <div class="pl-row-main" title="${evidenceText(fullTip)}">
+            ${columns}
+            <span class="pl-item-btns">
+              ${sObj.bad_count > 0
+                ? `<button class="pl-mini-btn main-action" onclick="openSavedMajsoulEntry('${e.id}','mistakes',${sObj.seat})">错题(${sObj.bad_count})</button>`
+                : `<b class="play-${paipuPlayTone(e.overall_play)}">${Number.isFinite(e.overall_play) ? e.overall_play + "分" : "—"}</b>`}
+              <button class="pl-mini-btn" onclick="togglePaipuExpand('${e.id}')">${isOpen ? "收起▴" : "详情▾"}</button>
+            </span>
+          </div>
+          ${paipuMetrics({...e, luck_summary:pov?.luck_summary}, e)}
         </div>
         ${badsHtml}
       </div>`;
@@ -398,17 +472,19 @@ function renderPaipuLibrary() {
     const subTxt = String(e.subtitle || "").trim();
     const fullTip = `${e.title || e.filename}${subTxt ? " · " + subTxt : ""} · ${e.time_str || ""}`;
     return `<div class="pl-item pl-item-row">
-      <div class="pl-row-main" ${rowAttrs} data-kind="${isPz ? "puzzle" : "play"}">
-        ${date}
-        <span class="pl-badge ${isPz ? "pz" : "pl"}">${isPz ? "何切" : "全局"}</span>
-        <b class="pl-row-info" title="${evidenceText(fullTip)}">${evidenceText(shortT)}</b>
-        <span class="pl-item-btns">
-          ${isPz
-            ? `<button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">重做</button>
-               <button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">转全局</button>`
-            : `<button class="pl-mini-btn green" onclick="openSavedDojoEntry('${e.id}','play')">续局</button>
-               <button class="pl-mini-btn gold" onclick="openSavedDojoEntry('${e.id}','puzzle')">何切</button>`}
-        </span>
+      ${card}
+        <div class="pl-row-main">
+          ${date}
+          <span class="pl-badge ${isPz ? "pz" : "pl"}">${isPz ? "何切" : "全局"}</span>
+          <b class="pl-row-info" title="${evidenceText(fullTip)}">${evidenceText(shortT)}</b>
+          <span class="pl-item-btns">
+            ${isPz
+              ? `<button class="pl-mini-btn main-action" onclick="openSavedDojoEntry('${e.id}','puzzle')">重做</button>
+                 <button class="pl-mini-btn" onclick="openSavedDojoEntry('${e.id}','play')">转全局</button>`
+              : `<button class="pl-mini-btn" onclick="openSavedDojoEntry('${e.id}','play')">续局</button>
+                 <button class="pl-mini-btn main-action" onclick="openSavedDojoEntry('${e.id}','puzzle')">何切</button>`}
+          </span>
+        </div>
       </div>
     </div>`;
   }).join("");
