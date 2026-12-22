@@ -531,7 +531,7 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   ui.renderPlayCoach(bad);
   assert.equal(requests.length,0);
   assert.equal(box.innerHTML.match(/pz-score-row/g).length,2);
-  assert.match(box.innerHTML,/防守合理[^]*AI解析[^]*pz-legend[^]*>模拟<[^]*playDeepBtn[^]*500盘[^]*pz-radar/);
+  assert.match(box.innerHTML,/防守合理[^]*pz-legend[^]*>模拟<[^]*playDeepBtn[^]*500盘[^]*pz-radar[^]*AI解析/);
   assert.doesNotMatch(box.innerHTML,/即铳/);
   ui.triggerDeepRollout(true);
   assert.deepEqual(requests[0][1],{puzzle_id:"live:one",n:500,other_idx:pick.action_idx});

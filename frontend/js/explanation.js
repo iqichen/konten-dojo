@@ -296,6 +296,7 @@ function puzzleDiffCard(target, pick, dt, diff) {
   const meta = target.majsoul_meta;
   return `<section class="pz-diff-card"><div class="pz-diff-bar">
     ${puzzleScores(target, choices, pick, other, dt, diff)}
+    ${target.live && !other ? "" : publicEvidence(target, pick, puzzleRadar(target, choices, other), other)}
     ${lead ? `<div class="pz-diff-bar-txt">
       ${lesson ? '<div class="pz-ai-kicker" data-topic="AI解析">AI解析</div>' : ""}
       <div class="pz-ai-lead">${evidenceText(lead)}</div>
@@ -305,7 +306,6 @@ function puzzleDiffCard(target, pick, dt, diff) {
     ${puzzleDiagram(lesson?.diagram, dt, target.board.human_hand, !target.live)}
     ${target.live ? "" : puzzleGlossary(target, [lead, follow, target.practice_goal].join(" "))}
     ${meta?.actual ? `<div class="ms-origin-note">雀魂原局 · 实打 ${evidenceText(meta.actual)}</div>` : ""}
-    ${target.live && !other ? "" : publicEvidence(target, pick, puzzleRadar(target, choices, other), other)}
     </div></section>`;
 }
 
