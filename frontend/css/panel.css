@@ -179,11 +179,6 @@
   .pz-call-tiles .tile.xs { width:clamp(17px,7.4cqw,25px); height:clamp(24px,10cqw,34px); }
   .pz-call-tiles:has(:nth-child(4)) .tile.xs { width:clamp(15px,5.6cqw,22px); height:clamp(21px,7.8cqw,30px); }
   .pz-card.act-pass { border-color: rgba(148, 163, 184, 0.28); }
-  .pz-action-bar {
-    display: none; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
-    margin-bottom: 12px;
-  }
-  .pz-action-bar.show { display: flex; }
   .pz-riichi-banner {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 4px 12px 4px 6px; border-radius: 8px; font-size: 12px; font-weight: 700;

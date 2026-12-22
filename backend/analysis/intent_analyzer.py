@@ -134,6 +134,7 @@ def compute_discard_ukeire(
     discard_pai: str,
     include_tiles: bool = False,
     visible: Optional[List[int]] = None,
+    include_waits: bool = False,
 ) -> Dict[str, Any]:
     """Count unseen improving tiles. Moving a discard from hand to river preserves visibility."""
     vis = count_visible_tiles(board) if visible is None else visible
@@ -143,6 +144,9 @@ def compute_discard_ukeire(
     res: Dict[str, Any] = {"shanten": shanten, "ukeire": sum(live.values()), "ukeire_kinds": len(live)}
     if include_tiles:
         res["tiles"] = [{"pai": TILE_NAMES_37[t], "rem": n} for t, n in live.items()]
+    if include_waits:
+        # Exhausted waits still count for furiten.
+        res["waits"] = [TILE_NAMES_37[t] for t in improvements] if shanten == 0 else []
     return res
 
 

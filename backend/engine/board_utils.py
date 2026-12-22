@@ -2,6 +2,7 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 import riichienv
+from backend.analysis.intent_analyzer import compute_discard_ukeire
 
 from backend.ai.satori_engine import TILE_NAMES_37, V4PlayerState, mjai_to_deaka, tile136_to_mjai
 
@@ -26,6 +27,37 @@ def compute_hand_shanten_waits(hand_136: List[int], state: Any) -> Tuple[int, Li
         else []
     )
     return sh, waits
+
+
+def discard_maps(board, legal, visible, current_shanten, state):
+    """Share one shape calculation per tile kind between live ukeire and previews."""
+    if not legal:
+        return {}, {}
+    ukeire, previews = {}, {}
+    river = {mjai_to_deaka(d["pai"]) for d in board["discards"][0]}
+    # The state flag also includes river furiten on the previous waits.
+    temporary = state.at_furiten and not any(
+        w and TILE_NAMES_37[i] in river for i, w in enumerate(state.waits)
+    )
+    by_kind = {}
+    for action in legal:
+        pai = action.get("tile")
+        if action["kind"] != "discard" or not pai or pai in previews:
+            continue
+        cut = mjai_to_deaka(pai)
+        if cut not in by_kind:
+            info = compute_discard_ukeire(board, pai, include_tiles=True, visible=visible,
+                                          include_waits=True)
+            waits = info.pop("waits")
+            sh = info["shanten"]
+            by_kind[cut] = info, {
+                "shanten": sh, "waits": waits,
+                "remaining": info["ukeire"] if sh == 0 else 0,
+                "furiten": sh == 0 and (temporary or cut in waits or not river.isdisjoint(waits)),
+                "backtrack": sh > current_shanten,
+            }
+        ukeire[pai], previews[pai] = by_kind[cut]
+    return ukeire, previews
 
 
 def find_legal_idx(obs, chosen_act) -> int:
@@ -308,6 +340,7 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
         "melds": melds,
         "discards": discards,
         "riichi_declared": riichi_declared,
+        "riichi_accepted": [offsets is not None for offsets in reach_offsets],
         "reach_offsets": reach_offsets,
         "last_actor": last_actor,
         "last_tile": last_tile,
@@ -348,6 +381,7 @@ def rotate_kyoku_state(snap: Dict[str, Any], pov_seat: int) -> Dict[str, Any]:
         "melds": [snap["melds"][s] for s in order],
         "discards": [snap["discards"][s] for s in order],
         "riichi_declared": [snap["riichi_declared"][s] for s in order],
+        "riichi_accepted": [snap["riichi_accepted"][s] for s in order],
         "reach_offsets": [
             [snap["reach_offsets"][s][r] for r in order] if snap.get("reach_offsets") and snap["reach_offsets"][s] else None
             for s in order

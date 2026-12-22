@@ -11,6 +11,7 @@ import numpy as np
 import riichienv
 
 from backend.engine.board_utils import (
+    discard_maps,
     hand_to_136,
     compute_hand_shanten_waits,
     compute_ron_tiles,
@@ -57,6 +58,43 @@ class Job:
     prewarm_done: bool = False
     status: str = "computing"
     result: dict = field(default_factory=dict)
+
+
+def puzzle_trigger_cue(events, pov, board, candidates):
+    """Only highlight a verified opponent action at the current decision."""
+    kinds = {c["mjai"]["type"] for c in candidates}
+    own_draw = False
+    for raw in reversed(events):
+        event = json.loads(raw) if isinstance(raw, str) else raw
+        action = event["type"]
+        if action == "tsumo" and event["actor"] == pov:
+            own_draw = True
+            continue
+        if action in ("dora", "reach_accepted"):
+            continue
+        if action not in ("dahai", "kakan") or event["actor"] == pov:
+            return None
+        seat = (event["actor"] - pov) % 4
+        if action == "kakan":
+            if "hora" in kinds and not own_draw:
+                for index, meld in enumerate(board["melds"][seat]):
+                    added = meld.get("added_idx")
+                    if meld["type"] == "kakan" and added is not None and meld["tiles"][added] == event["pai"]:
+                        return dict(kind="chankan", seat=seat, index=index, added_idx=added)
+            return None
+        river = board["discards"][seat]
+        if not river or river[-1]["pai"] != event["pai"] or river[-1].get("called"):
+            return None
+        if "hora" in kinds and not own_draw:
+            kind = "ron"
+        elif not own_draw and kinds.intersection({"chi", "pon", "daiminkan"}):
+            kind = "call"
+        elif river[-1]["riichi"]:
+            kind = "riichi"
+        else:
+            return None
+        return dict(kind=kind, seat=seat, index=len(river) - 1)
+    return None
 
 
 class PuzzleBank:
@@ -877,6 +915,7 @@ class PuzzleBank:
         shanten: int,
         waits: List[str],
         at_furiten: bool,
+        state,
         board: dict,
         all_cands: List[dict],
         num_choices: int,
@@ -924,7 +963,10 @@ class PuzzleBank:
             cands = cands + [actual_cand]
         max_q = max(c["q"] for c in all_cands)
         vis_counts = count_visible_tiles(board)
-        uke_cache: Dict[str, dict] = {}
+        cuts = [dict(kind="discard", tile=c["mjai"].get("pai"))
+                for c in (all_cands if is_free else cands) if c["mjai"]["type"] == "dahai"]
+        uke_cache, previews = discard_maps(board, cuts, vis_counts, shanten, state)
+        cue = puzzle_trigger_cue(kyoku_events, pov_seat, board, all_cands)
         ranked = self._build_options(cands, board, max_q, uke_cache, vis_counts, actual_idx)
         all_legal = self._build_options(all_cands, board, max_q, uke_cache, vis_counts, actual_idx)
 
@@ -949,6 +991,8 @@ class PuzzleBank:
 
         pz_obj = {
             "puzzle_id": puzzle_id,
+            "discard_previews": previews,
+            **({"trigger_cue": cue} if cue else {}),
             "_imported": imported,
             "mode": "free" if is_free else "single",
             "stage": stage,
@@ -1050,6 +1094,7 @@ class PuzzleBank:
         explained = self.model.evaluate_state(state, seat)
         display_stage = picked["stage"] if stage == "all" else stage
         pz_obj, job_meta = self._finalize_puzzle_obj(
+            state=state,
             stage=display_stage,
             turn=picked["turn"],
             shanten=picked["shanten"],
@@ -1118,6 +1163,7 @@ class PuzzleBank:
         }
         pz_obj, _ = self._finalize_puzzle_obj(
             stage=stage,
+            state=states[pov],
             turn=turn,
             shanten=sh_pov,
             waits=waits,

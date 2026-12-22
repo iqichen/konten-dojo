@@ -176,7 +176,11 @@ function luckCellHtml(score, tag, summary) {
   return `<span title="${evidenceText(reasons.join(" · "))}"><b style="color:${color}">${score}</b> <small>${evidenceText(tag || "")}</small>${note}</span>`;
 }
 
-function render() {
+function previewDiscard() {
+  updateTableSection(document.getElementById("playHandStatus"), "");
+}
+
+function render(suppressModal = false) {
   if (!gState) return;
   document.getElementById("modeSel").value = gState.game_mode;
   document.getElementById("diff1").value = gState.difficulties[0];
@@ -184,38 +188,30 @@ function render() {
   document.getElementById("diff3").value = gState.difficulties[2];
   if (typeof updatePlayCfgSummary === "function") updatePlayCfgSummary();
 
-  const legal = gState.legal_actions || [];
+  const legal = roundIntro ? [] : gState.legal_actions || [];
   const canWin = legal.some(a => a.kind === "tsumo" || a.kind === "ron");
-  const revealHands = (playShowHiddenHands && gState.hidden_hands) ? gState.hidden_hands : null;
-  renderSharedTable("", gState, gState.shanten, gState.waits, gState.at_furiten, canWin, revealHands);
+  const revealHands = (!roundIntro && playShowHiddenHands && gState.hidden_hands) ? gState.hidden_hands : null;
+  renderSharedTable("", gState, gState.shanten, gState.waits, gState.at_furiten, canWin, revealHands, roundIntro?.tsumo);
   refreshOpponentPulses();
   syncRevealHandsBtn("playRevealBtn", !!gState.hidden_hands, playShowHiddenHands);
 
-  // Map legal discard actions by tile string (and keep exact idx)
-  const discardMap = {};
-  const nonDiscard = [];
-  for (const a of legal) {
-    if (a.kind === "discard") {
-      if (!(a.tile in discardMap)) discardMap[a.tile] = a.idx;
-    } else {
-      nonDiscard.push(a);
-    }
-  }
+  const {discards:discardMap, buttons:nonDiscard} = tableActions(legal);
 
   // Render human hand
   const hand = gState.human_hand || [];
-  const ronSet = (playShowHiddenHands && Array.isArray(gState.ron_tiles))
-    ? new Set(gState.ron_tiles)
-    : null;
-  document.getElementById("humanHand").innerHTML = hand.map((pai, i) => {
+  const ronSet = ronDangerTiles(gState, playShowHiddenHands);
+  const handEl = document.getElementById("humanHand");
+  bindDiscardPreview(handEl, {statusId:"playHandStatus", previews:gState.discard_previews, enabled:() => !busy});
+  updateTableSection(handEl, hand.map((pai, i) => {
     const isLastDrawn = gState.has_drawn_gap && i === hand.length - 1;
-    const actIdx = discardMap[pai];
+    const actIdx = discardMap[pai]?.idx;
     const canPlay = actIdx !== undefined && !busy;
     let extra = isLastDrawn ? "drawn-gap " : "";
-    extra += canPlay ? "playable " : "disabled ";
-    if (ronSet && ronSet.has(deakaPai(pai))) extra += "ron-danger ";
+    if (roundIntro?.tsumo?.actor === 0 && i === hand.length - 1) extra += "tsumo-glow ";
+    extra += canPlay ? "playable play-discard " : "disabled ";
+    if (ronSet.has(deakaPai(pai))) extra += "ron-danger ";
     return tileHtml(pai, "lg", extra, canPlay ? `doAction(${actIdx})` : "");
-  }).join("");
+  }).join(""));
 
   // Render action buttons (win / riichi / call / pass), ordered so 跳过 is always last
   const bar = document.getElementById("actionBar");
@@ -228,10 +224,6 @@ function render() {
       ? `<span style="font-size:12px;color:#99c7b7;">轮到你切牌 —— 点击下方手牌</span>`
       : "";
   } else {
-    const kindOrder = {
-      tsumo: 0, ron: 0, riichi: 1, pon: 2, daiminkan: 3, ankan: 3, kakan: 3, chi: 4, kyushu: 5, pass: 99,
-    };
-    nonDiscard.sort((a, b) => (kindOrder[a.kind] ?? 50) - (kindOrder[b.kind] ?? 50));
     const ponCount = nonDiscard.filter(a => a.kind === "pon").length;
     const fmtCallTile = (p) => p && p.endsWith("r")
       ? `<span style="color:#fde68a;">赤${p.slice(0, -1)}</span>`
@@ -240,7 +232,6 @@ function render() {
 
     bar.classList.add("has-actions");
     bar.innerHTML = nonDiscard.map(a => {
-      const sm = actionSealMeta(a.kind);
       let label = a.kind;
       if (a.kind === "tsumo") label = "自摸";
       else if (a.kind === "ron") label = "荣和";
@@ -252,7 +243,7 @@ function render() {
       else if (a.kind === "daiminkan") label = `大明杠 ${fmtCallTile(a.tile)}`;
       else if (a.kind === "kyushu") label = "九种九牌";
       else if (a.kind === "pass") label = "跳过 (Esc)";
-      return `<button class="act-btn ${sm.cls}" onclick="doAction(${a.idx})"><span class="act-seal ${sm.cls}">${sm.ch}</span><span>${label}</span></button>`;
+      return actionButton(a.kind, label, `doAction(${a.idx})`);
     }).join("");
   }
 
@@ -269,9 +260,15 @@ function render() {
   // Modals
   const modalBg = document.getElementById("summaryModal");
   const modalEl = document.getElementById("modalContent");
+  if (roundIntro || suppressModal) {
+    modalBg.classList.remove("show");
+    return;
+  }
   if (gState.pending_round_summary) {
+    const animate = animateSettlement;
+    animateSettlement = false;
     const r = gState.pending_round_summary;
-    let body = `<h2>${r.round_label} — ${r.is_ryukyoku ? "流局" : "和了结算"}</h2>`;
+    let body = `<h2>${r.round_label} — ${r.is_ryukyoku ? evidenceText(r.draw_label || "流局") : "和了结算"}</h2>`;
     if (!r.is_ryukyoku) {
       const sumDora = [...(r.dora_tiles || []), ...(r.ura_tiles || [])];
       for (const w of r.winners) {
@@ -279,7 +276,8 @@ function render() {
         const hHtml = w.hand.map(t => tileHtmlForBoard(t, sumDora, "win-md")).join("");
         const mHtml = w.melds.map(m => `<div class="meld-group">${m.tiles.map(t => tileHtmlForBoard(t, sumDora, "sm")).join("")}</div>`).join("");
         body += `<div class="win-box">
-          <div style="margin-bottom:8px;font-size:15px;"><b>${who}</b> <span class="delta-pos">+${w.delta}</span></div>
+          <div style="margin-bottom:8px;font-size:15px;"><b>${who}</b> <span class="delta-pos">+${w.delta}</span>
+            ${w.limit_name ? `<span class="mangan-stamp${animate ? " land" : ""}${w.limit_name === "役满" ? " yakuman" : ""}">${evidenceText(w.limit_name)}</span>` : ""}</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <div style="display:flex;gap:2px;flex-wrap:wrap;">${hHtml}</div>
             ${w.win_tile ? `<span style="color:#f5c542;font-size:12px;">和牌:</span>${tileHtmlForBoard(w.win_tile, sumDora, "win-md", "latest")}` : ""}
@@ -295,8 +293,8 @@ function render() {
       }
       if (r.ura_markers && r.ura_markers.length > 0) {
         body += `<div style="margin-bottom:10px;font-size:12px;display:flex;align-items:center;gap:6px;">
-          <span class="dora-lbl">里指</span>${r.ura_markers.map(t => tileHtmlForBoard(t, sumDora, "sm", "", "", true)).join("")}
-          <span class="dora-lbl gold" style="margin-left:6px;">里宝</span>${(r.ura_tiles || []).map(t => tileHtmlForBoard(t, sumDora, "sm", "dora", "", true)).join("")}
+          <span class="dora-lbl">里指</span>${r.ura_markers.map(t => tileHtmlForBoard(t, sumDora, "sm", animate ? "ura-flip" : "", "", true)).join("")}
+          <span class="dora-lbl gold" style="margin-left:6px;">里宝</span>${(r.ura_tiles || []).map(t => tileHtmlForBoard(t, sumDora, "sm", animate ? "dora ura-flip" : "dora", "", true)).join("")}
         </div>`;
       }
     }
@@ -338,6 +336,8 @@ function render() {
     modalBg.classList.add("show");
   } else if (gState.game_over) {
     const go = gState.game_over;
+    const lightFirst = animateSettlement;
+    animateSettlement = false;
     const st = go.human_stats;
     const mUid = go.match_uid || "cur";
     if (playFullReviewUid !== mUid) {
@@ -356,14 +356,14 @@ function render() {
         const hl = s.seat === povSeat ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
         const pColor = s.overall_play >= 85 ? "#4ade80" : (s.overall_play >= 72 ? "#fde68a" : "#fca5a5");
         const mTag = s.macro_tag ? ` <small style="color:#7dd3fc;">${s.macro_tag}</small>` : "";
-        body += `<tr style="${hl}"><td>第 ${s.rank} 位</td><td>${s.name}</td><td><b>${s.score}</b></td><td><b style="color:${pColor};">${s.overall_play}</b>${mTag}</td><td>${luckCellHtml(s.overall_luck, s.overall_luck_tag, s.luck_summary)}</td><td>${s.bad_moves ?? 0}</td></tr>`;
+        body += `<tr class="${lightFirst && s.rank === 1 ? "first-light" : ""}" style="${hl}"><td>第 ${s.rank} 位</td><td>${s.name}</td><td><b>${s.score}</b></td><td><b style="color:${pColor};">${s.overall_play}</b>${mTag}</td><td>${luckCellHtml(s.overall_luck, s.overall_luck_tag, s.luck_summary)}</td><td>${s.bad_moves ?? 0}</td></tr>`;
       }
       body += `</table>`;
     } else {
       body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>操作分</th><th>运气分</th></tr>`;
       for (const row of go.standings) {
         const hl = row.seat === 0 ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
-        body += `<tr style="${hl}"><td>第 ${row.rank} 位</td><td>${row.name}</td><td>${row.score}</td><td><b>${row.avg_play ?? "—"}</b></td><td>${luckCellHtml(row.avg_luck, row.overall_luck_tag, row.luck_summary)}</td></tr>`;
+        body += `<tr class="${lightFirst && row.rank === 1 ? "first-light" : ""}" style="${hl}"><td>第 ${row.rank} 位</td><td>${row.name}</td><td>${row.score}</td><td><b>${row.avg_play ?? "—"}</b></td><td>${luckCellHtml(row.avg_luck, row.overall_luck_tag, row.luck_summary)}</td></tr>`;
       }
       body += `</table>`;
     }
@@ -410,10 +410,10 @@ function samePlayRound(before, now) {
     before.oya === now.oya && !(now.turn < before.turn || now.live_left > before.live_left);
 }
 
-function opponentActions(before, now) {
+function opponentActions(before, now, firstSeat = 1) {
   if (!samePlayRound(before, now)) return [];
   const actions = [];
-  for (let seat = 1; seat <= 3; seat++) {
+  for (let seat = firstSeat; seat <= 3; seat++) {
     if (!before.riichi_declared[seat] && now.riichi_declared[seat]) {
       actions.push({seat, kind:"riichi"});
     }
@@ -427,16 +427,111 @@ function opponentActions(before, now) {
   return actions;
 }
 
+const seenSummaries = new WeakSet();
+let roundIntro = null;
+let animateSettlement = false;
+const transientCues = new Map();
+
+function cue(selector, name) {
+  const el = document.querySelector(selector);
+  if (!el || transientCues.has(el)) return;
+  el.classList.add(name);
+  const clear = event => {
+    if (event && (event.target !== el || event.pseudoElement)) return;
+    el.classList.remove(name);
+    el.removeEventListener("animationend", clear);
+    el.removeEventListener("animationcancel", clear);
+    transientCues.delete(el);
+  };
+  transientCues.set(el, clear);
+  el.addEventListener("animationend", clear);
+  el.addEventListener("animationcancel", clear);
+}
+
+function interruptPlayEffects(redraw = true) {
+  const intro = roundIntro;
+  roundIntro = null;
+  if (intro) clearTimeout(intro.timer);
+  for (const clear of transientCues.values()) clear();
+  clearOpponentCues();
+  if (intro && redraw) render();
+  if (redraw) {
+    document.getElementById("modalContent")?.querySelectorAll(".land,.ura-flip,.first-light")
+      .forEach(el => el.classList.remove("land", "ura-flip", "first-light"));
+  }
+  return !!intro;
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) interruptPlayEffects();
+});
+
+const lastDiscard = seat => `#river${seat} .river-row:last-child > :last-child`;
+const inTenpai = state => state.shanten === 0 && !!state.waits?.length;
+
+function playTableChanges(before, now) {
+  const indicators = state => state.dora_markers || state.dora_indicators || [];
+  const count = indicators(now).length;
+  if (count > indicators(before).length) cue(`#doraBox > :nth-child(${count})`, "kan-flip");
+  for (let seat = 0; seat < 4; seat++) {
+    const accepted = state => (state.riichi_accepted || state.riichi_declared)[seat];
+    if (!accepted(before) && accepted(now)) cue(`#riichiBar${seat}`, "stick-slide");
+    const river = state => state.discards?.[seat] || [];
+    if (river(now).length <= river(before).length ||
+        now.pending_round_summary?.winners?.some(w => !w.is_tsumo && w.target === seat)) continue;
+    if (river(now).at(-1).riichi) {
+      // A player can spend longer than the seal duration choosing the declaration discard.
+      if (before.riichi_declared[seat]) pulseTableTile(`#river${seat} .riichi-tile`);
+    } else {
+      cue(lastDiscard(seat), "discard-settle");
+    }
+  }
+  if (!inTenpai(before) && inTenpai(now)) cue("#shantenBadge .tenpai-pill", "tenpai-once");
+  if (!before.at_furiten && now.at_furiten) cue("#furitenBadge .furiten-pill", "furiten-once");
+}
+
+function playRoundIntro(intro) {
+  const {is_ryukyoku, draw_label, winners = []} = intro.summary;
+  if (is_ryukyoku) stampSeal("center", "draw", draw_label || "流局");
+  for (const w of winners) {
+    stampSeal(w.actor, w.is_tsumo ? "tsumo" : "ron", w.is_tsumo ? "自摸" : "荣和");
+    if (w.is_tsumo) continue;
+    const i = w.is_chankan ? gState.melds[w.target].findIndex(m =>
+      m.type === "kakan" && m.tiles?.[m.added_idx] === w.win_tile) : -1;
+    cue(i < 0 ? lastDiscard(w.target) : `#melds${w.target} > :nth-child(${i+1}) .kan-added`, "ron-glow");
+  }
+  intro.timer = setTimeout(() => {
+    if (roundIntro !== intro || gState?.pending_round_summary !== intro.summary) return;
+    interruptPlayEffects(false);
+    animateSettlement = true;
+    render();
+  }, is_ryukyoku ? 550 : 800);
+}
+
 // Only successful action/step responses supply a previous frame. Loads, undo,
 // round changes, takeovers and recovery syncs start from a clean table.
 async function afterStateUpdate(before = null) {
-  const actions = opponentActions(before, gState);
-  if (!samePlayRound(before, gState)) clearOpponentCues();
+  const visible = activeTab === "play" && !libraryOpen && !document.hidden;
+  const forward = samePlayRound(before, gState);
+  const actions = opponentActions(before, gState, visible ? 0 : 1);
+  const summary = gState?.pending_round_summary;
+  if (roundIntro && roundIntro.summary === summary && before) return;
+  if (!forward || summary) interruptPlayEffects(false);
+  if (visible && before && !before.pending_round_summary && !before.game_over && summary && !seenSummaries.has(summary)) {
+    // The engine can already have reset its turn counter for the next hand.
+    roundIntro = {summary, tsumo:summary.winners?.find(w => w.is_tsumo)};
+  }
   render();
-  for (const action of actions) showOpponentCue(action);
+  for (const action of actions) {
+    const pendingDiscard = action.kind === "riichi" && !gState.discards?.[action.seat]?.at(-1)?.riichi;
+    showOpponentCue(action, visible, pendingDiscard);
+  }
+  if (visible && forward) playTableChanges(before, gState);
+  if (summary) seenSummaries.add(summary);
+  if (roundIntro) playRoundIntro(roundIntro);
   clearBotTimer();
   if (gState && gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
-    botTimer = setTimeout(stepBotOnce, botSpeedMs + (actions.length ? 500 : 0));
+    botTimer = setTimeout(stepBotOnce, botSpeedMs + (actions.some(a => a.seat !== 0) ? 500 : 0));
   }
 }
 
@@ -482,7 +577,8 @@ async function fetchState() {
 }
 
 async function doAction(idx) {
-  if (busy) return;
+  previewDiscard();
+  if (busy || roundIntro || gState?.pending_round_summary) return;
   const before = gState;
   if (rollout?.target.live) stopRollout();
   clearBotTimer();
@@ -497,7 +593,7 @@ async function doAction(idx) {
     if (!res.ok) {
       const err = await res.text();
       console.error("Action failed:", err);
-      alert("操作失败，正在同步最新牌面...");
+      showToast("操作失败，正在同步最新牌面...");
       busy = false;
       await fetchState();
       return;
@@ -518,6 +614,8 @@ async function requestPlayUpdate(url, body, failure, onSuccess) {
     return;
   }
   if (rollout?.target.live) stopRollout();
+  const interrupted = interruptPlayEffects(false);
+  if (interrupted) render(true);
   const waiting = gState?.waiting_for_bots;
   clearBotTimer();
   busy = true;
@@ -539,7 +637,8 @@ async function requestPlayUpdate(url, body, failure, onSuccess) {
     busy = false;
   }
   if (updated) onSuccess?.();
-  if (updated || waiting) await afterStateUpdate();
+  if (updated && url === "/api/next_round" && gState.game_over && activeTab === "play" && !libraryOpen && !document.hidden) animateSettlement = true;
+  if (updated || waiting || interrupted) await afterStateUpdate();
 }
 
 async function nextRound() {

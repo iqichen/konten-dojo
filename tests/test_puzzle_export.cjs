@@ -30,6 +30,184 @@ function fixture(name) {
 }
 const example = fixture("paired-eight");
 
+function playScene() {
+  const {ui,run} = session();
+  const nodes = {}, seals = [], timers = [], hits = [], cards = [];
+  function node(id) {
+    const classes = new Set();
+    return nodes[id] ??= {
+      classList:{add:c=>classes.add(c),remove:c=>classes.delete(c),contains:c=>classes.has(c),toggle(){}},
+      setAttribute(){}, addEventListener(){}, removeEventListener(){}, style:{},querySelectorAll:()=>[],
+    };
+  }
+  ui.document.getElementById = node;
+  ui.document.querySelectorAll = () => seals;
+  ui.document.querySelector = selector => selector === "#playTableWrap .square-core"
+    ? {append:el=>seals.push(el)} : node(selector);
+  ui.document.createElement = () => ({remove(){this.removed=true;}});
+  ui.performance = {now:()=>0};
+  ui.setTimeout = (fn,ms) => { const t = {fn,ms}; timers.push(t); return t; };
+  ui.clearTimeout = t => {t.cancelled=true;};
+  ui.renderPlayCoach = d => cards.push(d);
+  ui.renderLiveEvalPanel = ui.updatePlayCfgSummary = () => {};
+  const cue = ui.cue;
+  ui.cue = (selector,name) => { hits.push([selector,name]); cue(selector,name); };
+  run("activeTab='play'; botSpeedMs=400");
+  const base = {model_tag:MODEL,round_label:"东1局",honba:0,oya:0,turn:3,live_left:58,
+    names:["A","B","C","D"],difficulties:[],seat_winds:["东","南","西","北"],
+    scores:[25000,25000,25000,25000],discards:[[],[],[],[]],melds:[[],[],[],[]],
+    human_hand:["E"],opp_hand_counts:[1,3,3,3],riichi_declared:[false,false,false,false],
+    dora_markers:["1s"],shanten:1,waits:[],can_undo:true};
+  const summary = {scores:base.scores,deltas:[0,0,0,0],winners:[],round_label:base.round_label};
+  async function advance(now, before=base) {
+    ui.frame=now;
+    run("gState=frame");
+    await ui.afterStateUpdate(before);
+  }
+  return {ui,run,node,seals,timers,hits,cards,base,summary,advance};
+}
+
+test("discard hover and focus preview only the hand status without real transition cues", async () => {
+  const {node,hits,base,advance,ui} = playScene();
+  const now = {...base,human_hand:["5mr","E","N"],
+    legal_actions:[{kind:"discard",tile:"5mr",idx:0},{kind:"discard",tile:"E",idx:1}],
+    discard_previews:{
+      "5mr":{shanten:0,waits:["3m","6m"],remaining:5,furiten:true},
+      "5m":{shanten:1}, E:{shanten:2,backtrack:true},
+    }};
+  await advance(now);
+  const hand=node("humanHand"), status=node("playHandStatus"), badge=node("shantenBadge");
+  const event = pai => ({target:{closest:()=>({dataset:{pai}})}});
+  assert.match(hand.innerHTML,/data-pai="5mr" tabindex="0"/);
+  assert.doesNotMatch(hand.innerHTML,/data-pai="N"/);
+  const original = badge.innerHTML;
+  assert.match(original,/>1 向听</);
+  hand.onmouseover(event("5mr"));
+  assert.match(status.innerHTML,/tenpai-pill preview">听 三万 六万（余 5 枚）.*furiten-pill">振听/);
+  hand.onmouseleave();
+  assert.equal(status.innerHTML,"");
+  assert.equal(badge.innerHTML,original);
+  hand.onfocusin(event("E"));
+  assert.match(status.innerHTML,/status-preview">2 向听.*backtrack-pill">退向/);
+  hand.onfocusout();
+  assert.equal(status.innerHTML,"");
+  hand.onmouseover(event("5mr"));
+  ui.render();
+  assert.equal(status.innerHTML,"");
+  assert.deepEqual(hits,[]);
+});
+
+test("double ron stamps together, locks actions and renders the final card before one 800ms modal", async () => {
+  const {ui,node,seals,timers,cards,base,summary,advance} = playScene();
+  summary.winners = [0,3].map(actor=>({actor,target:1,hand:[],melds:[],limit_name:"满贯"}));
+  summary.final_decision = {summary_label:"本局末次决策",grade:"ok",pick:{label:"切东"}};
+  summary.ura_markers=["2s"];
+  const now = {...base,pending_round_summary:summary,legal_actions:[{kind:"ron",idx:0}]};
+  await advance(now);
+  assert.deepEqual(seals.map(s=>s.className),["opponent-seal seat-0 ron","opponent-seal seat-3 ron"]);
+  assert.equal(cards[0],summary.final_decision);
+  assert.equal(node("actionBar").innerHTML,"");
+  ui.render();
+  assert.equal(node("summaryModal").classList.contains("show"),false);
+  assert.deepEqual(timers.map(t=>t.ms),[800]);
+  timers[0].fn();
+  assert.ok(node("summaryModal").classList.contains("show"));
+  assert.match(node("modalContent").innerHTML,/mangan-stamp land/);
+  assert.match(node("modalContent").innerHTML,/ura-flip/);
+  await advance(now,null);
+  assert.doesNotMatch(node("modalContent").innerHTML,/stamp land|ura-flip/);
+  assert.equal(timers.length,1);
+});
+
+test("draw uses central silver label and one 550ms delay, chankan targets the added tile", async () => {
+  const {node,seals,timers,base,summary,advance,hits} = playScene();
+  await advance({...base,pending_round_summary:{...summary,is_ryukyoku:true,draw_label:"九种九牌"}});
+  assert.equal(seals[0].textContent,"九种九牌");
+  assert.match(seals[0].className,/seat-center draw/);
+  assert.equal(timers[0].ms,550);
+  timers[0].fn();
+  assert.match(node("modalContent").innerHTML,/九种九牌/);
+  base.melds[1].push({type:"kakan",tiles:["5m","5mr","5m","5m"],called_idx:0,added_idx:1});
+  summary.winners.push({actor:0,target:1,is_chankan:true,win_tile:"5mr"});
+  await advance({...base,pending_round_summary:summary});
+  assert.deepEqual(hits.at(-1),["#melds1 > :nth-child(1) .kan-added","ron-glow"]);
+  assert.match(node("melds1").innerHTML,/kan-added red5/);
+});
+
+test("self calls, added dora, deposit, discard and status transitions add no bot delay", async () => {
+  const {seals,timers,hits,base,advance} = playScene();
+  const now=copy(base);
+  now.waiting_for_bots=true;
+  now.melds[0].push({type:"pon",tiles:["E","E","E"]});
+  now.dora_markers.push("2s");
+  now.shanten=0; now.waits=["C"]; now.at_furiten=true;
+  now.riichi_declared[2]=true;
+  base.riichi_declared[2]=true;
+  base.riichi_accepted=[false,false,false,false];
+  now.riichi_accepted=[false,false,true,false];
+  now.discards[3].push({pai:"1m"});
+  await advance(now);
+  assert.match(seals[0].className,/seat-0 call/);
+  assert.deepEqual(timers.map(t=>t.ms),[400]);
+  assert.deepEqual(hits,[["#doraBox > :nth-child(2)","kan-flip"],["#riichiBar2","stick-slide"],
+    ["#river3 .river-row:last-child > :last-child","discard-settle"],
+    ["#shantenBadge .tenpai-pill","tenpai-once"],["#furitenBadge .furiten-pill","furiten-once"]]);
+  await advance(copy(now),now);
+  assert.equal(hits.length,5);
+  assert.equal(seals.length,1);
+});
+
+test("two-step self riichi pulses the selected discard and waits for acceptance to charge", async () => {
+  const {node,seals,timers,base,hits,advance} = playScene();
+  base.riichi_accepted=[false,false,false,false];
+  const declared=copy(base);
+  declared.riichi_declared[0]=true;
+  await advance(declared);
+  assert.match(seals[0].className,/seat-0 riichi/);
+  assert.deepEqual(hits,[]);
+  const paid=copy(declared);
+  paid.riichi_accepted[0]=true;
+  paid.discards[0].push({pai:"E",riichi:true});
+  await advance(paid,declared);
+  assert.ok(node("#river0 .riichi-tile").classList.contains("opponent-pulse"));
+  assert.deepEqual(hits,[["#riichiBar0","stick-slide"]]);
+  assert.equal(timers.length,0);
+  assert.equal(seals.length,1);
+});
+
+test("self tsumo lights the drawn tile and first place lights only on entry to standings", async () => {
+  const {ui,node,timers,base,summary,advance} = playScene();
+  summary.winners=[{actor:0,is_tsumo:true,win_tile:"E",hand:[],melds:[]}];
+  await advance({...base,pending_round_summary:summary,has_drawn_gap:true});
+  assert.match(node("humanHand").innerHTML,/drawn-gap tsumo-glow/);
+  timers[0].fn();
+  assert.doesNotMatch(node("humanHand").innerHTML,/tsumo-glow/);
+  ui.fetchPlayFullReview=()=>{};
+  ui.fetch=async()=>({ok:true,json:async()=>({...base,game_over:{
+    human_stats:{},standings:[{rank:1,seat:1},{rank:2,seat:0}]}})});
+  await ui.nextRound();
+  assert.equal(node("modalContent").innerHTML.match(/first-light/g).length,1);
+  ui.render();
+  assert.doesNotMatch(node("modalContent").innerHTML,/first-light/);
+});
+
+test("undo, new game and tab exit cancel AI tsumo and stale callbacks cannot reopen settlement", async () => {
+  for (const action of ["undoPlayMove","startNewGame","tab"]) {
+    const {ui,node,timers,base,summary,advance} = playScene();
+    summary.winners=[{actor:2,is_tsumo:true,win_tile:"9s",hand:[],melds:[]}];
+    await advance({...base,pending_round_summary:summary});
+    assert.equal(node("oppBacks2").innerHTML.match(/opp-back-h/g).length,2);
+    assert.match(node("oppBacks2").innerHTML,/tsumo-glow.*9s/);
+    ui.fetch=async()=>({ok:true,json:async()=>base});
+    if (action==="tab") ui._applyDockModeUi("puzzle");
+    else await ui[action]();
+    assert.ok(timers[0].cancelled);
+    assert.doesNotMatch(node("oppBacks2").innerHTML,/tsumo-glow/);
+    timers[0].fn();
+    assert.ok(node("summaryModal").hidden || !node("summaryModal").classList.contains("show"));
+  }
+});
+
 function session() {
   const noop = () => {};
   const list = {};
@@ -55,7 +233,7 @@ function session() {
     const source = readFileSync(join(__dirname,"..","frontend","js",file+".js"),"utf8");
     run(file === "app" ? source.slice(0,source.indexOf('mountTableStage("playTableWrap"')) : source);
   }
-  run("activeTab='puzzle'; renderPuzzle=()=>{}; showToast=()=>{};");
+  run("const realRenderPuzzle = renderPuzzle; activeTab='puzzle'; renderPuzzle=()=>{}; showToast=()=>{};");
   return {ui:context,run,list};
 }
 
@@ -180,21 +358,21 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.5 and userscript 4.1 share the Satori model", () => {
+test("dojo 4.6 and userscript 4.1 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.5 · " + MODEL));
+  assert.ok(page.includes("魂天道场 v4.6 · " + MODEL));
   assert.match(plugin, /@version\s+4\.1\s*$/m);
   assert.ok(plugin.includes("const VERSION = '4.1'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.5"));
+  assert.ok(assets.includes("js/table.js?v=4.6"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.5", file);
+    assert.equal(query, "v=4.6", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -919,4 +1097,114 @@ test("export preserves public route, cost and paired evidence", async () => {
   pz.analysis = {[pz.ranked[0].action_idx]:row};
   const item = ui.buildCurrentExportPayload().payload.satori_options.find(o => o.action_idx === pz.ranked[0].action_idx);
   for (const [k,v] of Object.entries(row)) assert.deepEqual(item.intent[k],v);
+});
+
+function puzzleScene(kind="dahai", actor=1) {
+  const scene=playScene(), {ui,run,node,seals,base}=scene;
+  const opt={mjai_type:kind, action_idx:7, pai:"5mr", letter:"C", label:kind, q_diff:0, is_best:true};
+  ui.question={board:{...base, human_hand:["5mr"], last_actor:actor,
+      riichi_declared:[false,true,false,false],riichi_accepted:[false,false,false,false],
+      discards:[[],[{pai:"5mr",riichi:true}],[],[]]},
+    options:[opt], ranked:[opt], shanten:1, waits:[], trigger_cue:{kind:"riichi",seat:1,index:0},
+    discard_previews:kind==="dahai"?{"5mr":{shanten:0,waits:["3m","6m"],remaining:5,furiten:true}}:{}};
+  ui.document.querySelector=s=>s==="#pzTableWrap .square-core"?{append:e=>seals.push(e)}:node(s);
+  ui.document.querySelectorAll=s=>s.startsWith("#pzTableWrap")?seals:[];
+  node("pzRiichiBar1").classList.toggle=(_,on)=>{scene.stick=on;};
+  ui.requestAnimationFrame=()=>{};
+  run(`activeTab="puzzle"; renderPuzzle=realRenderPuzzle; pzData=question;
+    renderMajsoulQueueBar=recordPuzzleAnswer=submitRolloutPick=loadPuzzleLessonEvidence=
+    stopRollout=startRollout=syncPuzzleRoom=renderPuzzleStats=_applyDockModeUi=()=>{};
+    renderPuzzleAnswer=()=>{document.getElementById("answer").visible=pzRevealed};
+    renderPuzzle()`);
+  return scene;
+}
+
+test("puzzle previews survive gaps and internal focus, restore on exit and tolerate old JSON",()=>{
+  const {ui,node}=puzzleScene();
+  const hand=node("pzHumanHand"), status=node("pzHandStatus");
+  hand.contains=()=>true;
+  for (const revealed of [false,true]) {
+    if (revealed) ui.answerPuzzle("C");
+    assert.match(hand.innerHTML,/data-pai="5mr" tabindex="0"/);
+    const e={target:{closest:()=>({dataset:{pai:"5mr"}})}};
+    hand.onmouseover(e);
+    hand.onmouseover({target:hand});
+    hand.onfocusout({relatedTarget:{}});
+    assert.match(status.innerHTML,/听 三万 六万（余 5 枚）.*振听/);
+    hand.onmouseleave();
+    assert.equal(status.innerHTML,"");
+    hand.onfocusin(e);
+    assert.match(status.innerHTML,/振听/);
+    hand.onfocusout();
+    assert.equal(status.innerHTML,"");
+  }
+  assert.ok(node("#pzHumanHand .mine + .tile").classList.contains("opponent-pulse"));
+  delete ui.question.discard_previews;
+  ui.renderPuzzle();
+  assert.doesNotMatch(hand.innerHTML,/data-pai/);
+  hand.onmouseover({target:{closest:()=>null}});
+  assert.equal(status.innerHTML,"");
+});
+
+test("puzzle Enter and Space consume the answer event before the next-question shortcut",()=>{
+  for(const key of ["Enter"," "]) {
+    const {ui,node}=puzzleScene();
+    const calls=[];
+    node("pzHumanHand").onkeydown({key,preventDefault:()=>calls.push("prevent"),
+      stopPropagation:()=>calls.push("stop"),target:{matches:()=>true,click:()=>{calls.push("click");ui.answerPuzzle("C");}}});
+    assert.deepEqual(calls,["prevent","stop","click"]);
+    assert.equal(node("answer").visible,true);
+  }
+});
+
+test("puzzle stamps are immediate, single-shot and cleared on navigation",()=>{
+  for(const [kind,actor,variant] of [["pon",1,"call"],["chi",1,"call"],["ankan",0,"call"],
+      ["reach",0,"riichi"],["hora",1,"ron"],["hora",0,"tsumo"]]) {
+    const {ui,node,seals,run}=puzzleScene(kind,actor);
+    ui.answerPuzzle("C");
+    assert.equal(node("answer").visible,true);
+    ui.renderPuzzle();
+    ui.answerPuzzle("C");
+    assert.deepEqual(seals.map(s=>s.className),["opponent-seal seat-0 "+variant]);
+    if(kind==="pon") run("pushPuzzleToHistory();restorePuzzleFromHistory(0)");
+    else if(kind==="chi") run("pzData={...question,trigger_cue:null};resetPuzzlePicks();renderPuzzle()");
+    else ui.switchTab("play",false);
+    assert.ok(seals[0].removed);
+    assert.ok(!node("#pzRiver1 > :nth-child(1) > :nth-child(1)").classList.contains("opponent-pulse"));
+  }
+});
+
+test("puzzle declaration, acceptance, legacy fallback and exact added kong pulse",()=>{
+  const scene=puzzleScene(), {node,ui,run}=scene;
+  assert.equal(scene.stick,false);
+  const tile=node("#pzRiver1 > :nth-child(1) > :nth-child(1)");
+  assert.ok(tile.classList.contains("opponent-pulse"));
+  tile.onanimationend({target:tile,animationName:"opponent-glow"});
+  ui.question.board.riichi_accepted[1]=true;
+  ui.renderPuzzle();
+  assert.ok(scene.stick);
+  assert.ok(!tile.classList.contains("opponent-pulse"));
+  delete ui.question.board.riichi_accepted;
+  ui.renderPuzzle();
+  assert.ok(scene.stick);
+  ui.question.board.melds[1]=[{type:"kakan",tiles:["5m","5mr","5m","5m"],called_idx:0,added_idx:1}];
+  run('pzData={...question,trigger_cue:{kind:"chankan",seat:1,index:0,added_idx:1}};renderPuzzle()');
+  assert.ok(node("#pzMelds1 > :nth-child(1) .kan-added").classList.contains("opponent-pulse"));
+  assert.deepEqual(copy(ui.tableActions([{mjai_type:"none",letter:"A"},{mjai_type:"hora",letter:"B"}]).buttons.map(a=>a.letter)),["B","A"]);
+});
+
+
+test("free puzzle previews legal red fives only and keeps live pulses isolated",()=>{
+  const {ui,run,node}=puzzleScene();
+  ui.question.board.human_hand.push("5m");
+  run('pzData.mode="free"; pzData.all_legal=pzData.options; renderPuzzle(); pulseTableTile("#river1 .riichi-tile")');
+  const hand=node("pzHumanHand");
+  assert.match(hand.innerHTML,/answerFreeAction\(7\)/);
+  assert.doesNotMatch(hand.innerHTML,/data-pai="5m"/);
+  ui.answerFreeAction(7);
+  hand.onmouseover({target:{closest:()=>({dataset:{pai:"5mr"}})}});
+  assert.match(node("pzHandStatus").innerHTML,/三万 六万/);
+  ui.clearOpponentCues("pz");
+  assert.ok(node("#river1 .riichi-tile").classList.contains("opponent-pulse"));
+  assert.ok(!node("#pzHumanHand .mine + .tile").classList.contains("opponent-pulse"));
 });

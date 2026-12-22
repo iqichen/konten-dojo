@@ -13,6 +13,7 @@ from backend.engine.board_utils import (
     compute_play_score,
     compute_ron_tiles,
     decision_leverage_weight,
+    discard_maps,
     dora_from_marker,
     extract_hidden_hands,
     find_legal_idx,
@@ -23,7 +24,7 @@ from backend.engine.board_utils import (
 from backend.teaching.round_lesson import record_choice, round_lesson
 from backend.engine.seat_history import public_history
 from backend.teaching.live_coach import live_feedback
-from backend.analysis.intent_analyzer import compute_discard_ukeire, count_visible_tiles
+from backend.analysis.intent_analyzer import count_visible_tiles
 from backend.ai.satori_engine import (
     DIFFICULTY_PRESETS,
     SatoriModel,
@@ -39,6 +40,7 @@ from backend.ai.satori_engine import (
 from backend.puzzle.puzzle_gen import get_puzzle_bank
 from backend.replay.review_paipu import round_label
 from backend import APP_VERSION
+from backend.engine.round_metadata import draw_label, winner_metadata
 
 
 class InvalidGameAction(ValueError):
@@ -426,6 +428,8 @@ class GameSession:
                         win_hand.remove(win_tile)
                     win_hand.sort(key=sort_tile_key)
                     winners_info.append({
+                        **winner_metadata(he, kyoku_slice, getattr(self.env, "win_results", {}).get(actor),
+                                          actor == snap.get("oya")),
                         "actor": (actor - self.human_seat) % 4,
                         "actor_name": self.names[actor],
                         "target": (target - self.human_seat) % 4,
@@ -455,6 +459,7 @@ class GameSession:
             self.pending_round_summary = {
                 "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局 {snap['honba']}本场",
                 "is_ryukyoku": len(hora_evs) == 0,
+                "draw_label": draw_label(ryu_ev) if ryu_ev else "",
                 "winners": winners_info,
                 "deltas": [total_deltas[s] for s in order],
                 "scores": [new_scores[s] for s in order],
@@ -735,17 +740,10 @@ class GameSession:
                 w34 = TILE_NAMES_37.index(mjai_to_deaka(w))
                 wait_counts.append({"pai": w, "rem": max(0, 4 - vis_counts[w34])})
 
-        ukeire_map: Dict[str, dict] = {}
         waiting_bots = self._needs_bot_step()
-        if not waiting_bots and not self.env.done() and self.pending_round_summary is None:
-            seen_disc = set()
-            for a in legal_ui:
-                if a["kind"] == "discard" and a["tile"] and a["tile"] not in seen_disc:
-                    seen_disc.add(a["tile"])
-                    try:
-                        ukeire_map[a["tile"]] = compute_discard_ukeire(rot, a["tile"], include_tiles=True, visible=vis_counts)
-                    except Exception:
-                        pass
+        ukeire_map, discard_previews = discard_maps(
+            rot, [] if waiting_bots else legal_ui, vis_counts, shanten, self.states[h]
+        )
 
         # 3) Exact genbutsu (现物) against any riichi opponents
         riichi_safe = []
@@ -824,6 +822,7 @@ class GameSession:
             "dora_markers": rot["dora_markers"],
             "dora_tiles": rot["dora_tiles"],
             "riichi_declared": rot["riichi_declared"],
+            "riichi_accepted": rot["riichi_accepted"],
             "human_hand": human_hand,
             "has_drawn_gap": rot["has_drawn_gap"],
             "opp_hand_counts": rot["opp_hand_counts"],
@@ -838,6 +837,7 @@ class GameSession:
             "waits": waits,
             "wait_counts": wait_counts,
             "ukeire_map": ukeire_map,
+            "discard_previews": discard_previews,
             "riichi_safe": riichi_safe,
             "live_eval": live_eval,
             "last_decision": self._round_eval["feedback"],

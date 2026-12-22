@@ -98,10 +98,11 @@ function _applyDockModeUi(dockMode) {
   const isPl = dockMode === "play";
   const isPp = dockMode === "paipu";
 
+  document.getElementById("summaryModal").hidden = !isPl;
+  if (!isPl) interruptPlayEffects();
   if (!isPp) {
     document.getElementById("pzTableWrap").style.display = isPz ? "flex" : "none";
     document.getElementById("playTableWrap").style.display = isPl ? "flex" : "none";
-    document.getElementById("summaryModal").hidden = !isPl;
   }
   document.getElementById("subPuzzle").style.display = isPz ? "flex" : "none";
   document.getElementById("subPlay").style.display = isPl ? "flex" : "none";
@@ -121,6 +122,7 @@ function _applyDockModeUi(dockMode) {
 
 function onMainModeChange(val) {
   if (val === "paipu") {
+    clearOpponentCues("pz");
     _applyDockModeUi("paipu");
     if (typeof refreshPaipuLibrary === "function") refreshPaipuLibrary();
     return;
@@ -163,7 +165,11 @@ window.addEventListener("pageshow", event => {
 });
 
 function switchTab(tab, autoload = true) {
-  if (tab !== activeTab) stopRollout();
+  if (tab !== activeTab) {
+    stopRollout();
+    clearOpponentCues("pz");
+    clearOpponentCues();
+  }
   activeTab = tab;
   _applyDockModeUi(tab);
   if (tab === "puzzle") {
@@ -194,6 +200,8 @@ function _formatMeldsCompact(melds) {
   return (melds || []).map(m => {
     const o = { type: m.type, tiles: m.tiles };
     if (m.called) o.called = m.called;
+    if (Number.isInteger(m.called_idx)) o.called_idx = m.called_idx;
+    if (Number.isInteger(m.added_idx)) o.added_idx = m.added_idx;
     return o;
   });
 }
@@ -207,6 +215,7 @@ function _buildPlayersSummary(board) {
     is_oya: s === board.oya,
     score: board.scores[s],
     riichi: !!board.riichi_declared[s],
+    riichi_accepted: board.riichi_accepted?.[s],
     hand_count: board.opp_hand_counts[s],
     melds: _formatMeldsCompact(board.melds[s]),
     discards: _formatRiverCompact(board.discards[s]),
@@ -291,6 +300,8 @@ function buildCurrentExportPayload() {
       hidden_hands: pzData.hidden_hands,
       replay: pzData.replay,
     });
+    payload.trigger_cue = pzData.trigger_cue;
+    payload.discard_previews = pzData.discard_previews;
     payload.mode = pzData.mode || "single";
     payload.stage = pzData.stage_cn;
     payload.stage_key = pzData.stage;
@@ -356,7 +367,7 @@ function buildCurrentExportPayload() {
 function exportCurrentJson() {
   const built = buildCurrentExportPayload();
   if (!built) {
-    alert("牌局尚未加载完成，请稍候再导出。");
+    showToast("牌局尚未加载完成，请稍候再导出。");
     return;
   }
   downloadJson(built.payload, built.filename);
@@ -424,6 +435,7 @@ function _boardFromImportedJson(data) {
     scores: ps.map(p => p.score !== undefined ? p.score : 25000),
     oya: oyaIdx >= 0 ? oyaIdx : 0,
     riichi_declared: ps.map(p => !!p.riichi),
+    riichi_accepted: ps.map(p => p.riichi_accepted ?? !!p.riichi),
     opp_hand_counts: ps.map(p => p.hand_count !== undefined ? p.hand_count : 13),
     melds: ps.map(p => (p.melds || []).map(m => ({
       type: m.type,
@@ -440,7 +452,7 @@ function _boardFromImportedJson(data) {
 
 async function loadReplayIntoPlay(replayObj, toastMsg) {
   if (!replayObj || replayObj.seed === undefined) {
-    alert("缺少回放种子，无法进入全局");
+    showToast("缺少回放种子，无法进入全局");
     return;
   }
   stopRollout();
@@ -459,14 +471,14 @@ async function loadReplayIntoPlay(replayObj, toastMsg) {
 
 async function takeOverPuzzleInPlay() {
   if (!pzData || !pzData.replay) {
-    alert("缺少回放种子，无法转全局");
+    showToast("缺少回放种子，无法转全局");
     return;
   }
   try {
     await loadReplayIntoPlay(pzData.replay, `已转全局：${pzData.board.round_label} 第 ${pzData.turn} 巡`);
   } catch (e) {
     console.error(e);
-    alert("进入全局失败：" + (e.message || e));
+    showToast("进入全局失败：" + (e.message || e));
   }
 }
 
@@ -523,7 +535,7 @@ async function applyImportedJson(data, targetTab = null) {
       await loadReplayIntoPlay(replay);
       return;
     }
-    alert("缺少回放种子，请在何切中导入");
+    showToast("缺少回放种子，请在何切中导入");
     return;
   }
 
@@ -581,6 +593,8 @@ async function applyImportedJson(data, targetTab = null) {
       waits: (data.self && data.self.waits) || [],
       at_furiten: !!(data.self && data.self.at_furiten),
       board,
+      trigger_cue: data.trigger_cue,
+      discard_previews: data.discard_previews,
       hidden_hands: data.hidden_hands || null,
       replay,
       options,
@@ -624,7 +638,7 @@ async function importJsonFile(file) {
     await applyImportedJson(data);
   } catch (e) {
     console.error(e);
-    alert("导入牌局失败：" + (e.message || e));
+    showToast("导入牌局失败：" + (e.message || e));
   }
 }
 
@@ -674,7 +688,7 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if (activeTab !== "puzzle" || !pzData || pzLoading) return;
+  if (activeTab !== "puzzle" || !pzData || pzLoading || e.repeat) return;
   if (e.target.closest?.(".pz-diff-card")) return;
   const k = e.key.toUpperCase();
   if (!pzRevealed) {

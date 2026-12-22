@@ -304,7 +304,8 @@ function restorePuzzleFromHistory(idx) {
   stopRollout();
   pzHistIdx = idx;
   const entry = pzHistory[idx];
-  pzData = entry.data;
+  clearOpponentCues("pz");
+  lastRenderedPuzzle = pzData = entry.data;
   syncPuzzleRoom(entry.filters.level, entry.filters.stage);
   pzNumChoices = entry.filters.count;
   document.getElementById("pzChoiceSel").value = String(pzNumChoices);
@@ -338,6 +339,7 @@ async function loadPuzzle(forceNew = false) {
     return;
   }
   stopRollout();
+  clearOpponentCues("pz");
   pzLoading = true;
   const prior = pzHistory[pzHistIdx];
   const before = pzData;
@@ -408,6 +410,21 @@ function getPickedOptionObj() {
   return (pzData.options || []).find(o => o.letter === pzBestPick) || null;
 }
 
+let lastRenderedPuzzle = null;
+
+function pulsePuzzleTrigger(cue, board) {
+  if (!cue || ![1,2,3].includes(cue.seat) || !Number.isInteger(cue.index) || cue.index < 0) return;
+  const {kind, seat, index, added_idx} = cue;
+  if (kind === "chankan") {
+    const meld = board.melds[seat][index];
+    if (meld?.type === "kakan" && Number.isInteger(added_idx) && meld.added_idx === added_idx)
+      pulseTableTile(`#pzMelds${seat} > :nth-child(${index + 1}) .kan-added`, "pz");
+  } else if (["call","ron","riichi"].includes(kind) && board.discards[seat][index]) {
+    const row = Math.min(2, Math.floor(index / 6));
+    pulseTableTile(`#pzRiver${seat} > :nth-child(${row + 1}) > :nth-child(${index - row * 6 + 1})`, "pz");
+  }
+}
+
 function renderPuzzle() {
   if (!pzData) return;
   const count = pzData._imported && [2, 4].includes(pzData.num_choices) ? pzData.num_choices : pzNumChoices;
@@ -423,28 +440,27 @@ function renderPuzzle() {
 
   const pickedObj = pzRevealed ? getPickedOptionObj() : null;
 
-  // Map discard option pai -> option object
-  const discardOptByPai = {};
-  const sourceOpts = freeMode ? (pzData.all_legal || []) : (pzData.options || []);
-  for (const opt of sourceOpts) {
-    if (opt.mjai_type === "dahai" && opt.pai && !discardOptByPai[opt.pai]) {
-      discardOptByPai[opt.pai] = opt;
-    }
+  if (lastRenderedPuzzle !== pzData) {
+    clearOpponentCues("pz");
+    lastRenderedPuzzle = pzData;
+    if (!pzRevealed) pulsePuzzleTrigger(pzData.trigger_cue, b);
   }
+  const {discards:discardOptByPai, buttons} = tableActions(allPool);
   const first = pzData.ranked[0];
   const taggedPais = new Set();
 
   // Render hand tiles
   const hand = b.human_hand || [];
-  const ronSet = (pzShowHiddenHands && Array.isArray(pzData.ron_tiles))
-    ? new Set(pzData.ron_tiles)
-    : null;
-  document.getElementById("pzHumanHand").innerHTML = hand.map((pai, i) => {
+  const ronSet = ronDangerTiles(pzData, pzShowHiddenHands);
+  const handEl = document.getElementById("pzHumanHand");
+  const previews = pzData.discard_previews;
+  bindDiscardPreview(handEl, {statusId:"pzHandStatus", previews});
+  handEl.innerHTML = hand.map((pai, i) => {
     const isLast = b.has_drawn_gap && i === hand.length - 1;
     let extra = isLast ? "drawn-gap " : "";
     let tagHtml = "";
     let clickJs = "";
-    if (ronSet && ronSet.has(deakaPai(pai))) {
+    if (ronSet.has(deakaPai(pai))) {
       extra += "ron-danger ";
     }
 
@@ -485,6 +501,7 @@ function renderPuzzle() {
         tagHtml = `<span class="${tagCls}">${tagLabel}</span>`;
       }
     }
+    if (clickJs || (discardOptByPai[pai] && (previews?.[pai] || previews?.[deaka(pai)]))) extra += "play-discard ";
     return `<div class="hand-slot">${tagHtml}${tileHtmlForBoard(pai, dt, "lg", extra, clickJs)}</div>`;
   }).join("");
 
@@ -496,19 +513,12 @@ function renderPuzzle() {
       parts.push(`<span class="pz-riichi-banner"><span class="act-seal riichi">立</span>已立直，请选择切牌</span>`);
     }
     if (!pzRevealed) {
-      const actSource = freeMode ? (pzData.all_legal || []) : (pzData.options || []);
-      for (const opt of actSource) {
-        if (opt.mjai_type === "dahai") continue;
-        const sm = actionSealMeta(opt.mjai_type);
-        const actionText = evidenceText(puzzleActionName(opt));
-        if (freeMode) {
-          parts.push(`<button class="act-btn ${sm.cls}" onclick="answerFreeAction(${opt.action_idx})"><span class="act-seal ${sm.cls}">${sm.ch}</span><span>${actionText}</span></button>`);
-        } else {
-          parts.push(`<button class="act-btn ${sm.cls}" onclick="answerPuzzle('${opt.letter}')"><span class="act-seal ${sm.cls}">${sm.ch}</span><span>${actionText}</span><span class="pz-btn-let">${opt.letter}</span></button>`);
-        }
+      for (const opt of buttons) {
+        const click = freeMode ? `answerFreeAction(${opt.action_idx})` : `answerPuzzle('${opt.letter}')`;
+        parts.push(actionButton(opt.mjai_type, evidenceText(puzzleActionName(opt)), click, freeMode ? "" : opt.letter));
       }
     }
-    pzActBar.className = "pz-action-bar" + (parts.length ? " show" : "");
+    pzActBar.className = "action-bar" + (parts.length ? " has-actions" : "");
     pzActBar.innerHTML = parts.join("");
   }
 
@@ -611,11 +621,21 @@ function recordPuzzleAnswer(option) {
 }
 
 function revealPuzzleAnswer(opt) {
+  if (pzRevealed) return;
   pzRevealed = true;
   submitRolloutPick();
   loadPuzzleLessonEvidence(pzData, opt);
   recordPuzzleAnswer(opt);
   renderPuzzle();
+  const kind = opt.mjai_type;
+  const meta = actionSealMeta(kind);
+  if (kind === "dahai") pulseTableTile("#pzHumanHand .mine + .tile", "pz");
+  else if (meta.cls === "call") stampSeal(0, "call", meta.ch, "pz");
+  else if (meta.cls === "riichi") stampSeal(0, "riichi", "立直", "pz");
+  else if (meta.cls === "win") {
+    const tsumo = kind === "tsumo" || (kind === "hora" && pzData.board.last_actor === 0);
+    stampSeal(0, tsumo ? "tsumo" : "ron", tsumo ? "自摸" : "荣和", "pz");
+  }
 }
 
 function answerFreeAction(actionIdx) {

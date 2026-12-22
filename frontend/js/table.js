@@ -63,7 +63,8 @@ function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", 
   if (isDora) cls += "dora ";
   cls += extraCls;
   const clickAttr = onClickJs ? `onclick="${onClickJs}"` : "";
-  return `<div class="${cls}" data-tile-key="${d}" ${clickAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
+  const previewAttr = extraCls.includes("play-discard") ? `data-pai="${pai}" tabindex="0"` : "";
+  return `<div class="${cls}" data-tile-key="${d}" ${clickAttr} ${previewAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
 }
 
 const handHighlights = new WeakMap();
@@ -106,6 +107,75 @@ function actionSealMeta(kind) {
   return { ch: "过", cls: "pass" };
 }
 
+function previewTileName(pai) {
+  const suit = {m:"万", p:"筒", s:"索"}[pai[1]];
+  return Z_CN[pai] || (pai.endsWith("r") ? "赤" : "") + "〇一二三四五六七八九"[pai[0]] + suit;
+}
+
+function renderDiscardPreview(info) {
+  let html = "";
+  if (info) {
+    if (!Number.isInteger(info.shanten)) return "";
+    if (info.shanten === 0 && Array.isArray(info.waits) && info.waits.length &&
+        info.waits.every(p => typeof p === "string" && /^([1-9][mps]r?|[ESWNPFC])$/.test(p)) && Number.isInteger(info.remaining)) {
+      html = `<span class="tenpai-pill preview">听 ${info.waits.map(previewTileName).join(" ")}（余 ${info.remaining} 枚）</span>`;
+      if (info.furiten) html += '<span class="furiten-pill">振听</span>';
+    } else {
+      html = `<span class="status-preview">${info.shanten} 向听</span>`;
+      if (info.backtrack) html += '<span class="backtrack-pill">退向</span>';
+    }
+  }
+  return html;
+}
+
+function bindDiscardPreview(hand, {statusId, previews, enabled = () => true}) {
+  const status = document.getElementById(statusId);
+  const previewDiscard = pai => {
+    const info = pai && enabled() && (previews?.[pai] || previews?.[deaka(pai)]);
+    updateTableSection(status, renderDiscardPreview(info));
+  };
+  previewDiscard();
+  const show = e => {
+    if (e.target === hand || e.target.classList?.contains("hand-slot")) return;
+    const tile = e.target.closest("[data-pai]");
+    if (tile) previewDiscard(tile.dataset.pai);
+    else previewDiscard();
+  };
+  hand.onmouseover = hand.onfocusin = show;
+  hand.onmouseleave = () => previewDiscard();
+  hand.onfocusout = e => { if (!e?.relatedTarget || !hand.contains(e.relatedTarget)) previewDiscard(); };
+  hand.onkeydown = e => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-pai]")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) e.target.click();
+    }
+  };
+}
+
+function ronDangerTiles(data, shown) {
+  return new Set(shown && Array.isArray(data.ron_tiles) ? data.ron_tiles.map(deaka) : []);
+}
+
+function actionButton(kind, label, click, letter = "") {
+  const {cls, ch} = actionSealMeta(kind);
+  const suffix = letter ? `<span class="pz-btn-let">${letter}</span>` : "";
+  return `<button class="act-btn ${cls}" onclick="${click}"><span class="act-seal ${cls}">${ch}</span><span>${label}</span>${suffix}</button>`;
+}
+
+function tableActions(actions) {
+  const priority = {tsumo:0, ron:0, hora:0, riichi:1, reach:1, pon:2, daiminkan:3,
+    ankan:3, kakan:3, chi:4, kyushu:5, ryukyoku:5, pass:99, none:99};
+  const kind = a => a.kind ?? a.mjai_type;
+  const discards = Object.create(null), buttons = [];
+  for (const a of actions) {
+    if (["discard","dahai"].includes(kind(a))) discards[a.tile ?? a.pai] ??= a;
+    else buttons.push(a);
+  }
+  buttons.sort((a,b) => (priority[kind(a)] ?? 50) - (priority[kind(b)] ?? 50));
+  return {discards, buttons};
+}
+
 function tileHtml(pai, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
   const dt = gState ? gState.dora_tiles : null;
   return tileHtmlForBoard(pai, dt, size, extraCls, onClickJs, skipDoraGlow);
@@ -134,14 +204,14 @@ function initTileBack() {
 }
 
 // If a river or meld changes mid-animation, resume the pulse at its elapsed time.
-let opponentPulses = [];
+const tablePulses = new Map();
 
-function clearOpponentCues() {
-  for (const {element} of opponentPulses) {
+function clearOpponentCues(prefix = "play") {
+  for (const {element} of tablePulses.get(prefix) || []) {
     if (element) endOpponentPulse(element);
   }
-  opponentPulses = [];
-  document.querySelectorAll("#playTableWrap .opponent-seal").forEach(el => el.remove());
+  tablePulses.delete(prefix);
+  document.querySelectorAll?.(`#${prefix}TableWrap .opponent-seal`).forEach(el => el.remove());
 }
 
 function endOpponentPulse(el) {
@@ -150,14 +220,16 @@ function endOpponentPulse(el) {
   el.onanimationend = null;
 }
 
-function refreshOpponentPulses() {
+function refreshOpponentPulses(prefix = "play") {
   const now = performance.now();
-  opponentPulses = opponentPulses.filter(p => {
+  const active = (tablePulses.get(prefix) || []).filter(p => {
+    if (p.finished) return false;
     if (now - p.start < 1000) return true;
     if (p.element) endOpponentPulse(p.element);
     return false;
   });
-  for (const pulse of opponentPulses) {
+  tablePulses.set(prefix, active);
+  for (const pulse of active) {
     const {selector, start} = pulse;
     const el = document.querySelector(selector);
     if (!el || el.classList.contains("opponent-pulse")) continue;
@@ -165,24 +237,38 @@ function refreshOpponentPulses() {
     el.style.animationDelay = (start - now) + "ms";
     el.classList.add("opponent-pulse");
     el.onanimationend = event => {
-      if (event.target !== el || event.animationName !== "opponent-glow") return;
+      if (event.target !== el || !["opponent-glow","discard-edge"].includes(event.animationName)) return;
+      pulse.finished = true;
       endOpponentPulse(el);
     };
   }
 }
 
-function showOpponentCue({seat, kind, index}) {
-  const core = document.querySelector("#playTableWrap .square-core");
+function stampSeal(seat, variant, label, prefix = "play") {
+  const core = document.querySelector?.(`#${prefix}TableWrap .square-core`);
   if (!core) return;
-  const riichi = kind === "riichi";
+
   const seal = document.createElement("span");
-  seal.className = `opponent-seal seat-${seat} ${riichi ? "riichi" : "call"}`;
-  seal.textContent = riichi ? "立直" : actionSealMeta(kind).ch;
-  seal.onanimationend = () => seal.remove();
+  seal.className = `opponent-seal seat-${seat} ${variant}`;
+  seal.textContent = label;
+  seal.onanimationend = e => { if (!e.pseudoElement) seal.remove(); };
   core.append(seal);
+}
+
+function showOpponentCue({seat, kind, index}, visible = true, pendingDiscard = false) {
+  if (!visible) return;
+  const riichi = kind === "riichi";
+  stampSeal(seat, riichi ? "riichi" : "call", riichi ? "立直" : actionSealMeta(kind).ch);
   const selector = riichi ? `#river${seat} .riichi-tile` : `#melds${seat} > :nth-child(${index + 1})`;
-  opponentPulses.push({selector, start:performance.now()});
-  refreshOpponentPulses();
+  if (!pendingDiscard) pulseTableTile(selector);
+}
+
+function pulseTableTile(selector, prefix = "play") {
+  if (!document.querySelector) return;
+  const pulses = tablePulses.get(prefix) || [];
+  pulses.push({selector, start:performance.now()});
+  tablePulses.set(prefix, pulses);
+  refreshOpponentPulses(prefix);
 }
 
 // Element identity separates both tables and invalidates the cache on remount.
@@ -195,7 +281,7 @@ function updateTableSection(el, html) {
 }
 
 /** Shared Tenhou-style wide table renderer used by BOTH 全局 (prefix="") and 何切 (prefix="pz"). */
-function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = false, revealHands = null) {
+function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = false, revealHands = null, tsumo = null) {
   const id = (base) => prefix ? prefix + base[0].toUpperCase() + base.slice(1) : base;
   const dt = board.dora_tiles || [];
   handHighlights.get(document.getElementById(id("humanHand")))?.();
@@ -207,12 +293,12 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
   if (honbaEl) honbaEl.textContent = board.honba;
 
   // Compact top-left Dora Indicator strip (standard 5 slots: 1 initial + up to 4 Kan)
-  const markers = (board.dora_markers || []).slice(0, 5);
+  const markers = (board.dora_markers || board.dora_indicators || []).slice(0, 5);
   let doraHtml = markers.map(m => tileHtmlForBoard(m, dt, "dora-sm", "", "", true)).join("");
   for (let i = markers.length; i < 5; i++) {
     doraHtml += `<div class="tile dora-sm back"></div>`;
   }
-  document.getElementById(id("doraBox")).innerHTML = doraHtml;
+  updateTableSection(document.getElementById(id("doraBox")), doraHtml);
 
   // Helper: render meld with authentic called-tile position (上家/对家/下家), kakan stacked pair & ankan hidden ends
   const renderMeld = (m, seat) => {
@@ -260,7 +346,7 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       if (isSide) {
         if (addedTile) {
           const baseHtml = tileHtmlForBoard(t, dt, "meld-v called-upright");
-          const addHtml = tileHtmlForBoard(addedTile, dt, "meld-v called-upright");
+          const addHtml = tileHtmlForBoard(addedTile, dt, "meld-v called-upright kan-added");
           // Protrude added tile toward the table center (left for seat 1 right-side, right for seat 3 left-side)
           return `<div class="kakan-stack-v">${seat === 1 ? addHtml + baseHtml : baseHtml + addHtml}</div>`;
         }
@@ -270,7 +356,7 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       if (addedTile) {
         const sizeCls = seat === 0 ? "sm" : "meld-h";
         const baseHtml = tileHtmlForBoard(t, dt, sizeCls, "called-side");
-        const addHtml = tileHtmlForBoard(addedTile, dt, sizeCls, "called-side");
+        const addHtml = tileHtmlForBoard(addedTile, dt, sizeCls, "called-side kan-added");
         // Stack added tile above for bottom seat 0, below (toward center) for top seat 2
         return `<div class="kakan-stack-h">${seat === 0 ? addHtml + baseHtml : baseHtml + addHtml}</div>`;
       }
@@ -299,7 +385,7 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       edgeEl.innerHTML = `<span class="wind-badge ${isOya ? 'oya' : ''}">${board.seat_winds[s]}</span><span class="score-val">${board.scores[s]}</span>`;
     }
     const rBar = document.getElementById(id("riichiBar") + s);
-    if (rBar) rBar.classList.toggle("show", isRiichi);
+    if (rBar) rBar.classList.toggle("show", board.riichi_accepted?.[s] ?? isRiichi);
 
     // Seat info chip
     if (s === 0) {
@@ -348,6 +434,13 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
     for (let seat = 1; seat <= 3; seat++) {
       const el = document.getElementById(id("oppBacks") + seat);
       const count = board.opp_hand_counts[seat];
+      if (tsumo?.actor === seat && tsumo.win_tile && count) {
+        const size = seat === 2 ? "opp-face-h" : "opp-face-v";
+        const backs = `<div class="tile back opp-back-${seat === 2 ? "h" : "v"}"></div>`;
+        updateTableSection(el, backs.repeat(count - 1) + tileHtmlForBoard(tsumo.win_tile, dt, size,
+          (seat === 3 ? "left-rot " : "") + "tsumo-glow win-flip"));
+        continue;
+      }
       if (tableContent.get(el) === count) continue;
       const orientation = seat === 2 ? "h" : "v";
       el.innerHTML = `<div class="tile back opp-back-${orientation}"></div>`.repeat(count);
@@ -356,23 +449,23 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
   }
 
   const shEl = document.getElementById(id("shantenBadge"));
+  let statusHtml;
   if (shanten < 0 && canWin) {
-    shEl.innerHTML = `<span class="tenpai-pill" style="background:rgba(34,197,94,0.22);border-color:rgba(74,222,128,0.65);color:#86efac;">可和牌</span>`;
+    statusHtml = `<span class="tenpai-pill" style="background:rgba(34,197,94,0.22);border-color:rgba(74,222,128,0.65);color:#86efac;">可和牌</span>`;
   } else if (shanten < 0) {
-    shEl.innerHTML = `<span class="tenpai-pill" style="background:rgba(148,163,184,0.18);border-color:rgba(148,163,184,0.5);color:#cbd5e1;">和牌形（无役）</span>`;
+    statusHtml = `<span class="tenpai-pill" style="background:rgba(148,163,184,0.18);border-color:rgba(148,163,184,0.5);color:#cbd5e1;">和牌形（无役）</span>`;
   } else if (shanten === 0 && waits && waits.length > 0) {
-    shEl.innerHTML = `<span class="tenpai-pill">听牌：${waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
+    statusHtml = `<span class="tenpai-pill">听 ${waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
   } else if (shanten === 0) {
-    shEl.innerHTML = `<span class="tenpai-pill">0 向听（可听牌）</span>`;
+    statusHtml = `<span class="tenpai-pill">0 向听（可听牌）</span>`;
   } else {
-    shEl.innerHTML = `<span style="color:#9ec4b6;">当前 ${shanten} 向听</span>`;
+    statusHtml = `<span style="color:#9ec4b6;">${shanten} 向听</span>`;
   }
-  document.getElementById(id("furitenBadge")).innerHTML = atFuriten ? `<span class="furiten-pill">振听</span>` : "";
+  updateTableSection(shEl, statusHtml);
+  updateTableSection(document.getElementById(id("furitenBadge")), atFuriten ? `<span class="furiten-pill">振听</span>` : "");
 }
 
-function deakaPai(pai) {
-  return (pai === "5mr" || pai === "5pr" || pai === "5sr") ? pai.slice(0, 2) : pai;
-}
+const deakaPai = deaka;
 
 function syncRevealHandsBtn(btnId, hasHidden, isShown) {
   const btn = document.getElementById(btnId);
@@ -405,7 +498,7 @@ function mountTableStage(wrapId, prefix = "") {
   const isPz = prefix === "pz";
   const roundInit = isPz ? "加载中..." : "东1局";
   const liveInit = isPz ? "--" : "70";
-  const actionCls = isPz ? "pz-action-bar" : "action-bar";
+  const actionCls = "action-bar";
   const bottomCls = isPz ? "bottom-zone pz-bottom" : "bottom-zone";
 
   wrap.innerHTML = `
@@ -470,8 +563,11 @@ function mountTableStage(wrapId, prefix = "") {
         </div>
         <div class="status-strip">
           <div id="${id("seatInfo0")}"></div>
-          <div id="${id("shantenBadge")}"></div>
-          <div id="${id("furitenBadge")}"></div>
+          <div class="status-right">
+            <div class="hand-status" id="${isPz ? "pz" : "play"}HandStatus"></div>
+            <div id="${id("shantenBadge")}"></div>
+            <div id="${id("furitenBadge")}"></div>
+          </div>
         </div>
       </div>
     </div>`;

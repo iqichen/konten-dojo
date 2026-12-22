@@ -116,7 +116,10 @@ class DecisionGradeTests(unittest.TestCase):
                 session.human_stats = dict(deal_ins=0)
                 session.kyoku_start_idx = 0
                 session.mjai_cursor = 1
-                session.env = SimpleNamespace(mjai_log=history + [event], done=lambda: False)
+                session.env = SimpleNamespace(
+                    mjai_log=history + [event], done=lambda: False,
+                    win_results={1: SimpleNamespace(han=6, fu=30, yakuman=False)},
+                )
                 session._round_flags = dict(riichi=False, call=False)
                 session._round_eval = session._make_empty_round_eval()
                 agreed = event.get("actor") == 2
@@ -126,6 +129,13 @@ class DecisionGradeTests(unittest.TestCase):
                     session._review_human_choice([None], None)
                 with patch("backend.engine.session.reconstruct_kyoku_state", return_value=snap):
                     self.assertTrue(session._process_new_log_events(skip_ratings=True))
+                summary = session.pending_round_summary
+                if event["type"] == "ryukyoku":
+                    self.assertEqual(summary["draw_label"], "流局")
+                else:
+                    winner = summary["winners"][0]
+                    self.assertFalse(winner["is_chankan"])
+                    self.assertEqual(winner["limit_name"], "跳满" if event["actor"] == 1 else "")
                 final = session.pending_round_summary["final_decision"]
                 puzzle_id = final["puzzle_id"]
                 self.assertTrue(puzzle_id.startswith("live:"))
