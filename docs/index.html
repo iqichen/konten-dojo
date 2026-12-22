@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="logo.svg" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="魂天道场 4.3.3 (Konten Dojo) · Satori 2.0 本地开发版" />
-  <meta property="og:description" content="从一手何切到整场牌谱，和 Satori 一起分析牌形、做役与攻守取舍。" />
+  <meta property="og:description" content="从一手何切到整场牌谱，和 Satori 2.0 一起分析速、形、势、守、番。" />
   <meta property="og:url" content="https://iqichen.github.io/konten-dojo/" />
   <script type="application/ld+json">
   {
@@ -43,13 +43,13 @@
       color: var(--text);
       line-height: 1.65;
     }
-    .wrap { max-width: 1040px; margin: 0 auto; padding: 48px 20px 72px; }
-    header { text-align: center; margin-bottom: 48px; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 48px 20px 72px; }
+    header { text-align: center; margin-bottom: 44px; }
     .brand { display: inline-flex; align-items: center; gap: 14px; margin-bottom: 12px; }
     .brand img { width: 44px; height: 50px; }
     h1 { font-size: 2.2rem; margin: 0; letter-spacing: 0.5px; }
     h1 span { color: var(--gold); font-size: 1rem; font-weight: 600; vertical-align: middle; margin-left: 8px; }
-    .sub { color: var(--muted); font-size: 1.08rem; max-width: 720px; margin: 10px auto 28px; }
+    .sub { color: var(--muted); font-size: 1.06rem; max-width: 720px; margin: 10px auto 26px; }
     .cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
     .btn {
       display: inline-block; padding: 11px 22px; border-radius: 8px; font-weight: 600;
@@ -58,13 +58,15 @@
     .btn:hover { transform: translateY(-1px); opacity: 0.94; }
     .btn-primary { background: linear-gradient(135deg, #f5c542, #d99b1e); color: #161103; }
     .btn-secondary { background: var(--card); color: var(--text); border: 1px solid var(--border); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; margin-bottom: 44px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-bottom: 44px; }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      padding: 20px 22px;
+      overflow: hidden; display: flex; flex-direction: column;
     }
-    .card h2 { margin: 0 0 8px; font-size: 1.15rem; color: var(--gold); }
-    .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    .card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; border-bottom: 1px solid var(--border); }
+    .card-body { padding: 18px 20px; }
+    .card h2 { margin: 0 0 8px; font-size: 1.12rem; color: var(--gold); }
+    .card p { margin: 0; color: var(--muted); font-size: 0.94rem; }
     .start { max-width: 720px; margin: 0 auto; }
     .start h2 { font-size: 1.25rem; }
     .start p { color: var(--muted); }
@@ -80,25 +82,34 @@
         <img src="logo.svg" alt="魂天道场 Logo" />
         <h1>魂天道场 4.3.3<span>Satori 2.0</span></h1>
       </div>
-      <p class="sub">遇到拿不准的一手，先打出自己的选择。Satori 会对照牌面，帮你看清速度、打点和安全度上的取舍。</p>
+      <p class="sub">遇到拿不准的一手，先打出自己的选择。Satori 2.0 会结合速、形、势、守、番五维与公开信息模拟，帮你看清攻守与做役取舍。</p>
       <div class="cta">
         <a class="btn btn-primary" href="#start">启动本地开发版</a>
-        <a class="btn btn-secondary" href="GUIDE.md">Windows 安装指南</a>
+        <a class="btn btn-secondary" href="GUIDE.md">Windows 萌新安装指南</a>
       </div>
     </header>
 
     <section class="grid">
       <div class="card">
-        <h2>何切</h2>
-        <p>选择切牌、鸣牌或立直。通过公开信息模拟比较候选切牌的和牌率、放铳率与局均收支。</p>
+        <img src="puzzle.png" alt="魂天道场 何切训练界面" />
+        <div class="card-body">
+          <h2>何切 · 四房间分级</h2>
+          <p>银 / 金 / 玉 / 王座之间各自配套精简题型。作答后对照「速·形·势·守·番」五维图与 80/500 盘公开信息模拟。</p>
+        </div>
       </div>
       <div class="card">
-        <h2>全局</h2>
-        <p>和三家 AI 打东风战或半庄战。遇到有争议的局面，可以转成何切，或在同一副牌山上重打。</p>
+        <img src="play.png" alt="魂天道场 全局对局界面" />
+        <div class="card-body">
+          <h2>全局 · 实时上手复盘</h2>
+          <p>与三家可调段位的 Satori 2.0 对局，同款复盘卡按需开启 500 盘模拟，遇到争议巡可一键转何切或悔棋重打。</p>
+        </div>
       </div>
       <div class="card">
-        <h2>牌谱</h2>
-        <p>导入已结束的雀魂或天凤对局，查看四家的操作分和运气分。挑出值得复盘的一巡，再试另一手。</p>
+        <img src="review.png" alt="魂天道场·雀魂助手 4.0" />
+        <div class="card-body">
+          <h2>牌谱 · 雀魂助手 4.0</h2>
+          <p>配套油猴脚本自动抓取已结束雀魂四麻回放，浮窗展示四家操作分、运气分 v2 与逐局恶手，一键转入道场练习。</p>
+        </div>
       </div>
     </section>
 

@@ -1,64 +1,405 @@
-// Run the installed script against a fake browser, codec and loopback service.
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 const script = fs.readFileSync(require.resolve("../integrations/konten-dojo.user.js"), "utf8");
 const noop = () => {};
+const rep = {uuid:"demo", head:{accountId:9, players:[{accountId:9,seat:2}],roomName:"玉之间·半庄"}};
+const seat = {seat:2, name:"玩家<2>", rank:1, overall_play:85, overall_luck:60, bad_moves:1, match_rate:91,
+  rounds:[{idx:1,label:"东一局",bad_moves:[{turn:3,ev_idx:12,actual_idx:126,best_idx:135,q_loss:0.57}]}]};
+const review = {model_tag:"Satori 2.0", seats:[seat,...[0,1,3].map((seat,i)=>({seat,rank:i+2,name:`玩家${seat}`,bad_moves:0}))],
+  paipu_id:"cached", archived_id:"存档 /+?"};
+const job = {url:"http://127.0.0.1:8765/?import_job=demo"};
 
-test("the connector stays at 3.3 and displays the server's bad moves", () => {
-  assert.match(script, /@version\s+3\.3\s*$/m);
-  assert.match(script, /\$\{s\.bad_moves\}恶手/);
+function browser({statuses=[],blocked=false,fetchOnly=false,reply=review,size}={}) {
+  const storage = new Map([["kd_panel_size",JSON.stringify(size)]]);
+  const listeners = {};
+  const requests = [], opened = [], menu = new Map(), nodes = {};
+  const node = () => ({style:{setProperty(k,v){this[k]=v}},classList:{add:noop,remove:noop}});
+  const handle = {dataset:{dir:"se"},setPointerCapture:noop,hasPointerCapture:()=>true};
+  nodes.section = {...node(),querySelectorAll:()=>[handle]};
+  const root = {querySelector:key=>nodes[key] ||= node()};
+  const host = {...node(), dataset:{},offsetWidth:436,offsetHeight:320,attachShadow:()=>root};
+  const document = {createElement:()=>host,body:{appendChild:noop},contains:()=>true};
+  function respond(url,data) {
+    requests.push([new URL(url).pathname,JSON.parse(data)]);
+    const status = statuses.shift() ?? 200;
+    const responseText = JSON.stringify(status >= 400 ? {detail:"服务错误"} : url.endsWith("/review_all_seats") ? reply : job);
+    return {status,responseText,ok:status===200,text:async()=>responseText};
+  }
+  const window = {XMLHttpRequest:class {}, WebSocket:class {},addEventListener:(name,fn)=>listeners[name]=fn,innerWidth:1200,innerHeight:800,
+    open(url){ opened.push(url); return blocked ? null : {}; },
+    async fetch(url,opts) {return respond(url,opts.body)}};
+  const context = vm.createContext({
+    localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
+    window,document,console:{error:noop,warn:noop,log:noop}, TextEncoder,btoa,clearTimeout:noop,setTimeout:noop,setInterval:noop,
+    GM_registerMenuCommand:(name,cb)=>menu.set(name,cb),
+    GM_xmlhttpRequest:fetchOnly ? undefined : ({url,data,onload,onerror})=>{
+      const response = respond(url,data);
+      if (response.status === 0) onerror(); else onload(response);
+    }
+  });
+  vm.runInContext(script.replace("  ensureMounted();",`  globalThis.api = {state,VERSION,MAX_CACHED_REPLAYS,
+    requestDojoAllSeats,renderLuck,renderActionPill,sendToDojo,openReview,showToast,cacheReplay,replayOptionLabel,
+    handleSingleRecordResponse,handleBinaryFrame,drainRawQueue,pendingBySocket,renderUi,ensureMounted};
+    showToast("before mount",true);
+    ensureMounted();`),context);
+  return {...context.api,requests,opened,nodes,menu,root,host,window,toast:nodes["#toast"],
+    listeners,handle,storage,click:(dataset,button={})=>nodes.section.onclick({target:{closest:()=>({dataset,setAttribute:noop,...button})}})};
+}
+
+test("resize ends on cancel or lost capture and ignores unrelated pointers",()=>{
+  const {host,handle,storage} = browser();
+  host.getBoundingClientRect = () => ({width:432,height:320,right:1100,top:80});
+  const down = {button:0,pointerId:1,clientX:0,clientY:0,stopPropagation:noop};
+  handle.onpointerdown(down);
+  handle.onpointercancel({pointerId:2});
+  handle.onpointermove({...down,clientX:50,clientY:60});
+  handle.onpointercancel(down);
+  const saved = () => JSON.parse(storage.get("kd_panel_size"));
+  assert.deepEqual(saved(),{width:482,overviewHeight:380,detailHeight:null});
+  handle.onpointerdown({...down,pointerId:2});
+  handle.onlostpointercapture(down);
+  handle.onpointermove({...down,pointerId:2,clientX:80,clientY:30});
+  handle.onlostpointercapture({pointerId:2});
+  assert.deepEqual(saved(),{width:512,overviewHeight:350,detailHeight:null});
 });
 
-test("full review panel uses Satori scores and retries an expired import with the replay", async () => {
-  const requests = [], opened = [];
-  const seat = {seat:2, name:"玩家", overall_play:85, overall_luck:60, bad_moves:1};
-  const review = {model_tag:"Satori 2.0", seats:[seat], paipu_id:"cached"};
-  const rep = {uuid:"demo", head:{startTime:1234}};
-  const window = {fetch:noop, XMLHttpRequest:class {}, WebSocket:class {}, open:url=>opened.push(url)};
-  // Expose the installed connector before mounting its shadow DOM.
-  const context = vm.createContext({
-    window, console, TextEncoder, btoa, setTimeout:noop, requestAnimationFrame:noop,
-    GM_xmlhttpRequest({url,data,onload}) {
-      const payload = JSON.parse(data);
-      requests.push([new URL(url).pathname,payload]);
-      const result = url.endsWith("/review_all_seats") ? review : {url:"http://127.0.0.1:8765/?import_job=demo"};
-      onload({status:payload.paipu_id ? 404 : 200,responseText:JSON.stringify(result)});
-    },
+test("shared width and per-view heights survive viewport changes and settings preserve main scroll",()=>{
+  const {nodes,click,cacheReplay,state,window,listeners} = browser({
+    size:{width:620,overviewHeight:380,detailHeight:690}
   });
-  vm.runInContext(script.slice(0,script.indexOf("  ensureMounted();")) +
-    "globalThis.api = {state,requestDojoAllSeats,renderScoreTable,renderLuck,renderActionPill,sendToDojo};})();",context);
-  const api = context.api;
+  cacheReplay(rep);
+  state.aiScores.set(rep.uuid,{data:review});
+  nodes["#pill"].onclick({});
+  const {style} = nodes.section;
+  const dimensions = () => [style.width,style.height];
+  assert.deepEqual(dimensions(),["620px","380px"]);
+  click({seat:"2"});
+  assert.deepEqual(dimensions(),["620px","690px"]);
+  Object.assign(window,{innerWidth:320,innerHeight:250});
+  listeners.resize();
+  assert.deepEqual(dimensions(),["308px","230px"]);
+  Object.assign(window,{innerWidth:1200,innerHeight:800});
+  listeners.resize();
+  assert.deepEqual(dimensions(),["620px","690px"]);
+  nodes.main.scrollTop = 123;
+  Object.defineProperty(nodes.main,"innerHTML",{writable:false});
+  click({act:"menu"});
+  click({opacity:"85"});
+  assert.match(nodes["#menu"].innerHTML,/data-opacity="85" aria-pressed="true"/);
+  click({act:"menu"});
+  assert.equal(nodes.main.scrollTop,123);
+  Object.defineProperty(nodes.main,"innerHTML",{writable:true});
+  click({act:"back"});
+  assert.deepEqual(dimensions(),["620px","380px"]);
+});
+
+test("stale actions are harmless and replay labels preserve zero points",()=>{
+  const api = browser();
+  for (const action of [{act:"open"},{act:"export"},{act:"mistakes"},{mode:"puzzle",index:"0"}]) api.click(action);
+  assert.equal(api.requests.length,0);
+  assert.equal(api.opened.length,0);
+  assert.equal(api.replayOptionLabel({uuid:"unknown"}),"unknown");
+  const label = partPoint1 => api.replayOptionLabel({head:{roomName:"  ",finalResults:[{rank:4,partPoint1}]}});
+  assert.equal(label(0),"4位 0");
+  assert.equal(label(null),"4位");
+});
+
+test("4.0 mounts a compact panel with inline settings tray and symbol header buttons",()=>{
+  const api = browser();
+  assert.equal(api.VERSION,"4.0");
+  assert.match(script,/@name\s+魂天道场·雀魂助手\s*$/m);
+  assert.match(script,/@version\s+4\.0\s*$/m);
+  assert.match(script,/<strong class="brand-title">魂天道场·雀魂助手<\/strong>/);
+  assert.match(script,/data-act="refresh"[^>]*>↻</);
+  assert.match(script,/data-act="collapse"[^>]*>−</);
+  assert.doesNotMatch(script,/GM_registerMenuCommand|uiRefs\.showToast|qh-url-input|tenhou|天凤|attachEdgeResizer|type="range"|接管|一致率/i);
+  assert.equal(api.menu.size,0);
+  assert.equal(api.nodes["#menu"].hidden,true);
+  api.click({act:"menu"});
+  assert.equal(api.nodes["#menu"].hidden,false);
+  assert.match(api.nodes["#menu"].innerHTML,/不透明度[^]*95%[^]*85%[^]*70%[^]*重置位置与尺寸/);
+  api.click({opacity:"70"});
+  assert.equal(api.host.style["--bg-alpha"],"0.7");
+  api.click({act:"reset"});
+  assert.equal(api.nodes["#menu"].hidden,true);
+  assert.equal(api.nodes.section.style.width,"");
+  assert.equal(api.nodes.section.style.height,"");
+  assert.equal(api.nodes["#status"].textContent,"等待抓谱");
+  api.state.pbRoot = {};
+  api.renderUi();
+  assert.match(api.nodes["#meta"].innerHTML,/抓谱就绪/);
+  assert.equal(api.nodes["#status"].textContent,"等待抓谱");
+  assert.match(api.renderActionPill(45,"跳过"),/>过</);
+});
+
+test("overview, seat switch, detail actions, selected review URL and collapse",async()=>{
+  const api = browser(), {nodes,click} = api;
+  api.cacheReplay({...rep,uuid:"older"});
+  api.cacheReplay(rep);
+  const pending = api.requestDojoAllSeats(rep);
+  api.renderUi();
+  assert.equal(nodes["#status"].textContent,"评分中…");
+  assert.equal(api.host.dataset.loading,"true");
+  await pending;
+  nodes["#pill"].onclick({});
+  assert.equal(nodes["#status"].textContent,"本地在线");
+  assert.equal(api.host.dataset.loading,"false");
+  assert.match(nodes["#meta"].innerHTML,/select[^]*1位 · 85分 · 玉半[^]*Satori 2.0/);
+  assert.match(nodes.main.innerHTML,/操作分[^]*运气分[^]*妙手率[^]*恶手[^]*玩家&lt;2&gt;[^]*本家[^]*91%/);
+  assert.equal(nodes.main.innerHTML.match(/data-seat=/g).length,4);
+  assert.match(nodes.footer.innerHTML,/错题集\(1\)[^]*导出JSON[^]*在道场打开/);
+  click({act:"mistakes"});
+  assert.equal(api.requests.at(-1)[1].mode,"mistakes");
+  assert.equal(api.requests.at(-1)[1].pov_seat,2);
+  click({seat:"2"});
+  assert.match(nodes.main.innerHTML,/← 四家[^]*det-rk">1<[^]*操作分[^]*85[^]*恶手[^]*1[^]*东一局[^]*立直切9索[^]*立直切赤5筒[^]*-0.57[^]*何切[^]*转全局/);
+  click({mode:"play",index:"0"});
+  const [path,payload] = api.requests.at(-1);
+  assert.equal(path,"/api/majsoul_import_job");
+  assert.equal(payload.mode,"play");
+  assert.equal(payload.items[0].ev_idx,12);
+  click({seat:"0"});
+  assert.match(nodes.main.innerHTML,/本场没有恶手/);
+  click({act:"open"});
+  assert.equal(api.opened.pop(),`http://127.0.0.1:8765/?review=${encodeURIComponent(review.archived_id)}&seat=0`);
+  api.openReview({paipu_id:"a&b"},2);
+  assert.equal(api.opened.pop(),"http://127.0.0.1:8765/?review=a%26b&seat=2");
+  click({act:"back"});
+  click({act:"collapse"});
+  assert.equal(nodes.section.hidden,true);
+  assert.match(nodes["#pill"].innerHTML,/^<img class="logo"[^>]+>$/);
+  assert.match(nodes["#pill"].title,/操作分 85/);
+  nodes.section.onchange({target:{value:"older"}});
+  assert.equal(api.state.activeReplayUuid,"older");
+  assert.equal(api.state.activeReviewSeat,null);
+});
+
+test("both logo images use the exact isolated @icon resource",()=>{
+  const {root,nodes} = browser();
+  const icon = script.match(/@icon\s+(data:image\/svg\+xml;utf8,\S+)/)[1];
+  const logo = `<img class="logo" src="${icon}" width="21" height="24" alt="" />`;
+  assert.ok(root.innerHTML.includes("<header>"+logo));
+  assert.ok(nodes["#pill"].innerHTML.startsWith(logo));
+  assert.doesNotMatch(script,/<(?:svg|linearGradient)\b|url\(#kd[bg]\)/i);
+});
+
+test("action chips preserve tile, declaration, call and pass labels",()=>{
+  const {renderActionPill,root} = browser();
+  for (const [idx,kind,text,label] of [
+    [8,"m","9万"],[9,"p","1筒"],[26,"s","9索"],[27,"z","东"],
+    [34,"aka","赤5万"],[35,"aka","赤5筒"],[36,"aka","赤5索"],
+    [37,"reach","立直"],[100,"reach","立直切1万"],[135,"reach","立直切赤5筒"],
+    [38,"call","吃3万","吃三万 (123m)"],[41,"call","碰东","碰东"],[42,"call","杠"],
+    [45,"pass","过","跳过"],[null,"unknown","&lt;牌&gt;","<牌>"]
+  ]) {
+    const html = renderActionPill(idx,label);
+    assert.ok(html.includes(`class="tile ${kind}"`) && html.endsWith(`>${text}</span>`),html);
+  }
+  for (const [kind,color] of Object.entries({m:"#fcd34d",p:"#7dd3fc",s:"#6ee7b7",z:"#d8b4fe",aka:"#fca5a5"}))
+    assert.ok(root.innerHTML.includes(`.tile.${kind} { color:${color}`));
+});
+
+test("rounds toggle independently and practice imports use flat indices across hidden moves",async()=>{
+  const move = seat.rounds[0].bad_moves[0];
+  const player = {...seat,score:36700,bad_moves:3,luck_version:2,luck_summary:["里宝×2"],rounds:[
+    {idx:1,label:"东1局",delta:0,play_score:90,bad_moves:[]},
+    {idx:2,label:"东2局",delta:8000,play_score:78,luck_score:80,luck_version:2,luck_tag:"好运",luck_summary:["一发"],
+      bad_moves:[move,{...move,ev_idx:19}]},
+    {idx:4,label:"东3局",delta:-2000,play_score:52,bad_moves:[{...move,ev_idx:28}]}
+  ]};
+  const api = browser({reply:{...review,seats:[player,...review.seats.slice(1)]}});
+  const {click,nodes,state} = api;
+  api.cacheReplay(rep);
   await api.requestDojoAllSeats(rep);
-  assert.match(api.renderActionPill(126, "立直"), /立直切9索/);
-  assert.match(api.renderActionPill(135, "立直"), /立直切赤5筒/);
-  assert.match(api.renderActionPill(45, "跳过"), />过</);
-  const rec = api.state.aiScores.get(rep.uuid);
-  assert.equal(rec.error,null);
-  assert.match(api.renderScoreTable(rep,rec), /操作分[^]*运气分[^]*玩家[^]*1恶手/);
-  assert.equal(api.renderLuck({overall_luck:null}, true), "—");
-  assert.match(api.renderLuck({overall_luck:60, overall_luck_tag:"平常"}, true), /60[^]*平常/);
-  for (const [score,color] of [[80,"#fde047"],[79,"#4ade80"],[62,"#4ade80"],[61,"#cbd5e1"],
-                               [39,"#cbd5e1"],[38,"#fb923c"],[21,"#fb923c"],[20,"#f87171"]]) {
-    for (const overall of [true,false]) {
-      const html = api.renderLuck({overall_luck:score,luck_score:score,luck_summary:["里宝×2","<一发>"]},overall);
-      assert.ok(html.includes(color) && html.includes("里宝×2") && html.includes("&lt;一发&gt;"));
+  nodes["#pill"].onclick({});
+  click({seat:"2"});
+  const html = nodes.main.innerHTML;
+  assert.match(html,/1位 玩家&lt;2&gt;[^]*终局 36,700 · 妙手 91%[^]*恶手<\/span><b class="bad">3<[^]*里宝×2/);
+  assert.match(html,/收支[^]*东1局[^]*class="muted">0<[^]*东2局[^]*\+8,000[^]*title="一发">80<small>好运[^]*东3局[^]*-2,000/);
+  assert.doesNotMatch(html,/data-round="1"/);
+  assert.match(html,/data-round="2" aria-expanded="true"[^]*data-round="4" aria-expanded="false"[^]*class="rd-bads" hidden/);
+  function toggle(round,open) {
+    const body = {hidden:open};
+    const attrs = {};
+    click({round},{nextElementSibling:body,setAttribute:(k,v)=>attrs[k]=v});
+    assert.equal(attrs["aria-expanded"],String(open));
+    assert.equal(body.hidden,!open);
+    assert.equal(state.expandedRounds.has(Number(round)),open);
+  }
+  toggle("4",true);
+  toggle("2",false);
+  api.renderUi();
+  assert.match(nodes.main.innerHTML,/data-round="2" aria-expanded="false"[^]*data-round="4" aria-expanded="true"/);
+  const last = nodes.main.innerHTML.split('data-round="4"')[1];
+  for (const mode of ["puzzle","play"]) {
+    const index = last.match(new RegExp(`data-mode="${mode}" data-index="(\\d+)"`))[1];
+    assert.equal(index,"2");
+    await click({mode,index});
+    const payload = api.requests.at(-1)[1];
+    assert.equal(payload.mode,mode);
+    assert.equal(payload.pov_seat,2);
+    assert.deepEqual(payload.items.map(m=>[m.round_idx,m.ev_idx]),[[4,28]]);
+  }
+  click({seat:"0"});
+  assert.equal(state.expandedRounds.size,0);
+  click({seat:"2"});
+  assert.deepEqual([...state.expandedRounds],[2]);
+});
+
+test("flat bad moves remain actionable without round reports",async()=>{
+  for (const rounds of [undefined,[]]) {
+    const player = {...seat,rounds,bad_moves:[{...seat.rounds[0].bad_moves[0],round_idx:7,label:"南2局"}]};
+    const api = browser({reply:{...review,seats:[player]}});
+    api.cacheReplay(rep);
+    await api.requestDojoAllSeats(rep);
+    api.click({seat:"2"});
+    assert.match(api.nodes.main.innerHTML,/南2局[^]*3巡[^]*data-mode="puzzle" data-index="0"/);
+    await api.click({mode:"puzzle",index:"0"});
+    assert.equal(api.requests.at(-1)[1].items[0].round_idx,7);
+  }
+});
+
+test("Luck v2 filters legacy neutral values and escapes tier summaries",()=>{
+  const {renderLuck} = browser();
+  for (const overall of [true,false]) {
+    for (const score of [null,50,"50"]) assert.equal(renderLuck({overall_luck:score,luck_score:score},overall),"—");
+    for (const [score,color] of [[80,"#fde047"],[79,"#4ade80"],[62,"#4ade80"],[61,"#cbd5e1"],[50,"#cbd5e1"],
+      [39,"#cbd5e1"],[38,"#fb923c"],[21,"#fb923c"],[20,"#f87171"]]) {
+      const row = {luck_version:2,overall_luck:score,luck_score:score,luck_summary:["里宝×2","<一发>"],overall_luck_tag:"平常",luck_tag:"平常"};
+      for (const detail of [true,false]) {
+        const html = renderLuck(row,overall,detail);
+        for (const part of [score,color,"平常","里宝×2","&lt;一发&gt;"]) assert.ok(html.includes(part),html);
+      }
     }
   }
-  for (const mode of ["puzzle","play","mistakes"]) {
-    await api.sendToDojo(rep,rec.data,seat,mode,[{round_idx:1,ev_idx:12}]);
-    const [[path,cached],[retry,full]] = requests.slice(-2);
-    assert.equal(path,"/api/majsoul_import_job");
-    assert.equal(retry,path);
-    assert.equal(cached.paipu_id,"cached");
-    assert.equal(full.mode,mode);
-    assert.equal(full.pov_seat,2);
-    assert.equal(full.model_tag,"Satori 2.0");
-    assert.deepEqual(JSON.parse(Buffer.from(full.content_b64,"base64")),rep);
-    assert.equal(opened.pop(),"http://127.0.0.1:8765/?import_job=demo");
+});
+
+test("only expired cached imports retry once with the original UTF-8 replay",async()=>{
+  for (const fetchOnly of [true,false]) for (const status of [404,410,500,403]) {
+    for (const mode of ["puzzle","play","mistakes"]) {
+      const api = browser({statuses:[status],fetchOnly});
+      await api.sendToDojo(rep,review,seat,mode,[{round_idx:1,ev_idx:12}]);
+      const retry = status===404;
+      assert.equal(api.requests.length,retry ? 2 : 1);
+      assert.equal(api.requests[0][1].paipu_id,"cached");
+      assert.equal(api.requests[0][1].content_b64,null);
+      assert.deepEqual(api.opened,retry ? [job.url] : []);
+      if (!retry) continue;
+      const [path,full] = api.requests[1];
+      assert.equal(path,"/api/majsoul_import_job");
+      assert.equal(full.mode,mode);
+      assert.equal(full.pov_seat,2);
+      assert.equal(full.paipu_id,null);
+      assert.equal(full.model_tag,"Satori 2.0");
+      assert.deepEqual(JSON.parse(Buffer.from(full.content_b64,"base64")),rep);
+    }
   }
-  review.model_tag = "Satori 1.0";
+  const api = browser({statuses:[404]});
+  await api.sendToDojo(rep,{...review,paipu_id:null},seat,"play",[{}]);
+  assert.equal(api.requests.length,1);
+  const expired = browser({statuses:[404,404]});
+  await expired.sendToDojo(rep,review,seat,"play",[{}]);
+  assert.equal(expired.requests.length,2);
+  assert.equal(expired.opened.length,0);
+});
+
+test("no network retry, honest offline state, blocked popups and model mismatch",async()=>{
+  const api = browser({statuses:[0,0]});
+  api.cacheReplay(rep);
+  await api.sendToDojo(rep,review,seat,"play",[{}]);
+  assert.equal(api.requests.length,1);
   await api.requestDojoAllSeats(rep);
-  assert.match(api.state.aiScores.get(rep.uuid).error,/Satori 2\.0/);
+  api.renderUi();
+  assert.equal(api.nodes["#status"].textContent,"已抓谱·道场离线");
+  const blocked = browser({blocked:true});
+  await blocked.sendToDojo(rep,review,seat,"play",[{}]);
+  assert.equal(blocked.toast.textContent,"浏览器拦截了新标签页，请允许弹出窗口");
+  assert.equal(blocked.toast.className,"show err");
+  blocked.showToast("就绪");
+  assert.equal(blocked.toast.className,"show");
+  const stale = browser({reply:{...review,model_tag:"Satori 1.0"}});
+  await stale.requestDojoAllSeats(rep);
+  assert.match(stale.state.aiScores.get(rep.uuid).error,/Satori 2\.0/);
+});
+
+test("queued WebSocket frames retain socket identity, consume once and expire",()=>{
+  const api = browser(), a = {}, b = {};
+  const send = (socket,id,method)=>api.handleBinaryFrame(socket,"out",Uint8Array.of(2,id,0,method));
+  send(a,7,1);
+  send(b,7,2);
+  api.state.pbRoot = {lookupType:()=>({decode:bytes=>({name:`method${bytes[0]}`})})};
+  api.drainRawQueue();
+  const first = api.pendingBySocket.get(a), second = api.pendingBySocket.get(b);
+  assert.equal(first.get(7).methodName,"method1");
+  assert.equal(second.get(7).methodName,"method2");
+  api.handleBinaryFrame(a,"in",Uint8Array.of(3,7,0));
+  assert.equal(first.size,0);
+  assert.equal(second.size,1);
+  second.get(7).ts -= 61000;
+  send(b,8,3);
+  assert.deepEqual([...second.keys()],[8]);
+});
+
+test("incomplete protobuf events never reach Satori and complete records retain the wire format",async()=>{
+  const api = browser();
+  const response = {toObject:()=>({head:{uuid:"game"},data:Uint8Array.of(9)})};
+  let records = [];
+  const types = ["RecordNewRound","RecordDiscardTile","RecordNoTile"];
+  const hand = Array(13).fill("1p");
+  const start = {paishan:"wall",tiles0:[...hand,"2s"],tiles1:hand,tiles2:hand,tiles3:hand};
+  api.state.pbRoot = {lookupType(name) {
+    if (name === "lq.GameDetailRecords") return {decode:()=>({records})};
+    if (name === "lq.Wrapper") return {decode:([id])=>({name:".lq."+types[id],data:id})};
+    return {decode:id=>id,toObject:id=>id===0 ? start : {seat:0,tile:"2s"}};
+  }};
+  for (const ids of [[],[1],[0,1],[0,2,0]]) {
+    records = ids.map(i=>Uint8Array.of(i));
+    await api.handleSingleRecordResponse(response,{});
+    assert.match(api.toast.textContent,/牌谱不完整/);
+    assert.equal(api.requests.length,0);
+    assert.equal(api.state.replays.size,0);
+  }
+  records = types.map((_,i)=>Uint8Array.of(i));
+  await api.handleSingleRecordResponse(response,{});
+  assert.equal(api.requests.length,1);
+  const [url,payload] = api.requests[0];
+  assert.equal(url,"/api/review_all_seats");
+  const game = JSON.parse(Buffer.from(payload.content_b64,"base64"));
+  assert.equal(game.uuid,"game");
+  assert.equal(game.exporterVersion,"4.0");
+  assert.deepEqual(game.actions.map(a=>a.type),types);
+  assert.equal(game.actions[0].data.paishan,"wall");
+  assert.equal(game.rounds[0].index,1);
+  assert.equal(game.rounds[0].initialHands.length,4);
+  assert.deepEqual(game.rounds[0].events,game.actions);
+});
+
+test("both FIFO caches protect the active entry even with late review responses",async()=>{
+  const api = browser(), pending = [];
+  assert.equal(api.MAX_CACHED_REPLAYS,20);
+  for (let i=0;i<20;i++) {
+    const replay = {uuid:String(i)};
+    api.cacheReplay(replay);
+    pending.push(api.requestDojoAllSeats(replay));
+  }
+  api.cacheReplay({uuid:"20"});
+  pending.push(api.requestDojoAllSeats({uuid:"20"}));
+  await Promise.all(pending);
+  for (const cache of [api.state.replays,api.state.aiScores]) {
+    assert.equal(cache.size,20);
+    assert.ok(!cache.has("0") && cache.has("20"));
+  }
+  // Re-select the oldest entry while another replay arrives in the background.
+  api.state.replays.set("21",{uuid:"21"});
+  api.cacheReplay({uuid:"1"});
+  await api.requestDojoAllSeats({uuid:"21"});
+  for (const cache of [api.state.replays,api.state.aiScores]) {
+    assert.equal(cache.size,20);
+    assert.ok(cache.has("1") && cache.has("21") && !cache.has("2"));
+  }
+  await api.requestDojoAllSeats({uuid:"22"});
+  assert.equal(api.state.aiScores.size,20);
+  assert.ok(api.state.aiScores.has("1") && !api.state.aiScores.has("3"));
 });

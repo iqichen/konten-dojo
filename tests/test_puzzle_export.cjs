@@ -180,15 +180,15 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.3.3 and userscript 3.3 share the Satori model", () => {
+test("dojo 4.3.3 and userscript 4.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
   assert.ok(page.includes("魂天道场 v4.3.3 · " + MODEL));
-  assert.match(plugin, /@version\s+3\.3\s*$/m);
-  assert.ok(plugin.includes("const VERSION = '3.3'"));
+  assert.match(plugin, /@version\s+4\.0\s*$/m);
+  assert.ok(plugin.includes("const VERSION = '4.0'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
   assert.ok(assets.includes("js/table.js?v=4.3.3"));

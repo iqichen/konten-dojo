@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         魂天道场 · 雀魂复盘
+// @name         魂天道场·雀魂助手
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      3.3
+// @version      4.0
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
 // @description  雀魂历史牌谱复盘。连接本地魂天道场 4.3.3，使用 Satori 2.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
 // @author       iqichen / konten-dojo
@@ -12,7 +12,6 @@
 // @require      https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js
 // @grant        unsafeWindow
 // @grant        GM_xmlhttpRequest
-// @grant        GM_registerMenuCommand
 // @connect      127.0.0.1
 // @connect      localhost
 // @connect      *
@@ -23,26 +22,46 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '3.3';
+  const VERSION = '4.0';
   const SATORI_MODEL_TAG = 'Satori 2.0';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
+  const MAX_CACHED_REPLAYS = 20;
+  const pendingBySocket = new WeakMap();
 
   const STORAGE_ACC_KEY = 'kd_self_account_id';
   const STORAGE_NICK_KEY = 'kd_self_nickname';
   const STORAGE_OPACITY_KEY = 'kd_panel_opacity';
   const STORAGE_POS_KEY = 'kd_panel_pos';
+  const STORAGE_SIZE_KEY = 'kd_panel_size';
 
   function loadPanelOpacity() {
     try {
-      const raw = localStorage.getItem(STORAGE_OPACITY_KEY);
-      if (raw === null) return 90;
-      const v = parseInt(raw, 10);
-      return Number.isFinite(v) ? Math.max(25, Math.min(100, v)) : 90;
-    } catch { return 90; }
+      const value = Number(localStorage.getItem(STORAGE_OPACITY_KEY));
+      return [95, 85, 70].includes(value) ? value : 95;
+    } catch { return 95; }
   }
   function savePanelOpacity(pct) {
     try { localStorage.setItem(STORAGE_OPACITY_KEY, String(pct)); } catch {}
+  }
+  function loadPanelSize() {
+    try {
+      const obj = JSON.parse(localStorage.getItem(STORAGE_SIZE_KEY) || 'null');
+      if (!obj || typeof obj !== 'object') return { width: null, overviewHeight: null, detailHeight: null };
+      const clampW = v => Number.isFinite(Number(v)) && Number(v) >= 360 && Number(v) <= 900 ? Math.round(Number(v)) : null;
+      const clampH = v => Number.isFinite(Number(v)) && Number(v) >= 260 && Number(v) <= 1400 ? Math.round(Number(v)) : null;
+      return {
+        width: clampW(obj.width),
+        overviewHeight: clampH(obj.overviewHeight),
+        detailHeight: clampH(obj.detailHeight),
+      };
+    } catch { return { width: null, overviewHeight: null, detailHeight: null }; }
+  }
+  function savePanelSize(sz) {
+    try { localStorage.setItem(STORAGE_SIZE_KEY, JSON.stringify(sz)); } catch {}
+  }
+  function clearPanelSize() {
+    try { localStorage.removeItem(STORAGE_SIZE_KEY); } catch {}
   }
   function loadPanelPos() {
     try {
@@ -90,24 +109,19 @@
   // =========================================================================
   const state = {
     pbRoot: null,
-    protoSource: '',
     protoLoading: false,
-    versionHint: '',
     liqiUrlHint: '',
-    pendingReqs: new Map(),   // reqId -> { methodName, ts }
     rawQueue: [],             // frames buffered before pbRoot is ready
     replays: new Map(),       // uuid -> decoded full paipu object
     aiScores: new Map(),      // uuid -> { loading, error, data }
     myAccountId: _storedSelf.accountId,
     myNickname: _storedSelf.nickname,
     activeReplayUuid: null,   // uuid currently selected in main panel
-    activeReviewUuid: null,   // uuid currently open in left detail review drawer
-    activeReviewSeat: null,   // null = auto-detect self; 0-3 = manually selected player seat
-    expandedDetailRounds: new Set(), // expanded round indices in left detail review drawer
-    dojoOffline: false,       // stop auto-retrying when local server is offline
-    uiMounted: false,
+    activeReviewSeat: null,
+    expandedRounds: new Set(),
+    dojoOnline: null,
+    captureError: '',
     uiExpanded: false,
-    uiHidden: false,
   };
 
   function diag(level, msg, extra) {
@@ -254,7 +268,6 @@
       cachedWrapperType = root.lookupType('lq.Wrapper');
       rpcResTypeCache.clear();
       state.pbRoot = root;
-      state.protoSource = sourceLabel;
       diag('info', `Protobuf 协议加载成功（${sourceLabel}）`);
       drainRawQueue();
       return true;
@@ -279,14 +292,6 @@
           obj = raw;
         }
         if (obj) loadLiqiJson(obj, '被动拦截 liqi.json');
-      } else if (lower.includes('version.json') && !lower.includes('resversion')) {
-        let obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
-          obj = JSON.parse(new TextDecoder('utf-8').decode(toUint8Array(raw)));
-        }
-        if (obj && obj.version) {
-          state.versionHint = obj.version;
-        }
       } else if (lower.includes('resversion') && lower.includes('.json')) {
         let obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
@@ -303,8 +308,8 @@
     }
   }
 
-  async function discoverAndLoadProto(manual = false) {
-    if (state.pbRoot && !manual) return true;
+  async function discoverAndLoadProto() {
+    if (state.pbRoot) return true;
     if (state.protoLoading) return false;
     state.protoLoading = true;
     scheduleUiUpdate();
@@ -331,7 +336,6 @@
       const verJson = await verRes.json();
       const ver = verJson.version;
       if (!ver) throw new Error('version.json 缺少 version 字段');
-      state.versionHint = ver;
 
       const resVerRes = await origFetch(`${base}/resversion${ver}.json`);
       if (!resVerRes.ok) throw new Error(`resversion${ver}.json HTTP ${resVerRes.status}`);
@@ -359,7 +363,7 @@
   PAGE_WIN.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const promise = origFetch(input, init);
-    if (url && /liqi\.json|version\.json|resversion/i.test(url)) {
+    if (url && /liqi\.json|resversion/i.test(url)) {
       promise
         .then((res) => {
           if (res && res.ok) {
@@ -381,7 +385,7 @@
   };
   OrigXHR.prototype.send = function () {
     const url = this.__qhUrl || '';
-    if (url && /liqi\.json|version\.json|resversion/i.test(url)) {
+    if (url && /liqi\.json|resversion/i.test(url)) {
       this.addEventListener('load', function () {
         try {
           if (this.status >= 200 && this.status < 300) {
@@ -405,33 +409,33 @@
   const OrigWebSocket = PAGE_WIN.WebSocket;
   const origWsSend = OrigWebSocket.prototype.send;
 
-  function onWsFrame(direction, rawData) {
+  function onWsFrame(socket, direction, rawData) {
     if (isBlobLike(rawData)) {
-      rawData.arrayBuffer().then((buf) => handleBinaryFrame(direction, new Uint8Array(buf), true)).catch(() => {});
+      rawData.arrayBuffer().then((buf) => handleBinaryFrame(socket, direction, new Uint8Array(buf), true)).catch(() => {});
       return;
     }
     const bytes = toUint8Array(rawData);
     if (bytes && bytes.length >= 3) {
-      handleBinaryFrame(direction, bytes, false);
+      handleBinaryFrame(socket, direction, bytes, false);
     }
   }
 
-  function handleBinaryFrame(direction, bytes, alreadyOwned = false) {
+  function handleBinaryFrame(socket, direction, bytes, alreadyOwned = false) {
     if (!state.pbRoot) {
       // Only copy when buffering frames until liqi.json arrives
       if (state.rawQueue.length < MAX_RAW_QUEUE) {
-        state.rawQueue.push({ direction, bytes: alreadyOwned ? bytes : bytes.slice() });
+        state.rawQueue.push({ socket, direction, bytes: alreadyOwned ? bytes : bytes.slice() });
       }
       return;
     }
-    processBinaryFrame(direction, bytes);
+    processBinaryFrame(socket, direction, bytes);
   }
 
   function drainRawQueue() {
     if (!state.pbRoot || state.rawQueue.length === 0) return;
     const queued = state.rawQueue.splice(0, state.rawQueue.length);
     for (const item of queued) {
-      processBinaryFrame(item.direction, item.bytes);
+      processBinaryFrame(item.socket, item.direction, item.bytes);
     }
   }
 
@@ -465,28 +469,30 @@
     return cachedWrapperType.decode(bytes);
   }
 
-  function processBinaryFrame(direction, bytes) {
+  function processBinaryFrame(socket, direction, bytes) {
     try {
-      const msgType = bytes[0]; // 1=NOTIFY, 2=REQ, 3=RES
-      if (msgType === 2 && direction === 'out') {
-        const reqId = bytes[1] | (bytes[2] << 8);
+      if (bytes.length < 3) return;
+      const outgoing = bytes[0] === 2 && direction === 'out';
+      if (!outgoing && !(bytes[0] === 3 && direction === 'in')) return;
+      let requests = pendingBySocket.get(socket);
+      if (!requests) {
+        if (!outgoing) return;
+        requests = new Map();
+        pendingBySocket.set(socket, requests);
+      }
+      const now = Date.now();
+      for (const [id, req] of requests) {
+        if (now - req.ts > 60000) requests.delete(id);
+      }
+      const reqId = bytes[1] | (bytes[2] << 8);
+      if (outgoing) {
+        requests.delete(reqId);
         const wrapper = decodeWrapper(bytes.subarray(3));
-        if (wrapper && wrapper.name) {
-          state.pendingReqs.set(reqId, { methodName: wrapper.name, ts: Date.now() });
-          // Cleanup stale pending reqs (> 60s)
-          if (state.pendingReqs.size > 100) {
-            const now = Date.now();
-            for (const [k, v] of state.pendingReqs) {
-              if (now - v.ts > 60000) state.pendingReqs.delete(k);
-            }
-          }
-        }
-      } else if (msgType === 3 && direction === 'in') {
-        const reqId = bytes[1] | (bytes[2] << 8);
-        const pending = state.pendingReqs.get(reqId);
+        if (wrapper?.name) requests.set(reqId, { methodName: wrapper.name, ts: now });
+      } else {
+        const pending = requests.get(reqId);
         if (!pending) return;
-        state.pendingReqs.delete(reqId);
-
+        requests.delete(reqId);
         const methodName = pending.methodName;
         const shortName = methodName.split('.').pop() || '';
         const isRecord = /^fetchGameRecord$/i.test(shortName);
@@ -516,7 +522,7 @@
 
   OrigWebSocket.prototype.send = function (data) {
     try {
-      onWsFrame('out', data);
+      onWsFrame(this, 'out', data);
     } catch {
       // never disrupt send
     }
@@ -530,7 +536,7 @@
         : new OrigWebSocket(url);
     ws.addEventListener('message', (ev) => {
       try {
-        onWsFrame('in', ev.data);
+        onWsFrame(ws, 'in', ev.data);
       } catch {
         // never disrupt message
       }
@@ -645,14 +651,10 @@
   }
 
   async function handleSingleRecordResponse(resType, decodedMsg) {
-    // Auto-expand panel as soon as a replay fetch starts (unless explicitly hidden via GM menu)
-    if (!state.uiHidden) {
-      state.uiExpanded = true;
-      state.activeReviewUuid = null;
-      state.activeReviewSeat = null;
-      state.expandedDetailRounds.clear();
-      scheduleUiUpdate();
-    }
+    state.uiExpanded = true;
+    state.activeReviewSeat = null;
+    state.captureError = '';
+    scheduleUiUpdate();
     try {
       // Keep bytes intact for `data`
       const rawObj = resType.toObject(decodedMsg, {
@@ -680,19 +682,24 @@
 
       if ((!detailBytes || detailBytes.length === 0) && dataUrl) {
         diag('info', `牌谱 ${uuid} 通过 data_url 下载中…`);
-        if (uiRefs) uiRefs.showToast('正在下载并解析牌谱…');
+        showToast('正在下载并解析牌谱…');
         const buf = await gmFetchArrayBuffer(dataUrl);
         detailBytes = new Uint8Array(buf);
       }
 
       if (!detailBytes || detailBytes.length === 0) {
-        diag('warn', `牌谱 ${uuid} 未包含有效 data 或 data_url`);
-        if (uiRefs) uiRefs.showToast('获取牌谱失败：未包含有效牌谱数据', true);
-        return;
+        throw new Error('未包含有效牌谱数据');
       }
 
       const actions = decodeGameDetailRecords(detailBytes);
-      const rounds = groupIntoRounds(actions, head);
+      const rounds = groupIntoRounds(actions);
+      const games = rounds.filter(r => r.index > 0);
+      if (!actions.length || !games.length || games.some(r => !r.result || r.events.length < 2)) {
+        throw new Error('牌谱不完整，缺少有效事件或完整对局');
+      }
+      if (games.some(r => r.initialHands.length !== 4 || r.initialHands.some(h => h.length < 13 || h.length > 14))) {
+        throw new Error('需要完整的四麻起手牌');
+      }
 
       const replay = {
         exporterVersion: VERSION,
@@ -705,17 +712,30 @@
         actions,
       };
 
-      state.replays.set(uuid, replay);
-      // Auto-expand latest 1 replay by default
-      state.activeReplayUuid = uuid;
+      cacheReplay(replay);
       diag('info', `成功解码牌谱 ${uuid}：共 ${rounds.length} 局 / ${actions.length} 条事件`);
-      if (!state.dojoOffline) {
-        requestDojoAllSeats(replay, true);
-      }
+      await requestDojoAllSeats(replay, true);
     } catch (e) {
-      diag('error', '解码完整牌谱失败', String(e));
-      if (uiRefs) uiRefs.showToast(`获取牌谱失败：${e.message || e}`, true);
+      state.captureError = '获取牌谱失败：' + (e.message || e);
+      diag('error', state.captureError);
+      showToast(state.captureError, true);
     }
+  }
+
+  function trimCache(cache) {
+    while (cache.size > MAX_CACHED_REPLAYS) {
+      const oldest = Array.from(cache.keys()).find(id => id !== state.activeReplayUuid);
+      cache.delete(oldest);
+      if (cache === state.replays) state.aiScores.delete(oldest);
+    }
+  }
+
+  function cacheReplay(rep) {
+    state.activeReplayUuid = rep.uuid;
+    state.activeReviewSeat = null;
+    state.captureError = '';
+    state.replays.set(rep.uuid, rep);
+    trimCache(state.replays);
   }
 
   function decodeGameDetailRecords(rawBytes) {
@@ -736,9 +756,9 @@
     const decodedEvents = [];
 
     const unwrapAndPush = (buf, stepIdx) => {
-      if (!buf || buf.length === 0) return;
+      if (!buf?.length) throw new Error('牌谱事件为空');
       const w = decodeWrapper(buf);
-      if (!w || !w.name) return;
+      if (!w?.name) throw new Error('未知牌谱事件');
       const typeName = w.name.replace(/^\./, '');
       const shortType = typeName.split('.').pop();
       try {
@@ -752,13 +772,13 @@
         });
         decodedEvents.push({ step: stepIdx, type: shortType, fullType: typeName, data: obj });
       } catch (e) {
-        decodedEvents.push({ step: stepIdx, type: shortType, fullType: typeName, decodeError: String(e) });
+        throw new Error(`事件 ${stepIdx} (${shortType}) 解码失败：${e.message || e}`);
       }
     };
 
     if (gdr.actions && gdr.actions.length > 0) {
       gdr.actions.forEach((act, idx) => {
-        if (act && act.type === 1 && act.result && act.result.length > 0) {
+        if (act && act.type === 1) {
           unwrapAndPush(act.result, idx);
         }
       });
@@ -771,7 +791,7 @@
     return decodedEvents;
   }
 
-  function groupIntoRounds(actions, head) {
+  function groupIntoRounds(actions) {
     const rounds = [];
     let current = null;
 
@@ -841,7 +861,7 @@
       }
       let detail = `HTTP ${res.status}`;
       try { detail = JSON.parse(text).detail || detail; } catch {}
-      throw new Error(detail);
+      throw Object.assign(new Error(detail), { status: res.status });
     } catch (e) {
       if (e && e.name === 'AbortError') {
         throw new Error('本地算分超时，请稍后重试');
@@ -878,13 +898,10 @@
           } else {
             let detail = `HTTP ${res.status}`;
             try { detail = JSON.parse(res.responseText).detail || detail; } catch {}
-            reject(new Error(detail));
+            reject(Object.assign(new Error(detail), { status: res.status }));
           }
         },
-        onerror: (gmErr) => {
-          diag('warn', 'GM_xmlhttpRequest 连接失败，自动回退页面直连 fetch', gmErr || '');
-          fetchPostJson(url, payload, timeoutMs).then(resolve, reject);
-        },
+        onerror: () => reject(Object.assign(new Error('未检测到本地魂天道场，请启动后刷新'), { isOffline: true })),
         ontimeout: () => reject(new Error('本地算分超时，请稍后重试')),
       });
     });
@@ -899,39 +916,38 @@
     const uuid = rep.uuid;
     const prev = state.aiScores.get(uuid);
     if (prev && prev.loading) return;
-    state.aiScores.set(uuid, { loading: true, error: null, data: prev ? prev.data : null });
+    // Mutate only this record so late responses cannot resurrect evicted entries.
+    const rec = { loading: true, error: null, data: null };
+    state.aiScores.set(uuid, rec);
+    trimCache(state.aiScores);
     scheduleUiUpdate();
     try {
-      const data = await gmPostJson(`${DOJO_URL}/api/review_all_seats`, {
+      const data = await dojoPost('/api/review_all_seats', {
         content_b64: utf8ToBase64(JSON.stringify(rep)),
       }, 300000);
       if (data?.model_tag !== SATORI_MODEL_TAG) throw new Error(`请启动支持 ${SATORI_MODEL_TAG} 的魂天道场后重新复盘`);
-      state.dojoOffline = false;
-      state.aiScores.set(uuid, { loading: false, error: null, data });
-      if (!silent && uiRefs) uiRefs.showToast(`四家 ${SATORI_MODEL_TAG} 评分完成`);
+      if (!Array.isArray(data.seats) || !data.seats.length) throw new Error('评分结果缺少玩家数据');
+      rec.data = data;
+      if (!silent) showToast(`四家 ${SATORI_MODEL_TAG} 评分完成`);
     } catch (e) {
-      if (e && e.isOffline) state.dojoOffline = true;
-      state.aiScores.set(uuid, { loading: false, error: e.message || String(e), data: null });
-      if (!silent && uiRefs) uiRefs.showToast(e.message || String(e), true);
+      rec.error = e.message || String(e);
+      if (!silent) showToast(e.message || String(e), true);
+    } finally {
+      rec.loading = false;
+      scheduleUiUpdate();
     }
-    scheduleUiUpdate();
   }
 
-  async function retryOfflineReplays() {
-    state.dojoOffline = false;
-    scheduleUiUpdate();
-    const replays = Array.from(state.replays.values()).reverse();
-    const targets = replays.filter((rep) => {
-      const rec = state.aiScores.get(rep.uuid);
-      return !rec || (!rec.loading && !rec.data);
-    });
-    if (targets.length === 0) {
-      if (uiRefs) uiRefs.showToast('当前已全部评分');
-      return;
-    }
-    for (const rep of targets) {
-      await requestDojoAllSeats(rep, false);
-      if (state.dojoOffline) break;
+  async function dojoPost(path, payload, timeout) {
+    try {
+      const result = await gmPostJson(DOJO_URL + path, payload, timeout);
+      state.dojoOnline = true;
+      return result;
+    } catch (err) {
+      state.dojoOnline = err.status ? true : err.isOffline || err.status === 0 ? false : null;
+      throw err;
+    } finally {
+      scheduleUiUpdate();
     }
   }
 
@@ -958,7 +974,7 @@
     return { accountId, nickname, replaySeat };
   }
 
-  function resolveSelfSeat(rep, data) {
+  function resolveSelfSeat(rep) {
     const self = detectSelfIdentity();
     const players = (rep && rep.head && Array.isArray(rep.head.players)) ? rep.head.players : [];
     const targetAccId = self.accountId || (rep && rep.head && rep.head.accountId) || null;
@@ -974,20 +990,17 @@
     return -1;
   }
 
+  let toastTimer;
   function showToast(msg, isErr = false) {
-    if (!uiRefs || !uiRefs.toast) return;
-    uiRefs.toast.style.color = isErr ? '#fca5a5' : '#86efac';
-    uiRefs.toast.textContent = msg;
-    uiRefs.toast.classList.add('show');
-    setTimeout(() => {
-      if (uiRefs && uiRefs.toast.textContent === msg) {
-        uiRefs.toast.classList.remove('show');
-        uiRefs.toast.textContent = '';
-      }
-    }, 3200);
+    const toast = uiRefs?.toast;
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.className = isErr ? 'show err' : 'show';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 3200);
   }
 
-  async function sendToDojo(rep, scoreData, seatData, mode, items, wallMode = 'original') {
+  async function sendToDojo(rep, scoreData, seatData, mode, items) {
     if (!rep || !seatData || !items || !items.length) return;
     showToast(mode === 'play' ? '正在导入全局…' : '正在发送至魂天道场…');
     const payload = {
@@ -997,83 +1010,59 @@
       mode,
       pov_seat: seatData.seat,
       player_name: seatData.name || '',
-      wall_mode: wallMode,
+      wall_mode: 'original',
       items,
     };
     try {
       let res;
       try {
-        res = await gmPostJson(`${DOJO_URL}/api/majsoul_import_job`, payload);
+        res = await dojoPost('/api/majsoul_import_job', payload);
       } catch (err) {
         // If cached paipu_id expired after server restart, retry once with full content_b64
-        if (payload.paipu_id) {
+        if (payload.paipu_id && err.status === 404) {
           payload.paipu_id = null;
           payload.content_b64 = utf8ToBase64(JSON.stringify(rep));
-          res = await gmPostJson(`${DOJO_URL}/api/majsoul_import_job`, payload);
+          res = await dojoPost('/api/majsoul_import_job', payload);
         } else {
           throw err;
         }
       }
-      if (res && res.url) {
-        window.open(res.url, '_blank');
+      if (!res?.url) throw new Error('道场未返回导入链接');
+      if (openTab(res.url)) {
         showToast(mode === 'mistakes' ? `已导入 ${items.length} 道错题至魂天道场` : '已在魂天道场打开该局面');
       }
     } catch (e) {
       console.error('[konten-dojo] sendToDojo failed:', e);
-      showToast('导入失败，请确认本地魂天道场已启动', true);
+      showToast(`导入失败：${e.message || e}`, true);
     }
   }
 
-  function sendAllMistakesToDojo(rep, scoreData) {
-    if (!rep || !scoreData) return;
-    const seatData = getPovSeatData(rep, scoreData);
-    const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
-    const items = [];
-    for (const r of rounds) {
-      for (const b of (r.bad_moves || [])) {
-        if (typeof b.ev_idx === 'number') {
-          items.push({
-            round_idx: typeof b.round_idx === 'number' ? b.round_idx : r.idx,
-            ev_idx: b.ev_idx,
-            label: r.label,
-            turn: b.turn,
-            actual_idx: typeof b.actual_idx === 'number' ? b.actual_idx : null,
-            actual: b.actual_label || b.actual || '',
-            best: b.best_label || b.best || '',
-            q_loss: b.q_loss,
-          });
-        }
-      }
-    }
-    if (!items.length) {
-      showToast('本场没有可导入的恶手记录（若刚更新请刷新或重开本地道场）', true);
-      return;
-    }
-    sendToDojo(rep, scoreData, seatData, 'mistakes', items, 'original');
+
+  function openTab(url) {
+    if (window.open(url, '_blank')) return true;
+    showToast('浏览器拦截了新标签页，请允许弹出窗口', true);
+    return false;
   }
 
-  function toggleDetailReview(uuid, seat = null) {
-    if (seat !== null) {
-      if (state.activeReviewUuid === uuid && state.activeReviewSeat === seat) {
-        state.activeReviewUuid = null;
-        state.activeReviewSeat = null;
-      } else {
-        state.activeReviewUuid = uuid;
-        state.activeReviewSeat = seat;
-        state.expandedDetailRounds.clear();
-      }
-      renderUi();
-      return;
-    }
-    if (state.activeReviewUuid === uuid) {
-      state.activeReviewUuid = null;
-      state.activeReviewSeat = null;
-    } else {
-      state.activeReviewUuid = uuid;
-      state.activeReviewSeat = null;
-      state.expandedDetailRounds.clear();
-    }
-    renderUi();
+  function openReview(review, seat) {
+    const entryId = review?.archived_id || review?.paipu_id;
+    if (entryId) openTab(`${DOJO_URL}/?review=${encodeURIComponent(entryId)}&seat=${seat}`);
+  }
+
+  function movesFor(player) {
+    const rounds = Array.isArray(player?.rounds) && player.rounds.length
+      ? player.rounds : [{ bad_moves: player?.bad_moves }];
+    return rounds.flatMap(r => (Array.isArray(r.bad_moves) ? r.bad_moves : []).map(b => ({
+      round_idx: b.round_idx ?? r.idx,
+      ev_idx: b.ev_idx,
+      label: r.label ?? b.label,
+      turn: b.turn,
+      actual_idx: b.actual_idx ?? null,
+      actual: b.actual_label || b.actual || '',
+      best: b.best_label || b.best || '',
+      best_idx: b.best_idx,
+      q_loss: b.q_loss,
+    })));
   }
 
   const TILE_LABELS_37 = [
@@ -1095,1368 +1084,588 @@
   }
 
   function renderActionPill(idx, label) {
-    if (idx >= 0 && idx <= 36) {
-      const txt = TILE_LABELS_37[idx] || '?';
-      let cls = 'tile-z';
-      if (idx >= 34) cls = 'tile-aka';
-      else if (idx <= 8) cls = 'tile-m';
-      else if (idx <= 17) cls = 'tile-p';
-      else if (idx <= 26) cls = 'tile-s';
-      return `<span class="act-pill ${cls}">${txt}</span>`;
-    }
     const tip = label ? ` title="${escHtml(label)}"` : '';
-    // Replay exports encode the declaration discard as 100 + the 37-tile index.
-    if (idx >= 100 && idx <= 136) {
-      return `<span class="act-pill act-riichi"${tip}>立直切${TILE_LABELS_37[idx - 100]}</span>`;
+    const chip = (kind, text) => `<span class="tile ${kind}"${tip}>${escHtml(text)}</span>`;
+    if (idx == null) return chip('unknown', label || '—');
+    if (idx >= 0 && idx <= 36) {
+      const suit = idx < 9 ? 'm' : idx < 18 ? 'p' : idx < 27 ? 's' : idx < 34 ? 'z' : 'aka';
+      return chip(suit, TILE_LABELS_37[idx]);
     }
-    if (idx === 37) return `<span class="act-pill act-riichi"${tip}>立直</span>`;
-    if (idx >= 38 && idx <= 40) return `<span class="act-pill act-call"${tip}>${escHtml(formatCallPillText('吃', label))}</span>`;
-    if (idx === 41) return `<span class="act-pill act-call"${tip}>${escHtml(formatCallPillText('碰', label))}</span>`;
-    if (idx === 42) return `<span class="act-pill act-call"${tip}>${escHtml(formatCallPillText('杠', label))}</span>`;
-    if (idx === 43) return `<span class="act-pill act-win"${tip}>和</span>`;
-    if (idx === 44) return `<span class="act-pill act-pass"${tip}>九种</span>`;
-    return `<span class="act-pill act-pass"${tip}>过</span>`;
+    // Replay exports encode the declaration discard as 100 + the 37-tile index.
+    if (idx >= 100 && idx <= 136) return chip('reach', '立直切' + TILE_LABELS_37[idx - 100]);
+    if (idx === 37) return chip('reach', '立直');
+    if (idx >= 38 && idx <= 42) return chip('call', formatCallPillText(idx <= 40 ? '吃' : idx === 41 ? '碰' : '杠', label));
+    if (idx === 43) return chip('win', '和');
+    if (idx === 44) return chip('draw', '九种');
+    return chip('pass', '过');
   }
 
   function escHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  function fmtPts(n) {
-    const v = Number(n);
-    return Number.isFinite(v) ? v.toLocaleString('en-US') : '--';
-  }
-
-  // =========================================================================
-  // 5. Floating Panel UI (In-place collapsible, resizable, docked review viewer)
-  // =========================================================================
   let uiRefs = null;
   let uiUpdateTimer = null;
 
   function scheduleUiUpdate() {
-    if (!state.uiMounted) return;
-    if (uiUpdateTimer) return;
+    if (!uiRefs || uiUpdateTimer) return;
     uiUpdateTimer = setTimeout(() => {
       uiUpdateTimer = null;
       renderUi();
     }, 100);
   }
 
-  function mountUi() {
-    const parent = document.body || document.documentElement;
-    if (state.uiMounted || !parent) return;
-    state.uiMounted = true;
-
-    const host = document.createElement('div');
-    host.id = 'qh-exporter-host';
-    host.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483647;font-family:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;';
-    parent.appendChild(host);
-
-    const shadow = host.attachShadow({ mode: 'open' });
-    shadow.innerHTML = `
-      <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        .dock {
-          display: flex; align-items: flex-start; gap: 10px;
-        }
-        .dock.hidden { display: none; }
-        .hide-hint {
-          position: fixed; top: 14px; right: 14px;
-          padding: 7px 14px; border-radius: 999px;
-          background: rgba(10, 28, 22, 0.94); color: #fde68a;
-          border: 1px solid rgba(245, 197, 66, 0.45);
-          box-shadow: 0 8px 24px rgba(0,0,0,0.45);
-          font-size: 12px; font-weight: 700;
-          opacity: 0; pointer-events: none; transition: opacity 0.2s;
-        }
-        .hide-hint.show { opacity: 1; }
-        .shell {
-          position: relative;
-          display: flex; flex-direction: column;
-          background: linear-gradient(160deg, rgba(10, 28, 22, 0.96), rgba(8, 17, 24, 0.97));
-          color: #eef5f2;
-          border: 1px solid rgba(245, 197, 66, 0.38);
-          border-radius: 12px; box-shadow: 0 12px 36px rgba(0,0,0,0.58);
-          backdrop-filter: blur(12px); font-size: 13px;
-          overflow: hidden;
-          transition: opacity 0.16s ease;
-        }
-        .shell.collapsed {
-          width: 38px !important; height: 38px !important; min-width: 0; min-height: 0;
-          border-radius: 10px; overflow: visible;
-          opacity: 0.8; transition: opacity 0.15s, transform 0.15s, box-shadow 0.15s;
-        }
-        .shell.collapsed:hover {
-          opacity: 1; transform: scale(1.04);
-          box-shadow: 0 8px 24px rgba(0,0,0,0.65), 0 0 0 1px rgba(245, 197, 66, 0.55);
-        }
-        .shell.expanded {
-          width: 432px; height: auto;
-          min-width: 380px; min-height: 200px; max-width: 92vw; max-height: 84vh;
-          opacity: var(--kd-opacity, 1);
-        }
-        .shell.expanded.in-review {
-          height: auto;
-          max-height: 100vh;
-        }
-        .shell.collapsed .rz,
-        .shell.collapsed .drawer,
-        .shell.collapsed .shell-footer { display: none !important; }
-        .shell.in-review .url-bar,
-        .shell.in-review .body,
-        .shell.in-review .shell-footer { display: none !important; }
-        .shell-footer {
-          display: none; align-items: center; gap: 6px;
-          padding: 7px 10px; flex-shrink: 0;
-          background: rgba(6, 18, 14, 0.84);
-          border-top: 1px solid rgba(255,255,255,0.09);
-        }
-        .shell-footer.show { display: flex; }
-        .footer-spacer { flex: 1; min-width: 8px; }
-        .op-ctrl {
-          position: relative;
-          width: 164px; height: 12px;
-          flex: 0 1 164px; min-width: 72px;
-          border-radius: 999px;
-          background: rgba(6, 20, 15, 0.82);
-          border: 1px solid rgba(148, 163, 184, 0.26);
-          box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
-          overflow: hidden;
-          cursor: ew-resize;
-          transition: border-color 0.14s ease;
-        }
-        .op-ctrl:hover { border-color: rgba(245, 197, 66, 0.52); }
-        .op-fill {
-          height: 100%; width: 90%;
-          border-radius: 999px;
-          background: linear-gradient(90deg, rgba(52, 211, 153, 0.55), rgba(245, 197, 66, 0.78));
-          pointer-events: none;
-        }
-        .hdr-btn.back-btn {
-          background: rgba(20, 44, 36, 0.82);
-          border-color: rgba(148, 163, 184, 0.26);
-          color: #cfe3dc;
-          padding: 2px 8px;
-        }
-        .hdr-btn.back-btn:hover {
-          background: rgba(34, 66, 54, 0.95);
-          border-color: rgba(245, 197, 66, 0.55);
-          color: #fde68a;
-        }
-        .shell.collapsed .hdr {
-          width: 100%; height: 100%; padding: 0; gap: 0;
-          justify-content: center; border-radius: 10px;
-          cursor: pointer; background: transparent;
-        }
-        .shell.collapsed .brand-emblem { width: 21px; height: 24px; }
-        .shell.collapsed .hdr-title-text,
-        .shell.collapsed .hdr-ver,
-        .shell.collapsed .hdr-cnt,
-        .shell.collapsed .hdr-spacer,
-        .shell.collapsed .op-ctrl,
-        .shell.collapsed .hdr-btn { display: none !important; }
-        .shell.collapsed .dot {
-          position: absolute; bottom: 3px; right: 3px;
-          width: 7px; height: 7px; border: 1.5px solid #0a1c16;
-        }
-        .mini-badge {
-          display: none; position: absolute; top: -5px; right: -5px;
-          min-width: 16px; height: 16px; padding: 0 4px;
-          border-radius: 999px; background: #d97706; color: #fffbeb;
-          border: 1.5px solid #0a1c16; font-size: 10px; font-weight: 800;
-          line-height: 13px; text-align: center; pointer-events: none;
-        }
-        .shell.collapsed .mini-badge.show { display: inline-block; }
-
-        .drawer {
-          display: none;
-          flex: 1 1 auto;
-          min-height: 0;
-          flex-direction: column;
-          overflow: hidden;
-        }
-        .drawer.open { display: flex; }
-
-        /* 8-direction border & corner resize handles */
-        .rz { position: absolute; z-index: 25; }
-        .rz-n { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
-        .rz-s { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
-        .rz-w { left: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
-        .rz-e { right: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
-        .rz-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; z-index: 30; }
-        .rz-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; z-index: 30; }
-        .rz-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; z-index: 30; }
-        .rz-se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; z-index: 30; }
-        .drawer-hdr {
-          display: flex; align-items: center; gap: 8px;
-          padding: 8px 12px;
-          background: rgba(6, 18, 14, 0.78);
-          border-bottom: 1px solid rgba(255,255,255,0.1);
-          user-select: none; flex-shrink: 0;
-        }
-        .drawer-title {
-          font-weight: 800; font-size: 13px; color: #fde68a;
-          white-space: nowrap;
-        }
-        .drawer-sub {
-          font-size: 12px; color: #8fb8aa; font-weight: 600; white-space: nowrap;
-          overflow: hidden; text-overflow: ellipsis;
-        }
-        .drawer-tabs {
-          display: none; align-items: center; gap: 5px;
-          padding: 6px 10px;
-          background: rgba(6, 18, 14, 0.52);
-          border-bottom: 1px solid rgba(255,255,255,0.08);
-          flex-shrink: 0;
-        }
-        .drawer-tabs.show { display: flex; }
-        .d-tab {
-          flex: 1; min-width: 0;
-          display: inline-flex; align-items: center; justify-content: center; gap: 3px;
-          padding: 3px 6px; border-radius: 6px;
-          border: 1px solid rgba(148,163,184,0.2);
-          background: rgba(15, 34, 28, 0.65);
-          color: #94a3b8; font-size: 11px; font-weight: 600;
-          cursor: pointer; transition: all 0.12s;
-          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        .d-tab:hover { color: #f1f5f9; border-color: rgba(148,163,184,0.45); background: rgba(30, 52, 44, 0.85); }
-        .d-tab.active {
-          color: #fef08a; border-color: rgba(245, 197, 66, 0.58);
-          background: rgba(245, 197, 66, 0.16); font-weight: 700;
-        }
-        .d-tab-rk { font-size: 10px; opacity: 0.72; flex-shrink: 0; }
-        .d-tab-nm { overflow: hidden; text-overflow: ellipsis; }
-        .drawer-body {
-          flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
-          padding: 8px 10px 10px; background: rgba(5, 14, 11, 0.42);
-        }
-        .drawer-state {
-          color: #9ec4b6; font-size: 13px; text-align: center;
-          padding: 36px 16px; line-height: 1.7;
-        }
-
-        /* Accordion round list */
-        .rd-head {
-          display: grid; grid-template-columns: 1.12fr 0.95fr 0.80fr 1.05fr 0.65fr;
-          align-items: center; gap: 4px;
-          padding: 0 8px 6px; margin-bottom: 3px;
-          font-size: 11.5px; font-weight: 600; color: #8fb8aa;
-          border-bottom: 1px solid rgba(255,255,255,0.12);
-        }
-        .rd-head .c { text-align: center; }
-        .rd-head .r { text-align: right; }
-
-        .rd-item {
-          border-bottom: 1px solid rgba(255,255,255,0.05);
-        }
-        .rd-item:last-child { border-bottom: none; }
-        .rd-row {
-          display: grid; grid-template-columns: 1.12fr 0.95fr 0.80fr 1.05fr 0.65fr;
-          align-items: center; gap: 4px;
-          padding: 6px 8px; border-radius: 6px;
-          border-left: 3px solid transparent;
-          font-variant-numeric: tabular-nums;
-          transition: background 0.12s;
-        }
-        .rd-row.focus {
-          border-left-color: #f87171;
-          background: rgba(248, 113, 113, 0.06);
-        }
-        .rd-row.clickable { cursor: pointer; }
-        .rd-row.clickable:hover { background: rgba(56, 189, 248, 0.1); }
-        .rd-row.open { background: rgba(245, 197, 66, 0.09); }
-        .rd-lbl {
-          font-size: 12.5px; font-weight: 700; color: #f1f5f9;
-          display: flex; align-items: center; gap: 5px; white-space: nowrap;
-        }
-        .rd-caret {
-          display: inline-block; width: 10px; font-size: 10px; color: #8fb8aa; text-align: center;
-        }
-        .rd-delta { text-align: center; font-size: 12px; font-weight: 600; color: #94a3b8; white-space: nowrap; }
-        .rd-delta.pos { color: #4ade80; font-weight: 700; }
-        .rd-delta.neg { color: #f87171; font-weight: 700; }
-        .rd-delta.zero { color: #64748b; }
-        .rd-play { text-align: center; font-size: 14px; font-weight: 800; color: #e2e8f0; }
-        .rd-play.hi { color: #4ade80; }
-        .rd-play.lo { color: #fda4af; }
-        .rd-luck { text-align: center; font-size: 11.5px; font-weight: 600; color: #94a3b8; white-space: nowrap; }
-        .luck-note { display: block; font-size: 10.5px; color: #94a3b8; white-space: normal; overflow-wrap: anywhere; font-weight: 400; }
-        .rd-luck small { font-size: 10.5px; margin-left: 2px; opacity: 0.85; }
-        .rd-bad-col { text-align: right; font-size: 12px; font-weight: 700; color: #cbd5e1; padding-right: 2px; }
-        .rd-bad-col.focus { color: #fda4af; }
-        .rd-bad-col.none { color: #475569; font-weight: 500; }
-
-        .rd-bads {
-          margin: 2px 6px 7px 14px; padding: 6px 8px;
-          background: rgba(8, 22, 18, 0.72);
-          border-left: 2px solid rgba(245, 197, 66, 0.38);
-          border-radius: 0 7px 7px 0;
-          display: flex; flex-direction: column; gap: 4px;
-        }
-        .bm-row {
-          display: flex; align-items: center; gap: 6px;
-          font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums;
-          padding: 3px 5px; border-radius: 5px;
-          background: rgba(255,255,255,0.025);
-        }
-        .bm-btns { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
-        .bm-btn {
-          border: 1px solid rgba(255,255,255,0.16); border-radius: 4px;
-          padding: 1px 5px; font-size: 10.5px; font-weight: 600; cursor: pointer;
-          background: rgba(15, 36, 30, 0.9); color: #e2e8f0; line-height: 1.4;
-          transition: background 0.12s, border-color 0.12s;
-        }
-        .bm-btn.pz { border-color: rgba(245,197,66,0.42); color: #fde68a; }
-        .bm-btn.pz:hover { background: rgba(180,83,9,0.55); }
-        .bm-btn.play { border-color: rgba(52,211,153,0.42); color: #a7f3d0; }
-        .bm-btn.play:hover { background: rgba(22,101,52,0.55); }
-        .hdr-btn.mistake {
-          border-color: rgba(245, 197, 66, 0.52); color: #fde68a;
-          background: rgba(245, 197, 66, 0.13);
-        }
-        .hdr-btn.mistake:hover { background: rgba(245, 197, 66, 0.25); border-color: #fde047; }
-        .bm-turn { color: #8fb8aa; font-weight: 700; width: 38px; flex-shrink: 0; }
-        .bm-act { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; flex: 1; min-width: 0; }
-        .bm-arrow { color: #64748b; font-weight: 700; }
-        .bm-q { font-size: 11.5px; font-weight: 700; color: #fda4af; margin-left: auto; white-space: nowrap; }
-
-        .act-pill {
-          display: inline-block; padding: 1px 6px; border-radius: 4px;
-          font-size: 11.5px; font-weight: 800; line-height: 1.3; white-space: nowrap;
-          background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(148,163,184,0.32);
-        }
-        .act-pill.tile-m { color: #fda4af; border-color: rgba(251, 113, 133, 0.45); background: rgba(76, 5, 25, 0.55); }
-        .act-pill.tile-p { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); background: rgba(8, 47, 73, 0.55); }
-        .act-pill.tile-s { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45); background: rgba(6, 78, 59, 0.55); }
-        .act-pill.tile-z { color: #fde68a; border-color: rgba(250, 204, 21, 0.45); background: rgba(66, 32, 6, 0.55); }
-        .act-pill.tile-aka { color: #fff; border-color: #f87171; background: rgba(185, 28, 28, 0.8); }
-        .act-pill.act-riichi { color: #fef08a; border-color: rgba(250, 204, 21, 0.55); background: rgba(113, 63, 18, 0.65); }
-        .act-pill.act-call { color: #93c5fd; border-color: rgba(96, 165, 250, 0.45); background: rgba(30, 58, 138, 0.55); }
-        .act-pill.act-win { color: #bbf7d0; border-color: rgba(74, 222, 128, 0.55); background: rgba(20, 83, 45, 0.65); }
-        .act-pill.act-pass { color: #cbd5e1; }
-
-        /* Unified dark slim scrollbar */
-        .body, .drawer-body {
-          scrollbar-width: thin;
-          scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
-        }
-        .body::-webkit-scrollbar, .drawer-body::-webkit-scrollbar {
-          width: 6px; height: 6px;
-        }
-        .body::-webkit-scrollbar-track, .drawer-body::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        .body::-webkit-scrollbar-thumb, .drawer-body::-webkit-scrollbar-thumb {
-          background: rgba(148, 163, 184, 0.26);
-          border-radius: 999px;
-        }
-        .body::-webkit-scrollbar-thumb:hover, .drawer-body::-webkit-scrollbar-thumb:hover {
-          background: rgba(245, 197, 66, 0.48);
-        }
-        .body::-webkit-scrollbar-corner, .drawer-body::-webkit-scrollbar-corner {
-          background: transparent;
-        }
-
-        .hdr {
-          display: flex; align-items: center; gap: 8px;
-          padding: 8px 12px;
-          background: rgba(6, 18, 14, 0.78);
-          cursor: move; user-select: none; flex-shrink: 0;
-        }
-        .shell.expanded .hdr { border-bottom: 1px solid rgba(255,255,255,0.1); }
-        .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; }
-        .dot.ok { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.7); }
-        .hdr-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13.5px; color: #fde68a; letter-spacing: 0.4px; white-space: nowrap; }
-        .brand-emblem { width: 17px; height: 20px; flex-shrink: 0; filter: drop-shadow(0 1px 4px rgba(245, 197, 66, 0.35)); }
-        .hdr-ver { font-size: 10.5px; color: #8fb8aa; opacity: 0.78; font-weight: 600; white-space: nowrap; }
-        .hdr-cnt { font-size: 11.5px; color: #8fb8aa; font-weight: 600; white-space: nowrap; }
-        .hdr-spacer { flex: 1; min-width: 8px; }
-        .hdr-btn {
-          border: 1px solid rgba(148,163,184,0.28); background: rgba(30, 52, 44, 0.75);
-          color: #cbd5e1; border-radius: 6px; padding: 3px 9px; font-size: 11.5px; font-weight: 600;
-          cursor: pointer; transition: all 0.12s; white-space: nowrap;
-        }
-        .hdr-btn:hover { color: #fff; border-color: #60a5fa; background: rgba(42, 74, 62, 0.95); }
-        .hdr-btn.ghost {
-          background: rgba(20, 44, 36, 0.72); border-color: rgba(148,163,184,0.24); color: #9ec0b3;
-        }
-        .hdr-btn.ghost:hover { color: #eef5f2; border-color: rgba(245, 197, 66, 0.45); background: rgba(34, 66, 54, 0.9); }
-        .hdr-btn.collapse-icon {
-          width: 28px; height: 28px; padding: 0;
-          display: inline-flex; align-items: center; justify-content: center;
-          background: transparent; border-color: transparent;
-          color: #9ec0b3; border-radius: 7px; flex-shrink: 0;
-        }
-        .hdr-btn.collapse-icon svg {
-          width: 17px; height: 17px; display: block;
-          transition: transform 0.16s ease;
-        }
-        .hdr-btn.collapse-icon:hover {
-          background: rgba(255, 255, 255, 0.08);
-          border-color: transparent; color: #fde68a;
-        }
-
-        .offline-bar {
-          display: none; align-items: center; justify-content: space-between; gap: 10px;
-          padding: 8px 12px; background: rgba(127, 29, 29, 0.45);
-          border-bottom: 1px solid rgba(248, 113, 113, 0.45); font-size: 12px; color: #fecaca;
-          flex-shrink: 0;
-        }
-        .shell.expanded .offline-bar.show { display: flex; }
-        .refresh-btn {
-          border: 1px solid rgba(252, 165, 165, 0.65); background: rgba(185, 28, 28, 0.75);
-          color: #fff; border-radius: 6px; padding: 3px 10px; font-size: 11.5px; font-weight: 700;
-          cursor: pointer; white-space: nowrap; flex-shrink: 0;
-        }
-        .refresh-btn:hover { background: #dc2626; }
-
-        .url-bar {
-          display: none; align-items: center; gap: 6px;
-          padding: 7px 10px;
-          background: rgba(7, 22, 17, 0.92);
-          border-bottom: 1px solid rgba(245, 197, 66, 0.14);
-          flex-shrink: 0;
-        }
-        .shell.expanded .url-bar { display: flex; }
-        .url-input {
-          flex: 1; min-width: 0; height: 27px; padding: 0 8px;
-          border-radius: 6px; border: 1px solid #275748;
-          background: #061510; color: #eef5f2; font-size: 11.5px; outline: none;
-        }
-        .url-input::placeholder { color: #5f877a; }
-        .url-input:focus { border-color: #f5c542; }
-        .url-btn {
-          height: 27px; padding: 0 10px; border-radius: 6px;
-          border: 1px solid rgba(245, 197, 66, 0.52);
-          background: rgba(245, 197, 66, 0.15);
-          color: #fde68a; font-size: 11.5px; font-weight: 700;
-          cursor: pointer; white-space: nowrap; flex-shrink: 0;
-        }
-        .url-btn:hover:not(:disabled) { background: rgba(245, 197, 66, 0.28); }
-        .url-btn:disabled { opacity: 0.55; cursor: wait; }
-
-        .toast {
-          font-size: 12px; font-weight: 600; color: #86efac;
-          padding: 0 12px; max-height: 0; overflow: hidden; transition: all 0.15s; flex-shrink: 0;
-        }
-        .shell.expanded .toast.show { padding: 6px 12px 2px; max-height: 36px; }
-
-        .body {
-          display: none; padding: 8px 10px 10px; overflow-y: auto; flex: 1 1 auto; min-height: 0;
-          flex-direction: column; gap: 10px;
-        }
-        .shell.expanded .body { display: flex; }
-
-        .empty {
-          color: #8fb8aa; font-size: 13px; text-align: center; padding: 32px 12px; line-height: 1.7;
-        }
-        .empty small { display: block; color: #64748b; font-size: 11.5px; margin-top: 4px; }
-
-        .card {
-          background: rgba(15, 34, 28, 0.74);
-          border: 1px solid rgba(148,163,184,0.2);
-          border-radius: 10px; overflow: hidden; flex-shrink: 0;
-        }
-        .card-head {
-          display: flex; align-items: center; justify-content: space-between; gap: 8px;
-          padding: 8px 12px; background: rgba(6, 20, 16, 0.58);
-          border-bottom: 1px solid rgba(255,255,255,0.08);
-          cursor: pointer; user-select: none;
-        }
-        .card-head:hover { background: rgba(16, 46, 36, 0.65); }
-        .card-room { font-weight: 700; font-size: 13px; color: #f8fafc; }
-        .card-time { font-size: 11.5px; color: #8fb8aa; font-variant-numeric: tabular-nums; }
-        .card-body { padding: 8px 10px; }
-
-        .ai-msg { font-size: 12.5px; color: #9ec4b6; padding: 6px 2px; }
-        .ai-msg.err { color: #fca5a5; }
-
-        .ai-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-        .ai-tbl th {
-          font-size: 11px; font-weight: 600; color: #8fb8aa; text-align: left;
-          padding: 0 4px 6px; border-bottom: 1px solid rgba(255,255,255,0.12);
-          white-space: nowrap;
-        }
-        .ai-tbl th.num, .ai-tbl td.num { text-align: center; }
-        .ai-tbl td {
-          padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,0.07);
-          vertical-align: middle;
-        }
-        .ai-tbl tr:last-child td { border-bottom: none; }
-        .ai-tbl tr.r1 td:first-child { border-left: 3px solid #facc15; padding-left: 6px; }
-        .ai-tbl tr.r4 td:first-child { border-left: 3px solid #f87171; padding-left: 6px; }
-        .ai-tbl tr.clickable { cursor: pointer; transition: background 0.12s; }
-        .ai-tbl tr.clickable:hover { background: rgba(56, 189, 248, 0.09); }
-        .ai-tbl tr.viewing { background: rgba(245, 197, 66, 0.12); box-shadow: inset -2px 0 0 rgba(245, 197, 66, 0.72); }
-        .ai-tbl tr.viewing:hover { background: rgba(245, 197, 66, 0.16); }
-
-        .p-name { font-size: 12.5px; font-weight: 700; color: #f8fafc; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-        .p-name-txt { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
-        .me-tag {
-          font-size: 10px; font-weight: 800; padding: 0 4px; line-height: 15px;
-          border-radius: 4px; background: rgba(245, 197, 66, 0.2);
-          color: #fde047; border: 1px solid rgba(245, 197, 66, 0.45); flex-shrink: 0;
-        }
-        .row-cue {
-          display: inline-block; margin-left: 3px; font-size: 12px; font-weight: 800;
-          color: #fde68a; opacity: 0; transition: opacity 0.12s;
-        }
-        .ai-tbl tr.clickable:hover .row-cue, .ai-tbl tr.viewing .row-cue { opacity: 0.85; }
-        .rk-pill {
-          display: inline-flex; align-items: center; justify-content: center;
-          width: 19px; height: 19px; border-radius: 5px; font-size: 11px; font-weight: 800;
-          background: rgba(148,163,184,0.2); color: #cbd5e1; flex-shrink: 0;
-        }
-        .rk-pill.r1 { background: rgba(250, 204, 21, 0.22); color: #fde047; }
-        .rk-pill.r4 { background: rgba(248, 113, 113, 0.22); color: #fca5a5; }
-        .p-pts { font-size: 11.5px; color: #94a3b8; margin-top: 2px; padding-left: 23px; white-space: nowrap; }
-
-        .big-num { font-size: 15px; font-weight: 800; line-height: 1.15; }
-        .sub-meta { font-size: 11px; color: #94a3b8; margin-top: 2px; white-space: nowrap; }
-        .mb-tag {
-          display: inline-block; font-size: 10.5px; font-weight: 700;
-          padding: 1px 5px; border-radius: 4px; margin-top: 2px; white-space: nowrap;
-        }
-        .mb-tag.pos { background: rgba(22, 101, 52, 0.65); color: #86efac; }
-        .mb-tag.neu { background: rgba(51, 65, 85, 0.72); color: #cbd5e1; }
-        .mb-tag.neg { background: rgba(153, 27, 27, 0.65); color: #fecaca; }
-
-        .wl-win { color: #4ade80; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
-        .wl-lose { color: #fca5a5; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
-        .ai-tbl td.num { white-space: nowrap; }
-
-        .rep-select {
-          width: 100%; height: 28px; padding: 0 8px;
-          border-radius: 6px; border: 1px solid rgba(245, 197, 66, 0.3);
-          background: #081c16; color: #f8fafc; font-size: 12px; font-weight: 700;
-          cursor: pointer; outline: none; font-variant-numeric: tabular-nums;
-        }
-        .rep-select:hover, .rep-select:focus { border-color: #f5c542; }
-        .rep-select option { background: #0b241c; color: #eef5f2; }
-        .btn {
-          display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-          border: 1px solid rgba(148,163,184,0.26); background: rgba(24, 46, 38, 0.85);
-          color: #dcebe5; border-radius: 7px; padding: 5px 11px; font-size: 12px; font-weight: 700;
-          cursor: pointer; transition: all 0.12s; white-space: nowrap; flex-shrink: 0;
-        }
-        .btn:hover:not(:disabled) { background: rgba(36, 68, 56, 0.95); border-color: rgba(245, 197, 66, 0.45); color: #fff; }
-        .btn.link {
-          border-color: transparent; background: transparent;
-          color: #7ea396; padding: 5px 8px; font-weight: 600;
-        }
-        .btn.link:hover:not(:disabled) {
-          background: rgba(255, 255, 255, 0.06); border-color: transparent; color: #dcebe5;
-        }
-        .btn.link.danger-hover:hover:not(:disabled) {
-          background: rgba(185, 28, 28, 0.22); color: #fca5a5;
-        }
-        .btn.gold {
-          background: rgba(245, 197, 66, 0.13); border-color: rgba(245, 197, 66, 0.52); color: #fde68a;
-        }
-        .btn.gold:hover:not(:disabled) { background: rgba(245, 197, 66, 0.25); border-color: #fde047; color: #fef9c3; }
-        .btn.primary {
-          background: linear-gradient(135deg, rgba(22, 130, 88, 0.92), rgba(15, 95, 65, 0.96));
-          border-color: rgba(52, 211, 153, 0.56); color: #ecfdf5; padding: 5px 13px;
-        }
-        .btn.primary:hover:not(:disabled) {
-          background: linear-gradient(135deg, rgba(26, 150, 102, 0.98), rgba(18, 112, 76, 0.98));
-          border-color: #6ee7b7; color: #fff;
-        }
-        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-      </style>
-
-      <div class="hide-hint" id="qh-hide-hint">已隐藏魂天道场 · 点击油猴菜单恢复显示</div>
-      <div class="dock" id="qh-dock">
-        <div class="shell collapsed" id="qh-shell">
-          <div class="rz rz-n" data-dir="n"></div><div class="rz rz-s" data-dir="s"></div>
-          <div class="rz rz-w" data-dir="w"></div><div class="rz rz-e" data-dir="e"></div>
-          <div class="rz rz-nw" data-dir="nw"></div><div class="rz rz-ne" data-dir="ne"></div>
-          <div class="rz rz-sw" data-dir="sw"></div><div class="rz rz-se" data-dir="se"></div>
-          <div class="hdr" id="qh-drag" title="可拖拽移动 · 双击复位至右上角 · 边缘可缩放">
-            <span class="dot" id="qh-dot"></span>
-            <span class="hdr-title">
-              <svg class="brand-emblem" viewBox="0 0 26 30" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <defs>
-                  <linearGradient id="kdTileBg" x1="13" y1="1" x2="13" y2="27" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#1c5240"/>
-                    <stop offset="100%" stop-color="#0b241c"/>
-                  </linearGradient>
-                  <linearGradient id="kdGold" x1="13" y1="3" x2="13" y2="25" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#fff3be"/>
-                    <stop offset="55%" stop-color="#f5c542"/>
-                    <stop offset="100%" stop-color="#c98b18"/>
-                  </linearGradient>
-                </defs>
-                <rect x="1.5" y="3.5" width="23" height="25.5" rx="5" fill="#9e6d12"/>
-                <rect x="1.5" y="1" width="23" height="25.5" rx="5" fill="url(#kdTileBg)" stroke="url(#kdGold)" stroke-width="1.3"/>
-                <rect x="4" y="3.5" width="18" height="20.5" rx="3" stroke="#f5c542" stroke-opacity="0.28" stroke-width="0.8"/>
-                <path d="M7.5 8.2H18.5M8.7 13.8H17.3M6.8 19.6H19.2M13 8.2V19.6" stroke="url(#kdGold)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              <span class="hdr-title-text">魂天道场</span>
-            </span>
-            <span class="hdr-ver">v${VERSION}</span>
-            <span class="hdr-cnt" id="qh-cnt"></span>
-            <span class="hdr-spacer"></span>
-            <div class="op-ctrl" id="qh-op-ctrl" title="拖动或滚轮调节面板透明度（25%–100%）">
-              <div class="op-fill" id="qh-op-fill"></div>
-            </div>
-            <button class="hdr-btn collapse-icon" id="qh-toggle" title="收起为迷你图标">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="18 15 12 9 6 15"></polyline>
-              </svg>
-            </button>
-          </div>
-          <span class="mini-badge" id="qh-mini-badge"></span>
-          <div class="offline-bar" id="qh-offline-bar">
-            <span>请先启动本地「启动魂天道场.bat」</span>
-            <button class="refresh-btn" id="qh-refresh-btn">刷新</button>
-          </div>
-          <div class="url-bar" id="qh-url-bar">
-            <input class="url-input" id="qh-url-input" type="text" placeholder="粘贴天凤 / 雀魂链接（雀魂需在浏览器登录一次，关闭无痕模式）" />
-            <button class="url-btn" id="qh-url-btn">复盘</button>
-          </div>
-          <div class="toast" id="qh-toast"></div>
-          <div class="body" id="qh-replay-list"></div>
-          <div class="shell-footer" id="qh-footer"></div>
-          <div class="drawer" id="qh-drawer">
-            <div class="drawer-hdr">
-              <button class="hdr-btn back-btn" id="qh-drawer-close" title="返回四家总览">← 总览</button>
-              <span class="drawer-sub" id="qh-drawer-sub"></span>
-              <span class="hdr-spacer"></span>
-              <button class="hdr-btn mistake" id="qh-drawer-mistakes" style="display:none;" title="将本场该玩家所有恶手导入魂天道场何切错题集">错题集</button>
-              <button class="hdr-btn ghost" id="qh-drawer-expand-all" title="展开/收起全部有恶手的局">全展开</button>
-            </div>
-            <div class="drawer-tabs" id="qh-drawer-tabs"></div>
-            <div class="drawer-body" id="qh-drawer-body"></div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    const $ = (id) => shadow.getElementById(id);
-    uiRefs = {
-      host,
-      dock: $('qh-dock'),
-      hideHint: $('qh-hide-hint'),
-      drawer: $('qh-drawer'),
-      drawerSub: $('qh-drawer-sub'),
-      drawerTabs: $('qh-drawer-tabs'),
-      drawerMistakes: $('qh-drawer-mistakes'),
-      drawerExpandAll: $('qh-drawer-expand-all'),
-      drawerClose: $('qh-drawer-close'),
-      drawerBody: $('qh-drawer-body'),
-      shell: $('qh-shell'),
-      dot: $('qh-dot'),
-      cnt: $('qh-cnt'),
-      drag: $('qh-drag'),
-      opCtrl: $('qh-op-ctrl'),
-      opFill: $('qh-op-fill'),
-      toggle: $('qh-toggle'),
-      miniBadge: $('qh-mini-badge'),
-      offlineBar: $('qh-offline-bar'),
-      refreshBtn: $('qh-refresh-btn'),
-      urlInput: $('qh-url-input'),
-      urlBtn: $('qh-url-btn'),
-      toast: $('qh-toast'),
-      replayList: $('qh-replay-list'),
-      footer: $('qh-footer'),
-    };
-
-    const toggleExpand = () => {
-      if (state.uiHidden) {
-        state.uiHidden = false;
-        state.uiExpanded = true;
-      } else {
-        state.uiExpanded = !state.uiExpanded;
-      }
-      renderUi();
-    };
-
-    const setHidden = (hide) => {
-      state.uiHidden = Boolean(hide);
-      renderUi();
-      if (state.uiHidden) {
-        uiRefs.hideHint.classList.add('show');
-        setTimeout(() => {
-          if (uiRefs) uiRefs.hideHint.classList.remove('show');
-        }, 2800);
-      }
-    };
-
-    if (typeof GM_registerMenuCommand === 'function') {
-      try {
-        GM_registerMenuCommand('显示 / 隐藏 魂天道场', () => {
-          setHidden(!state.uiHidden);
-        });
-      } catch {}
-    }
-
-    bindPanelEvents(host, toggleExpand);
-    renderUi();
-  }
-
-  function attachEdgeResizer(host, el, opts) {
-    let resizing = false, dir = '', sx = 0, sy = 0, sw = 0, sh = 0, origRight = 14, origTop = 14;
-    el.querySelectorAll('.rz').forEach((handle) => {
-      handle.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        resizing = true;
-        dir = handle.getAttribute('data-dir') || '';
-        const rect = el.getBoundingClientRect();
-        const hRect = host.getBoundingClientRect();
-        sx = e.clientX; sy = e.clientY;
-        sw = rect.width; sh = rect.height;
-        origRight = window.innerWidth - hRect.right;
-        origTop = hRect.top;
-        document.body.style.userSelect = 'none';
-      });
-    });
-    window.addEventListener('mousemove', (e) => {
-      if (!resizing) return;
-      const dx = e.clientX - sx;
-      const dy = e.clientY - sy;
-      const maxW = Math.max(opts.minW, window.innerWidth - 24);
-      const maxH = Math.max(opts.minH, window.innerHeight - 24);
-
-      if (dir.includes('w')) {
-        const nw = Math.max(opts.minW, Math.min(maxW, sw - dx));
-        el.style.width = `${Math.round(nw)}px`;
-      }
-      if (dir.includes('e')) {
-        const nw = Math.max(opts.minW, Math.min(maxW, sw + dx));
-        el.style.width = `${Math.round(nw)}px`;
-        if (opts.adjustRightOnEast) {
-          const nr = Math.max(4, Math.min(window.innerWidth - 120, origRight - (nw - sw)));
-          host.style.left = 'auto';
-          host.style.right = `${Math.round(nr)}px`;
-        }
-      }
-      if (dir.includes('s')) {
-        const nh = Math.max(opts.minH, Math.min(maxH, sh + dy));
-        el.style.height = `${Math.round(nh)}px`;
-        el.style.maxHeight = '92vh';
-      }
-      if (dir.includes('n')) {
-        const nh = Math.max(opts.minH, Math.min(maxH, sh - dy));
-        const nt = Math.max(4, Math.min(window.innerHeight - 60, origTop - (nh - sh)));
-        el.style.height = `${Math.round(nh)}px`;
-        el.style.maxHeight = '92vh';
-        host.style.top = `${Math.round(nt)}px`;
-      }
-    });
-    window.addEventListener('mouseup', () => {
-      if (!resizing) return;
-      resizing = false;
-      document.body.style.userSelect = '';
-    });
-  }
-
-  function bindPanelEvents(host, toggleExpand) {
-    state.panelOpacity = loadPanelOpacity();
-    const applyOpacity = (pct) => {
-      const clamped = Math.round(Math.max(25, Math.min(100, Number(pct) || 100)));
-      state.panelOpacity = clamped;
-      uiRefs.shell.style.setProperty('--kd-opacity', String(clamped / 100));
-      if (uiRefs.opFill) uiRefs.opFill.style.width = `${clamped}%`;
-      if (uiRefs.opCtrl) uiRefs.opCtrl.title = `透明度 ${clamped}%（拖动或滚轮调节）`;
-    };
-    applyOpacity(state.panelOpacity);
-
-    const pos = loadPanelPos();
-    if (pos) {
-      host.style.left = 'auto';
-      host.style.right = `${Math.max(4, Math.min(window.innerWidth - 120, pos.right))}px`;
-      host.style.top = `${Math.max(4, Math.min(window.innerHeight - 40, pos.top))}px`;
-    }
-
-    if (uiRefs.opCtrl) {
-      let opDragging = false;
-      const updateFromClientX = (clientX) => {
-        const rect = uiRefs.opCtrl.getBoundingClientRect();
-        if (!rect.width) return;
-        const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-        applyOpacity(25 + ratio * 75);
-        savePanelOpacity(state.panelOpacity);
-      };
-      uiRefs.opCtrl.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        opDragging = true;
-        updateFromClientX(e.clientX);
-      });
-      window.addEventListener('mousemove', (e) => {
-        if (opDragging) updateFromClientX(e.clientX);
-      });
-      window.addEventListener('mouseup', () => { opDragging = false; });
-      uiRefs.opCtrl.addEventListener('wheel', (e) => {
-        e.preventDefault();
-        applyOpacity(state.panelOpacity + (e.deltaY < 0 ? 5 : -5));
-        savePanelOpacity(state.panelOpacity);
-      }, { passive: false });
-    }
-
-    uiRefs.toggle.addEventListener('click', toggleExpand);
-    uiRefs.refreshBtn.addEventListener('click', () => retryOfflineReplays());
-
-    const importUrlFromPanel = async () => {
-      const inp = uiRefs.urlInput;
-      const btn = uiRefs.urlBtn;
-      const raw = (inp ? inp.value : '').trim();
-      if (!raw) {
-        showToast('请先粘贴天凤或雀魂牌谱链接', true);
-        return;
-      }
-      if (/maj-soul|mahjongsoul/i.test(raw) && /paipu=/i.test(raw)) {
-        const targetUrl = /^https?:\/\//i.test(raw) ? raw : ('https://' + raw);
-        window.open(targetUrl, '_blank');
-        if (inp) inp.value = '';
-        showToast('已在新标签页打开雀魂回放，加载后将自动算分');
-        return;
-      }
-      const isTenhou = /tenhou\.net/i.test(raw) || /\d{10}gm-[0-9a-f]{4}-[0-9a-f]{4,}-[0-9a-f]{8}/i.test(raw);
-      if (!isTenhou) {
-        showToast('请粘贴天凤（tenhou.net）或雀魂牌谱链接', true);
-        return;
-      }
-      if (btn) { btn.disabled = true; btn.textContent = '解析中…'; }
-      showToast('正在拉取天凤牌谱并调用本地 Satori 算分…');
-      try {
-        const res = await gmPostJson(`${DOJO_URL}/api/paipu/import_url`, { url: raw }, 300000);
-        if (!res || !res.review) throw new Error('本地服务未返回复盘结果');
-        const rv = res.review;
-        if (rv.model_tag !== SATORI_MODEL_TAG) throw new Error(`请启动支持 ${SATORI_MODEL_TAG} 的魂天道场后重新复盘`);
-        const ent = res.entry || {};
-        const repId = ent.ms_uuid || ent.id || `tenhou_${Date.now()}`;
-        const seats = Array.isArray(rv.seats) ? rv.seats : [];
-        const synRep = {
-          uuid: repId,
-          isExternal: true,
-          source: 'tenhou',
-          roomName: rv.room || '天凤',
-          head: {
-            startTime: Math.floor(Date.now() / 1000),
-            players: seats.map((s) => ({
-              seat: s.seat,
-              nickname: s.name || `席位${s.seat + 1}`,
-              accountId: 0,
-            })),
-            result: seats.map((s) => ({ seat: s.seat, partPoint1: s.score })),
-          },
-          rounds: Array.from({ length: Number(rv.num_rounds ?? rv.total_rounds ?? seats[0]?.rounds?.length ?? 0) }),
-        };
-        state.dojoOffline = false;
-        state.replays.set(repId, synRep);
-        state.aiScores.set(repId, { loading: false, error: null, data: rv });
-        state.activeReplayUuid = repId;
-        if (inp) inp.value = '';
-        renderUi();
-        showToast(`天凤牌谱四家 ${SATORI_MODEL_TAG} 评分完成`);
-      } catch (e) {
-        if (e && e.isOffline) state.dojoOffline = true;
-        renderUi();
-        showToast((e && e.message) || '天凤牌谱复盘失败', true);
-      } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '复盘'; }
-      }
-    };
-    uiRefs.urlBtn.addEventListener('click', importUrlFromPanel);
-    uiRefs.urlInput.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') importUrlFromPanel();
-    });
-    uiRefs.drawerClose.addEventListener('click', () => {
-      state.activeReviewUuid = null;
-      state.activeReviewSeat = null;
-      renderUi();
-    });
-    uiRefs.drawerMistakes.addEventListener('click', () => {
-      const uuid = state.activeReviewUuid;
-      const rep = uuid ? state.replays.get(uuid) : null;
-      const scoreRec = uuid ? state.aiScores.get(uuid) : null;
-      sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
-    });
-    uiRefs.drawerExpandAll.addEventListener('click', () => {
-      const uuid = state.activeReviewUuid;
-      const rep = uuid ? state.replays.get(uuid) : null;
-      const scoreRec = uuid ? state.aiScores.get(uuid) : null;
-      const seatData = getPovSeatData(rep, scoreRec && scoreRec.data);
-      const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
-      const badRoundIdxs = rounds.filter((r) => r.bad_moves && r.bad_moves.length > 0).map((r) => r.idx);
-      const allOpen = badRoundIdxs.length > 0 && badRoundIdxs.every((i) => state.expandedDetailRounds.has(i));
-      state.expandedDetailRounds.clear();
-      if (!allOpen) badRoundIdxs.forEach((i) => state.expandedDetailRounds.add(i));
-      renderReviewDrawer();
-    });
-
-    // Delegated listeners for dynamic lists (zero per-render listener churn)
-    uiRefs.drawerTabs.addEventListener('click', (e) => {
-      const btn = e.target.closest('.d-tab');
-      if (!btn) return;
-      const seat = Number(btn.getAttribute('data-tab-seat'));
-      const uuid = state.activeReviewUuid;
-      const rep = uuid ? state.replays.get(uuid) : null;
-      const scoreRec = uuid ? state.aiScores.get(uuid) : null;
-      const curSeatData = getPovSeatData(rep, scoreRec && scoreRec.data);
-      if (Number.isFinite(seat) && (!curSeatData || seat !== curSeatData.seat)) {
-        state.activeReviewSeat = seat;
-        state.expandedDetailRounds.clear();
-        renderUi();
-      }
-    });
-
-    uiRefs.drawerBody.addEventListener('click', (e) => {
-      const btn = e.target.closest('.bm-btn');
-      if (btn) {
-        e.stopPropagation();
-        const uuid = state.activeReviewUuid;
-        const rep = uuid ? state.replays.get(uuid) : null;
-        const scoreRec = uuid ? state.aiScores.get(uuid) : null;
-        const seatData = getPovSeatData(rep, scoreRec && scoreRec.data);
-        const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : [];
-        const mode = btn.getAttribute('data-bm-act') === 'play' ? 'play' : 'puzzle';
-        const rdIdx = Number(btn.getAttribute('data-rd'));
-        const bi = Number(btn.getAttribute('data-bi'));
-        const rd = rounds.find((x) => x.idx === rdIdx);
-        const b = rd && rd.bad_moves ? rd.bad_moves[bi] : null;
-        if (!b || typeof b.ev_idx !== 'number') return;
-        sendToDojo(rep, scoreRec && scoreRec.data, seatData, mode, [{
-          round_idx: typeof b.round_idx === 'number' ? b.round_idx : rd.idx,
-          ev_idx: b.ev_idx,
-          label: rd.label,
-          turn: b.turn,
-          actual_idx: typeof b.actual_idx === 'number' ? b.actual_idx : null,
-          actual: b.actual_label || b.actual || '',
-          best: b.best_label || b.best || '',
-          q_loss: b.q_loss,
-        }], 'original');
-        return;
-      }
-      const row = e.target.closest('.rd-row.clickable');
-      if (row) {
-        const idx = Number(row.getAttribute('data-rd'));
-        if (state.expandedDetailRounds.has(idx)) state.expandedDetailRounds.delete(idx);
-        else state.expandedDetailRounds.add(idx);
-        renderReviewDrawer();
-      }
-    });
-
-    uiRefs.replayList.addEventListener('change', (e) => {
-      const selEl = e.target.closest('[data-act="switch-rep"]');
-      if (!selEl) return;
-      state.activeReplayUuid = selEl.value;
-      if (state.activeReviewUuid) {
-        state.activeReviewUuid = selEl.value;
-        state.activeReviewSeat = null;
-        state.expandedDetailRounds.clear();
-      }
-      renderUi();
-    });
-
-    uiRefs.replayList.addEventListener('click', (e) => {
-      const tr = e.target.closest('tr[data-seat]');
-      if (!tr || !state.activeReplayUuid) return;
-      const seat = Number(tr.getAttribute('data-seat'));
-      if (Number.isFinite(seat)) toggleDetailReview(state.activeReplayUuid, seat);
-    });
-
-    uiRefs.footer.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-act]');
-      if (!btn || btn.disabled) return;
-      const act = btn.getAttribute('data-act');
-      const rep = state.activeReplayUuid ? state.replays.get(state.activeReplayUuid) : null;
-      const scoreRec = rep ? state.aiScores.get(rep.uuid) : null;
-      if (act === 'json' && rep) {
-        const fname = replayFileName(rep);
-        downloadBlob(fname, JSON.stringify(rep, null, 2));
-        showToast(`已导出 ${fname}`);
-      } else if (act === 'clear') {
-        state.replays.clear();
-        state.aiScores.clear();
-        state.activeReplayUuid = null;
-        state.activeReviewUuid = null;
-        state.activeReviewSeat = null;
-        state.expandedDetailRounds.clear();
-        renderUi();
-        showToast('已清空缓存');
-      } else if (act === 'mistakes' && rep) {
-        sendAllMistakesToDojo(rep, scoreRec && scoreRec.data);
-      } else if (act === 'detail' && rep) {
-        toggleDetailReview(rep.uuid);
-      }
-    });
-
-    // Drag header to reposition (persisted in localStorage; double-click header to reset)
-    let dragging = false, moved = false, startX = 0, startY = 0, origRight = 14, origTop = 14, lastRight = 14, lastTop = 14;
-    uiRefs.drag.addEventListener('mousedown', (e) => {
-      if (e.target.closest('button, input, .op-ctrl')) return;
-      dragging = true;
-      moved = false;
-      const rect = host.getBoundingClientRect();
-      startX = e.clientX; startY = e.clientY;
-      origRight = window.innerWidth - rect.right;
-      origTop = rect.top;
-      lastRight = origRight; lastTop = origTop;
-    });
-    window.addEventListener('mousemove', (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
-      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
-      if (!moved) return;
-      lastRight = Math.max(4, Math.min(window.innerWidth - 120, origRight - dx));
-      lastTop = Math.max(4, Math.min(window.innerHeight - 40, origTop + dy));
-      host.style.left = 'auto';
-      host.style.right = `${lastRight}px`;
-      host.style.top = `${lastTop}px`;
-    });
-    window.addEventListener('mouseup', () => {
-      if (dragging && moved) savePanelPos(lastRight, lastTop);
-      dragging = false;
-    });
-    uiRefs.drag.addEventListener('dblclick', (e) => {
-      if (e.target.closest('button, input, .op-ctrl')) return;
-      host.style.left = 'auto';
-      host.style.right = '14px';
-      host.style.top = '14px';
-      clearPanelPos();
-      showToast('面板已复位至右上角');
-    });
-    uiRefs.drag.addEventListener('click', (e) => {
-      if (moved || e.target.closest('button')) return;
-      if (!state.uiExpanded) toggleExpand();
-    });
-
-    attachEdgeResizer(host, uiRefs.shell, { minW: 372, minH: 220, adjustRightOnEast: true });
-  }
-
-  function renderLuck(row, overall) {
-    const score = overall ? row.overall_luck : row.luck_score;
-    if (!Number.isFinite(score)) return '—';
-    const color = score >= 80 ? '#fde047' : score >= 62 ? '#4ade80' :
-      score >= 39 ? '#cbd5e1' : score >= 21 ? '#fb923c' : '#f87171';
-    const tag = escHtml(overall ? row.overall_luck_tag : row.luck_tag);
-    const reasons = Array.isArray(row.luck_summary) ? row.luck_summary : [];
-    const note = reasons.length ? `<span class="luck-note">${escHtml(reasons[0])}</span>` : '';
-    const value = overall
-      ? `<div class="big-num">${score}</div><div class="sub-meta" style="color:inherit">${tag}</div>`
-      : `${score}<small>${tag}</small>`;
-    return `<div style="color:${color}" title="${escHtml(reasons.join(' · '))}">${value}${note}</div>`;
-  }
-
-  function renderScoreTable(rep, scoreRec) {
-    if (scoreRec && scoreRec.loading) {
-      return `<div class="ai-msg">正在调用本地 Satori 计算四家操作分与运气分…</div>`;
-    }
-    if (scoreRec && scoreRec.data && Array.isArray(scoreRec.data.seats)) {
-      const selfSeat = resolveSelfSeat(rep, scoreRec.data);
-      const isThisOpen = state.uiExpanded && state.activeReviewUuid === rep.uuid;
-      const viewingSeat = isThisOpen
-        ? (typeof state.activeReviewSeat === 'number' ? state.activeReviewSeat : selfSeat)
-        : -1;
-      const rows = scoreRec.data.seats.map((s) => {
-        const pCol = s.overall_play >= 85 ? '#4ade80' : (s.overall_play >= 70 ? '#38bdf8' : '#fda4af');
-        const rCls = s.rank === 1 ? 'r1' : (s.rank === 4 ? 'r4' : '');
-        const vCls = s.seat === viewingSeat ? 'viewing' : '';
-        const meHtml = s.seat === selfSeat ? `<span class="me-tag">我</span>` : '';
-        const POS_TAGS = new Set(['逆天改命', '绝境连对', '艰难避四', '稳扎稳打', '势如破竹', '顺风夺魁']);
-        const NEG_TAGS = new Set(['遗憾吃四', '得势未收']);
-        const mbCls = s.macro_bonus > 0 || POS_TAGS.has(s.macro_tag)
-          ? 'pos'
-          : (s.macro_bonus < 0 || NEG_TAGS.has(s.macro_tag) ? 'neg' : 'neu');
-        const mbNum = s.macro_bonus ? `${s.macro_bonus > 0 ? '+' : ''}${s.macro_bonus}` : '';
-        const mbHtml = s.macro_tag
-          ? `<div class="mb-tag ${mbCls}">${escHtml(s.macro_tag)}${mbNum}</div>`
-          : '';
-        return `<tr class="${rCls} clickable ${vCls}" data-seat="${s.seat}" title="点击查看 ${escHtml(String(s.name || `席${s.seat}`))} 的详细复盘">
-          <td>
-            <div class="p-name"><span class="rk-pill ${rCls}">${s.rank}</span><span class="p-name-txt">${escHtml(String(s.name || `席${s.seat}`))}</span>${meHtml}</div>
-            <div class="p-pts">${fmtPts(s.score)} 点</div>
-          </td>
-          <td class="num">
-            <div class="big-num" style="color:${pCol};">${s.overall_play}</div>
-            ${mbHtml}
-          </td>
-          <td class="num">
-            ${renderLuck(s, true)}
-          </td>
-          <td class="num">
-            <div><span class="wl-win">${s.wins}和</span> <span class="wl-lose">${s.deal_ins}铳</span></div>
-          </td>
-          <td class="num">
-            <div style="font-size:12.5px;font-weight:700;color:#e2e8f0;">${s.match_rate}%<span class="row-cue">›</span></div>
-            <div class="sub-meta">${s.bad_moves}恶手</div>
-          </td>
-        </tr>`;
-      }).join('');
-      return `<table class="ai-tbl">
-        <thead>
-          <tr>
-            <th>玩家 / 点数</th>
-            <th class="num" title="${SATORI_MODEL_TAG}">操作分</th>
-            <th class="num">运气分</th>
-            <th class="num">和 / 铳</th>
-            <th class="num">一致 · 恶手</th>
-          </tr>
-        </thead>
-        <tbody>${rows}</tbody>
-      </table>`;
-    }
-
-    // Fallback before scoring or when offline: compact 4-player final standings
-    const h = rep.head || {};
-    const list = (h.finalResults && h.finalResults.length)
-      ? h.finalResults.map((p) => ({ rank: p.rank, name: p.nickname, score: p.partPoint1 }))
-      : (h.players || []).map((p, i) => ({ rank: i + 1, name: p.nickname, score: null }));
-    const errHtml = (scoreRec && scoreRec.error && !state.dojoOffline)
-      ? `<div class="ai-msg err">${escHtml(scoreRec.error)}</div>`
-      : '';
-    if (!list.length) return errHtml || `<div class="ai-msg">已捕获牌谱，等待评分</div>`;
-    const rows = list.map((p) => {
-      const rCls = p.rank === 1 ? 'r1' : (p.rank === 4 ? 'r4' : '');
-      return `<tr class="${rCls}">
-        <td><div class="p-name"><span class="rk-pill ${rCls}">${p.rank}</span><span>${escHtml(p.name)}</span></div></td>
-        <td class="num" style="color:#cbd5e1;font-weight:700;">${p.score !== null ? fmtPts(p.score) + ' 点' : '--'}</td>
-        <td class="num" style="color:#64748b;">待评分</td>
-      </tr>`;
-    }).join('');
-    return `${errHtml}<table class="ai-tbl"><tbody>${rows}</tbody></table>`;
-  }
-
   function getPovSeatData(rep, data) {
     if (!data || !Array.isArray(data.seats) || data.seats.length === 0) return null;
     let targetSeat = (typeof state.activeReviewSeat === 'number')
       ? state.activeReviewSeat
-      : resolveSelfSeat(rep, data);
+      : resolveSelfSeat(rep);
     if (targetSeat < 0) targetSeat = (typeof data.pov_seat === 'number') ? data.pov_seat : 0;
     const found = data.seats.find((s) => s.seat === targetSeat);
     if (found) return found;
     return data.seats[0];
   }
 
-  function renderReviewDrawer() {
-    if (!uiRefs) return;
-    const uuid = state.uiExpanded ? state.activeReviewUuid : null;
-    if (!uuid) {
-      uiRefs.drawer.className = 'drawer';
-      return;
-    }
-    const rep = state.replays.get(uuid);
-    const scoreRec = state.aiScores.get(uuid);
-    uiRefs.drawer.className = 'drawer open';
 
-    if (!scoreRec || scoreRec.loading) {
-      uiRefs.drawerSub.textContent = '';
-      uiRefs.drawerTabs.className = 'drawer-tabs';
-      uiRefs.drawerTabs.innerHTML = '';
-      uiRefs.drawerMistakes.style.display = 'none';
-      uiRefs.drawerExpandAll.style.display = 'none';
-      uiRefs.drawerBody.innerHTML = `<div class="drawer-state">正在等待 Satori 评分完成…</div>`;
-      return;
-    }
-    const seatData = getPovSeatData(rep, scoreRec.data);
-    const rounds = (seatData && Array.isArray(seatData.rounds)) ? seatData.rounds : null;
-    if (!seatData || !rounds) {
-      uiRefs.drawerSub.textContent = '';
-      uiRefs.drawerTabs.className = 'drawer-tabs';
-      uiRefs.drawerTabs.innerHTML = '';
-      uiRefs.drawerMistakes.style.display = 'none';
-      uiRefs.drawerExpandAll.style.display = 'none';
-      uiRefs.drawerBody.innerHTML = `<div class="drawer-state">暂无逐局复盘数据，请重启本地魂天道场后重试</div>`;
-      return;
-    }
+  const rankColors = ['#f5b95b', '#5eead4', '#9eb3aa', '#f87171'];
+  function renderLuck(obj, overall, detail = false) {
+    const raw = overall ? obj.overall_luck : obj.luck_score;
+    const score = Number(raw);
+    if (raw == null || raw === '' || !Number.isFinite(score) || (!obj.luck_version && score === 50)) return '—';
+    const color = score >= 80 ? '#fde047' : score >= 62 ? '#4ade80' :
+      score >= 39 ? '#cbd5e1' : score >= 21 ? '#fb923c' : '#f87171';
+    const tag = escHtml(overall ? obj.overall_luck_tag : obj.luck_tag);
+    const summary = escHtml([].concat(obj.luck_summary || []).join(' · '));
+    if (detail) return `<div class="det-luck"><span class="luck-pill" style="color:${color};border-color:${color}44;background:${color}18">运气 ${score} ${tag}</span><span>${summary}</span></div>`;
+    return `<span class="${overall ? 'ov-luck' : 'rd-luck'}" style="color:${color}" title="${summary}">${score}<small>${tag}</small></span>`;
+  }
 
-    const selfSeat = resolveSelfSeat(rep, scoreRec.data);
-    uiRefs.drawerSub.textContent = `· ${seatData.name}${seatData.seat === selfSeat ? '（我）' : ''}`;
+  const BRAND_LOGO_DATA_URI = 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E';
+  const BRAND_LOGO = `<img class="logo" src="${BRAND_LOGO_DATA_URI}" width="21" height="24" alt="" />`;
+  function playScoreColor(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '#e4f2ec';
+    return n >= 80 ? '#f5b95b' : n >= 70 ? '#5eead4' : n >= 55 ? '#e4f2ec' : '#f87171';
+  }
+  function renderScoreTable(rep, rec) {
+    const self = resolveSelfSeat(rep);
+    return `<div class="grid labels"><span>玩家（点选看恶手）</span><span>操作分</span><span>运气分</span><span>妙手率</span><span>恶手</span></div>` +
+      rec.data.seats.map(s => {
+        const pt = Number.isFinite(Number(s.final_score ?? s.score)) ? ` · ${Number(s.final_score ?? s.score).toLocaleString('en-US')}` : '';
+        const badCls = badCount(s) > 0 ? 'bad' : 'zero';
+        return `<button class="grid player ${self === s.seat ? 'self' : ''}" data-seat="${Number(s.seat)}"
+          style="--rank:${rankColors[s.rank - 1] || '#9eb3aa'}">
+          <span class="name-col"><span class="name"><span class="clip">${escHtml(s.name)}</span>${self === s.seat ? '<em>本家</em>' : ''}</span><span class="rank-pt"><b>${escHtml(s.rank)}位</b>${pt}</span></span>
+          <strong style="color:${playScoreColor(s.overall_play)}">${escHtml(s.overall_play)}</strong>${renderLuck(s, true)}
+          <span class="rate">${escHtml(s.match_rate)}%</span><span class="${badCls}">${badCount(s)}</span></button>`;
+      }).join('');
+  }
 
-    // Render 4-player quick switcher tabs (click handled via delegation in bindPanelEvents)
-    uiRefs.drawerTabs.className = 'drawer-tabs show';
-    uiRefs.drawerTabs.innerHTML = scoreRec.data.seats.map((s) => {
-      const active = s.seat === seatData.seat ? 'active' : '';
-      const label = escHtml(String(s.name || `席${s.seat}`).slice(0, 6));
-      const meMark = s.seat === selfSeat ? '·我' : '';
-      return `<button class="d-tab ${active}" data-tab-seat="${s.seat}" title="切换到 ${escHtml(String(s.name || `席${s.seat}`))} 的详细复盘"><span class="d-tab-rk">${s.rank}位</span><span class="d-tab-nm">${label}${meMark}</span></button>`;
-    }).join('');
-    const badRoundIdxs = rounds.filter((r) => r.bad_moves && r.bad_moves.length > 0).map((r) => r.idx);
-    const totalImportableBads = rounds.reduce((acc, r) => acc + (r.bad_moves || []).filter((b) => typeof b.ev_idx === 'number').length, 0);
-    const allOpen = badRoundIdxs.length > 0 && badRoundIdxs.every((i) => state.expandedDetailRounds.has(i));
-    uiRefs.drawerMistakes.style.display = totalImportableBads > 0 ? 'inline-flex' : 'none';
-    uiRefs.drawerMistakes.textContent = `错题(${totalImportableBads})`;
-    uiRefs.drawerExpandAll.style.display = badRoundIdxs.length > 0 ? 'inline-flex' : 'none';
-    uiRefs.drawerExpandAll.textContent = allOpen ? '全收起' : '全展开';
+  function badCount(s) {
+    return Array.isArray(s.bad_moves) ? s.bad_moves.length : Number(s.bad_moves ?? movesFor(s).length);
+  }
 
-    // Highlight Top 3 worst rounds (lowest play score, tie-break by total q_loss)
-    const focusIdxs = new Set(
-      rounds
-        .filter((r) => Array.isArray(r.bad_moves) && r.bad_moves.length > 0)
-        .map((r) => ({
-          idx: r.idx,
-          play: Number(r.play_score) || 0,
-          qSum: r.bad_moves.reduce((acc, b) => acc + (Number(b.q_loss) || 0), 0),
-        }))
-        .sort((a, b) => (a.play - b.play) || (b.qSum - a.qSum))
-        .slice(0, 3)
-        .map((x) => x.idx)
-    );
+  function renderMove(m, i, flat = false) {
+    return `<div class="move">
+      <span>${flat ? escHtml(m.label) : ''}<small>${escHtml(m.turn)}巡</small></span>
+      <span class="actions">${renderActionPill(m.actual_idx, m.actual)} → ${renderActionPill(m.best_idx, m.best)}</span>
+      <span class="loss">-${Number(m.q_loss).toFixed(2)}</span>
+      <span>${Number.isInteger(m.ev_idx) ? `<button data-mode="puzzle" data-index="${i}">何切</button><button data-mode="play" data-index="${i}">转全局</button>` : '—'}</span>
+    </div>`;
+  }
 
-    const itemsHtml = rounds.map((r) => {
-      const bads = Array.isArray(r.bad_moves) ? r.bad_moves : [];
-      const hasBads = bads.length > 0;
-      const isOpen = hasBads && state.expandedDetailRounds.has(r.idx);
-      const isFocus = focusIdxs.has(r.idx);
+  function renderRounds(rounds, moves) {
+    // Advance through the flat import list even for collapsed rounds.
+    let offset = 0;
+    return `<div class="rd labels"><span>局</span><span>收支</span><span>操作</span><span>运气</span><span>恶手</span></div>` +
+      rounds.map(r => {
+        const bads = Array.isArray(r.bad_moves) ? r.bad_moves : [];
+        const expanded = state.expandedRounds.has(r.idx);
+        const delta = r.delta == null ? NaN : Number(r.delta);
+        const points = Number.isFinite(delta) ? delta.toLocaleString('en-US', { signDisplay: 'exceptZero' }) : '—';
+        const attrs = bads.length ? `data-round="${Number(r.idx)}" aria-expanded="${expanded}"` : 'disabled';
+        const row = `<button class="rd rd-row" ${attrs}>
+          <span class="clip" title="${escHtml(r.label)}"><span class="caret" aria-hidden="true">${bads.length ? '▸' : ''}</span>${escHtml(r.label)}</span>
+          <span class="${delta > 0 ? 'delta-pos' : delta < 0 ? 'delta-neg' : 'muted'}">${points}</span>
+          <strong style="color:${playScoreColor(r.play_score)}">${escHtml(r.play_score ?? '—')}</strong>
+          ${renderLuck(r, false)}
+          <span class="${bads.length ? 'bad' : 'muted'}">${bads.length ? `${bads.length}恶手` : '—'}</span>
+        </button>`;
+        if (!bads.length) return row;
+        const details = bads.map((_, i) => renderMove(moves[offset + i], offset + i)).join('');
+        offset += bads.length;
+        return `${row}<div class="rd-bads"${expanded ? '' : ' hidden'}>${details}</div>`;
+      }).join('');
+  }
 
-      const dt = Number(r.delta) || 0;
-      const dtCls = dt >= 3000 ? 'pos' : (dt <= -3000 ? 'neg' : (dt === 0 ? 'zero' : ''));
-      const dtStr = dt > 0 ? `+${fmtPts(dt)}` : (dt < 0 ? fmtPts(dt) : '±0');
-      const pCls = r.play_score >= 80 ? 'hi' : (r.play_score < 60 ? 'lo' : '');
-
-      let badsHtml = '';
-      if (isOpen) {
-        const bmRows = bads.map((b, bi) => {
-          const canImport = typeof b.ev_idx === 'number';
-          const btnsHtml = canImport
-            ? `<span class="bm-btns">
-                <button class="bm-btn pz" data-bm-act="puzzle" data-rd="${r.idx}" data-bi="${bi}" title="导入到魂天道场何切重做此巡">何切</button>
-                <button class="bm-btn play" data-bm-act="play" data-rd="${r.idx}" data-bi="${bi}" title="使用原牌山接管此巡">接管</button>
-              </span>`
-            : '';
-          return `<div class="bm-row">
-            <span class="bm-turn">${b.turn}巡</span>
-            <span class="bm-act">
-              <span>实打</span>${renderActionPill(b.actual_idx, b.actual_label)}
-              <span class="bm-arrow">→</span>
-              <span>AI</span>${renderActionPill(b.best_idx, b.best_label)}
-            </span>
-            <span class="bm-q">ΔQ ${Number(b.q_loss).toFixed(2)}</span>
-            ${btnsHtml}
-          </div>`;
-        }).join('');
-        badsHtml = `<div class="rd-bads">${bmRows}</div>`;
-      }
-
-      return `<div class="rd-item">
-        <div class="rd-row ${isFocus ? 'focus' : ''} ${hasBads ? 'clickable' : ''} ${isOpen ? 'open' : ''}" data-rd="${r.idx}" data-has-bads="${hasBads ? '1' : '0'}">
-          <div class="rd-lbl"><span class="rd-caret">${hasBads ? (isOpen ? '▾' : '▸') : '·'}</span><span>${escHtml(r.label)}</span></div>
-          <div class="rd-delta ${dtCls}">${dtStr}</div>
-          <div class="rd-play ${pCls}">${r.play_score}</div>
-          <div class="rd-luck">${renderLuck(r, false)}</div>
-          <div class="rd-bad-col ${!hasBads ? 'none' : (isFocus ? 'focus' : '')}">${hasBads ? `${bads.length}手 ${isOpen ? '▴' : '▾'}` : '—'}</div>
+  function renderDetail(review, player, moves) {
+    const tabs = review.seats.map(s => `<button data-seat="${Number(s.seat)}" aria-pressed="${s.seat === player.seat}"
+      style="--rank:${rankColors[s.rank - 1] || '#9eb3aa'}" title="${escHtml(s.name)} (${badCount(s)}恶手)">
+      <span class="clip">${escHtml(s.rank)}位 ${escHtml(s.name)}</span></button>`).join('');
+    const score = player.final_score ?? player.score;
+    const subParts = [];
+    if (score != null) subParts.push(`终局 ${Number(score).toLocaleString('en-US')}`);
+    if (player.match_rate != null) subParts.push(`妙手 ${escHtml(player.match_rate)}%`);
+    const luck = renderLuck(player, true, true);
+    const badCnt = badCount(player);
+    const rColor = rankColors[player.rank - 1] || '#9eb3aa';
+    const breakdown = Array.isArray(player.rounds) && player.rounds.length
+      ? renderRounds(player.rounds, moves)
+      : moves.length ? `<div class="move labels"><span>局巡</span><span>实打 → 首选</span><span>-ΔQ</span><span>练习</span></div>` +
+        moves.map((m, i) => renderMove(m, i, true)).join('')
+      : `<p>${badCnt ? '暂无恶手明细' : '本场没有恶手'}</p>`;
+    return `<div class="det-nav"><button class="det-back" data-act="back">← 四家</button><div class="tabs">${tabs}</div></div>
+      <div class="det-hero" style="--rank:${rColor}">
+        <div class="det-hero-top">
+          <div class="det-who">
+            <span class="det-rk">${escHtml(player.rank)}</span>
+            <div class="det-meta"><strong class="clip" title="${escHtml(player.name)}">${escHtml(player.name)}</strong>
+              ${subParts.length ? `<span class="det-sub">${subParts.join(' · ')}</span>` : ''}</div>
+          </div>
+          <div class="det-kpis">
+            <div class="det-kpi"><span class="k">操作分</span><b style="color:${playScoreColor(player.overall_play)}">${escHtml(player.overall_play ?? '—')}</b></div>
+            <div class="det-kpi"><span class="k">恶手</span><b class="${badCnt > 0 ? 'bad' : 'zero'}">${badCnt}</b></div>
+          </div>
         </div>
-        ${badsHtml}
-      </div>`;
-    }).join('');
+        ${luck === '—' ? '' : luck}
+      </div>${breakdown}`;
+  }
 
-    uiRefs.drawerBody.innerHTML = `
-      <div class="rd-head">
-        <span>局数</span>
-        <span class="c">得失点</span>
-        <span class="c">操作分</span>
-        <span class="c">运气分</span>
-        <span class="r">恶手</span>
-      </div>
-      ${itemsHtml}
-    `;
+  function statusText(rep, rec) {
+    if (!rep) return '等待抓谱';
+    if (rec?.loading) return '评分中…';
+    if (state.dojoOnline === false) return '已抓谱·道场离线';
+    return state.dojoOnline ? '本地在线' : '已抓谱';
+  }
+
+  function replayOptionLabel(r) {
+    const review = state.aiScores.get(r?.uuid)?.data;
+    const selfSeat = resolveSelfSeat(r);
+    const revSeat = review?.seats?.find(s => s.seat === selfSeat) || review?.seats?.[0];
+    const headRes = (r?.head?.finalResults || []).find(p => p.seat === selfSeat) || r?.head?.finalResults?.[0];
+    const rank = revSeat?.rank ?? headRes?.rank;
+    const score = revSeat?.final_score ?? revSeat?.score ?? headRes?.partPoint1;
+    const room = (String(r?.head?.roomName ?? '').trim() || String(review?.room ?? '').trim())
+      .replace(/之间·半庄$/, '半').replace(/之间·东风$/, '东').replace(/·半庄$/, '半').replace(/·东风$/, '东');
+    const time = String(r?.head?.startTimeText || '').replace(/^\d{4}-/, '');
+    const parts = [];
+    const points = score != null && String(score).trim() && Number.isFinite(Number(score))
+      ? Number(score).toLocaleString('en-US') : '';
+    if (rank || points) parts.push([rank ? `${rank}位` : '', points].filter(Boolean).join(' '));
+    if (revSeat?.overall_play != null) parts.push(`${revSeat.overall_play}分`);
+    if (room) parts.push(room);
+    if (time) parts.push(time);
+    return parts.join(' · ') || r?.uuid || '';
   }
 
   function renderUi() {
     if (!uiRefs) return;
-    uiRefs.dock.className = state.uiHidden ? 'dock hidden' : 'dock';
-    const protoOk = Boolean(state.pbRoot);
-    uiRefs.dot.className = protoOk ? 'dot ok' : 'dot';
-    uiRefs.cnt.textContent = state.replays.size > 0 ? `(${state.replays.size}谱)` : '';
-    uiRefs.miniBadge.textContent = state.replays.size > 0 ? String(state.replays.size) : '';
-    uiRefs.miniBadge.className = state.replays.size > 0 ? 'mini-badge show' : 'mini-badge';
-    const inReview = Boolean(state.uiExpanded && state.activeReviewUuid && state.replays.has(state.activeReviewUuid));
-    uiRefs.shell.className = [
-      'shell',
-      state.uiExpanded ? 'expanded' : 'collapsed',
-      inReview ? 'in-review' : '',
-    ].filter(Boolean).join(' ');
-    uiRefs.drag.title = state.uiExpanded
-      ? '拖拽移动位置 · 双击复位至右上角 · 边缘可缩放'
-      : '点击展开「魂天道场」· 可拖拽移动';
-    uiRefs.toggle.title = state.uiExpanded ? '收起为迷你图标' : '展开面板';
-    uiRefs.offlineBar.className = state.dojoOffline ? 'offline-bar show' : 'offline-bar';
-    renderReviewDrawer();
-
-    const container = uiRefs.replayList;
-    const footerEl = uiRefs.footer;
-    container.innerHTML = '';
-    if (footerEl) {
-      footerEl.innerHTML = '';
-      footerEl.className = 'shell-footer';
-    }
-    const replays = Array.from(state.replays.values()).reverse();
-    if (replays.length === 0) {
-      state.activeReplayUuid = null;
-      container.innerHTML = `<div class="empty">暂无已捕获牌谱<small>在雀魂内打开任意已结束牌谱回放即可自动算分</small></div>`;
-      return;
-    }
-
-    if (!state.activeReplayUuid || !state.replays.has(state.activeReplayUuid)) {
-      state.activeReplayUuid = replays[0].uuid;
-    }
-    const rep = state.replays.get(state.activeReplayUuid) || replays[0];
-    const h = rep.head || {};
-    const scoreRec = state.aiScores.get(rep.uuid);
-    const isLoading = Boolean(scoreRec && scoreRec.loading);
-    const isReviewOpen = state.activeReviewUuid === rep.uuid;
-    const povSeatData = (scoreRec && scoreRec.data) ? getPovSeatData(rep, scoreRec.data) : null;
-    const povBadCnt = povSeatData
-      ? (povSeatData.rounds || []).reduce((acc, r) => acc + (r.bad_moves || []).filter((b) => typeof b.ev_idx === 'number').length, 0)
-      : 0;
-
-    const headHtml = replays.length > 1
-      ? `<div class="card-head" style="cursor:default;padding:6px 10px;">
-          <select class="rep-select" data-act="switch-rep" title="切换已捕获的牌谱">
-            ${replays.map((r, idx) => {
-              const rh = r.head || {};
-              const lbl = `${rh.startTimeText || ''} · ${rh.roomName || '雀魂牌谱'} · ${r.roundCount}局 (${idx + 1}/${replays.length})`;
-              return `<option value="${escHtml(r.uuid)}" ${r.uuid === rep.uuid ? 'selected' : ''}>${escHtml(lbl)}</option>`;
-            }).join('')}
-          </select>
-        </div>`
-      : `<div class="card-head" style="cursor:default;">
-          <span class="card-room">${escHtml(h.roomName || '雀魂牌谱')} · ${rep.roundCount}局</span>
-          <span class="card-time">${escHtml(h.startTimeText || '')}</span>
-        </div>`;
-
-    const card = document.createElement('div');
-    card.className = 'card';
-    card.innerHTML = `
-      ${headHtml}
-      <div class="card-body">
-        ${renderScoreTable(rep, scoreRec)}
-      </div>
-    `;
-
-    if (footerEl) {
-      footerEl.className = 'shell-footer show';
-      footerEl.innerHTML = `
-        <button class="btn link" data-act="json" title="导出当前牌谱 JSON">导出</button>
-        <button class="btn link danger-hover" data-act="clear" title="清空所有已捕获牌谱缓存">清空</button>
-        <span class="footer-spacer"></span>
-        ${povBadCnt > 0 ? `<button class="btn gold" data-act="mistakes" title="将本场恶手导入何切错题集">错题(${povBadCnt})</button>` : ''}
-        <button class="btn primary" data-act="detail" ${isLoading || !(scoreRec && scoreRec.data) ? 'disabled' : ''}>${isReviewOpen ? '收起复盘' : '详细复盘'}</button>
-      `;
-    }
-
-    container.appendChild(card);
+    const { host, pill, panel, status, meta, main, footer } = uiRefs;
+    const rep = state.replays.get(state.activeReplayUuid);
+    const rec = state.aiScores.get(rep?.uuid);
+    const review = rec?.data;
+    const player = getPovSeatData(rep, review);
+    const moves = movesFor(player);
+    const label = statusText(rep, rec);
+    const inDetail = Boolean(player && state.activeReviewSeat !== null);
+    host.style.setProperty('--dot', rec?.loading ? '#f5b95b' : state.dojoOnline === false ? '#f87171' : state.dojoOnline ? '#5eead4' : '#9eb3aa');
+    host.dataset.loading = String(!!rec?.loading);
+    pill.hidden = state.uiExpanded;
+    panel.hidden = !state.uiExpanded;
+    pill.title = `展开魂天道场·雀魂助手 · ${label}${player ? `（操作分 ${player.overall_play}）` : ''}`;
+    status.textContent = label;
+    const multi = state.replays.size > 1;
+    meta.hidden = inDetail && !multi;
+    const menu = multi ? `<select aria-label="切换牌谱">${Array.from(state.replays.values()).reverse().map(r =>
+      `<option value="${escHtml(r.uuid)}" ${r === rep ? 'selected' : ''}>${escHtml(replayOptionLabel(r))}</option>`).join('')}</select>` : '';
+    meta.innerHTML = `${multi ? menu : `<span class="clip">${escHtml(rep?.head?.roomName || review?.room || (state.pbRoot ? '抓谱就绪' : '等待雀魂协议'))}</span>`}<span class="end">${SATORI_MODEL_TAG}</span>`;
+    const message = rec?.loading ? '正在计算四家评分…' : rec?.error || '请打开已结束的雀魂四麻回放';
+    main.innerHTML = (state.captureError ? `<p class="loss">${escHtml(state.captureError)}</p>` : '') +
+      (!player ? `<p>${escHtml(message)}</p>` : state.activeReviewSeat === null ? renderScoreTable(rep, rec) : renderDetail(review, player, moves));
+    const count = moves.filter(m => Number.isInteger(m.ev_idx)).length;
+    renderSettings();
+    footer.innerHTML = `<button data-act="mistakes" class="amber" ${count ? '' : 'disabled'}>错题集(${count})</button>
+      <button data-act="export" ${rep ? '' : 'disabled'}>导出JSON</button>
+      <button data-act="menu" class="end tri-btn" aria-expanded="${settingsOpen}" title="面板设置" aria-label="面板设置">${settingsOpen ? '▴' : '▾'}</button>
+      <button data-act="open" class="primary" ${player && (review.archived_id || review.paipu_id) ? '' : 'disabled'}>在道场打开</button>`;
+    applyPanelSize(panel);
+    placePanel();
   }
 
-  // =========================================================================
-  // 6. Bootstrap (Mount mini icon immediately upon entering Majsoul)
-  // =========================================================================
+  function renderSettings() {
+    uiRefs.menu.hidden = !settingsOpen;
+    if (settingsOpen) {
+      uiRefs.menu.innerHTML = `<span class="m-lbl">不透明度</span>` +
+        [95, 85, 70].map(pct => `<button data-opacity="${pct}" aria-pressed="${panelOpacity === pct}">${pct}%</button>`).join('') +
+        `<button data-act="reset" class="end">重置位置与尺寸</button>`;
+    }
+  }
+
+  let position = loadPanelPos() || { right: 18, top: 80 };
+  let panelSize = loadPanelSize();
+  let panelOpacity = loadPanelOpacity();
+  let settingsOpen = false;
+  function activeHeightKey() {
+    return state.activeReviewSeat === null ? 'overviewHeight' : 'detailHeight';
+  }
+  const maxPanelWidth = () => Math.max(0, Math.min(900, window.innerWidth - 12));
+  const maxPanelHeight = () => Math.min(1400, Math.floor(window.innerHeight * 0.92));
+  function applyPanelSize(panel) {
+    const h = panelSize[activeHeightKey()];
+    panel.style.width = panelSize.width ? `${Math.min(panelSize.width, maxPanelWidth())}px` : '';
+    panel.style.height = h ? `${Math.min(h, maxPanelHeight())}px` : '';
+  }
+  function placePanel() {
+    const { host } = uiRefs;
+    host.style.right = `${Math.max(0, Math.min(position.right, window.innerWidth - host.offsetWidth))}px`;
+    host.style.top = `${Math.max(0, Math.min(position.top, window.innerHeight - host.offsetHeight))}px`;
+  }
+
+  function bindResizeHandles(panel) {
+    let start = null;
+    for (const handle of panel.querySelectorAll('.rsz')) {
+      handle.onpointerdown = e => {
+        if (start || e.button !== 0) return;
+        e.stopPropagation();
+        const rect = uiRefs.host.getBoundingClientRect();
+        handle.setPointerCapture(e.pointerId);
+        start = {
+          pointerId: e.pointerId, x: e.clientX, y: e.clientY,
+          w: rect.width, h: rect.height,
+          right: window.innerWidth - rect.right, top: rect.top, dir: handle.dataset.dir,
+        };
+      };
+      handle.onpointermove = e => {
+        if (!start || start.pointerId !== e.pointerId || !handle.hasPointerCapture(e.pointerId)) return;
+        const dx = e.clientX - start.x, dy = e.clientY - start.y, d = start.dir;
+        const maxW = maxPanelWidth();
+        const maxH = maxPanelHeight();
+        if (d.includes('e')) {
+          const w = Math.round(Math.max(360, Math.min(maxW, start.w + dx)));
+          panelSize.width = w;
+          position.right = Math.max(0, start.right - (w - start.w));
+        } else if (d.includes('w')) {
+          panelSize.width = Math.round(Math.max(360, Math.min(maxW, start.w - dx)));
+        }
+        const hKey = activeHeightKey();
+        if (d.includes('s')) {
+          panelSize[hKey] = Math.round(Math.max(260, Math.min(maxH, start.h + dy)));
+        } else if (d.includes('n')) {
+          const h = Math.round(Math.max(260, Math.min(maxH, start.h - dy)));
+          panelSize[hKey] = h;
+          position.top = Math.max(0, start.top - (h - start.h));
+        }
+        applyPanelSize(panel);
+        placePanel();
+      };
+      handle.onpointercancel = handle.onlostpointercapture = e => {
+        if (!start || start.pointerId !== e.pointerId) return;
+        start = null;
+        savePanelSize(panelSize);
+        savePanelPos(position.right, position.top);
+      };
+    }
+  }
+
+  function bindDrag(el, pill = false) {
+    let start, moved;
+    el.onpointerdown = e => {
+      if (e.button !== 0 || (!pill && e.target.closest('button'))) return;
+      const rect = uiRefs.host.getBoundingClientRect();
+      start = { x: e.clientX, y: e.clientY, right: window.innerWidth - rect.right, top: rect.top };
+      moved = false;
+      el.setPointerCapture(e.pointerId);
+    };
+    el.onpointermove = e => {
+      if (!start || !el.hasPointerCapture(e.pointerId)) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!moved && Math.hypot(dx, dy) < 4) return;
+      moved = true;
+      position = { right: start.right - dx, top: start.top + dy };
+      placePanel();
+    };
+    el.onlostpointercapture = () => {
+      start = null;
+      if (moved) {
+        const { style } = uiRefs.host;
+        position = { right: parseFloat(style.right), top: parseFloat(style.top) };
+        savePanelPos(position.right, position.top);
+      }
+    };
+    if (pill) el.onclick = e => {
+      if (moved && e.detail) return;
+      state.uiExpanded = true;
+      renderUi();
+    };
+  }
+
+  function handleClick(e) {
+    const button = e.target.closest('button');
+    if (!button || button.disabled) return;
+    const { act, seat, mode, index, round, opacity } = button.dataset;
+    const rep = state.replays.get(state.activeReplayUuid);
+    const review = state.aiScores.get(rep?.uuid)?.data;
+    const player = getPovSeatData(rep, review);
+    if (opacity !== undefined) {
+      panelOpacity = Number(opacity);
+      savePanelOpacity(panelOpacity);
+      uiRefs.host.style.setProperty('--bg-alpha', String(panelOpacity / 100));
+      renderSettings();
+      return;
+    }
+    if (act === 'menu') {
+      settingsOpen = !settingsOpen;
+      renderSettings();
+      button.setAttribute('aria-expanded', String(settingsOpen));
+      button.textContent = settingsOpen ? '▴' : '▾';
+      placePanel();
+      return;
+    }
+    if (act === 'reset') {
+      clearPanelPos();
+      clearPanelSize();
+      position = { right: 18, top: 80 };
+      panelSize = { width: null, overviewHeight: null, detailHeight: null };
+      applyPanelSize(uiRefs.panel);
+      settingsOpen = false;
+      renderUi();
+      showToast('浮窗位置与尺寸已重置');
+      return;
+    }
+    if (round !== undefined) {
+      const idx = Number(round);
+      const expand = !state.expandedRounds.has(idx);
+      if (expand) state.expandedRounds.add(idx);
+      else state.expandedRounds.delete(idx);
+      // Keep the focused button in place so its caret can animate.
+      button.setAttribute('aria-expanded', String(expand));
+      button.nextElementSibling.hidden = !expand;
+      placePanel();
+      return;
+    }
+    if (seat !== undefined) {
+      if (state.activeReviewSeat === Number(seat)) return;
+      state.activeReviewSeat = Number(seat);
+      state.expandedRounds.clear();
+      const rounds = getPovSeatData(rep, review)?.rounds;
+      const first = Array.isArray(rounds) && rounds.find(r => r.bad_moves?.length);
+      if (first) state.expandedRounds.add(first.idx);
+      uiRefs.main.scrollTop = 0;
+    } else if (act === 'back') state.activeReviewSeat = null;
+    else if (act === 'collapse') state.uiExpanded = false;
+    else if (act === 'refresh') {
+      state.captureError = '';
+      if (!state.pbRoot) discoverAndLoadProto();
+      if (rep) requestDojoAllSeats(rep);
+    } else if (act === 'export') {
+      if (!rep) return;
+      return downloadBlob(replayFileName(rep), JSON.stringify(rep, null, 2));
+    } else if (act === 'open') {
+      if (!rep || !review || !player) return;
+      return openReview(review, player.seat);
+    } else if (mode || act === 'mistakes') {
+      if (!rep || !review || !player) return;
+      const moves = movesFor(player);
+      const items = (mode ? [moves[index]] : moves).filter(m => Number.isInteger(m?.ev_idx));
+      return sendToDojo(rep, review, player, mode || 'mistakes', items);
+    }
+    renderUi();
+  }
+
+  function mountUi() {
+    const host = document.createElement('div');
+    host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;width:max-content';
+    host.style.setProperty('--bg-alpha', String(panelOpacity / 100));
+    const root = host.attachShadow({ mode: 'closed' });
+    root.innerHTML = `<style>
+      * { box-sizing:border-box }
+      [hidden] { display:none !important }
+      section,#pill,#toast { background:rgba(14, 28, 23, var(--bg-alpha, 0.98));
+        border:1px solid rgba(94, 234, 212, 0.24); border-radius:12px;
+        box-shadow:0 18px 46px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(94, 234, 212, 0.16);
+        color:#f2faf6; font:14px/1.55 "Microsoft YaHei","Segoe UI",sans-serif; font-variant-numeric:tabular-nums;
+        -webkit-font-smoothing:auto; text-rendering:optimizeLegibility }
+      section { position:relative; width:min(432px,96vw); max-height:92vh; display:flex; flex-direction:column; overflow:auto }
+      .rsz { position:absolute; z-index:4; touch-action:none }
+      .rsz-n,.rsz-s { left:10px; right:10px; height:7px; cursor:ns-resize }
+      .rsz-n { top:0 } .rsz-s { bottom:0 }
+      .rsz-e,.rsz-w { top:10px; bottom:10px; width:7px; cursor:ew-resize }
+      .rsz-e { right:0 } .rsz-w { left:0 }
+      .rsz-ne,.rsz-nw,.rsz-se,.rsz-sw { width:11px; height:11px }
+      .rsz-ne { top:0; right:0; cursor:nesw-resize } .rsz-nw { top:0; left:0; cursor:nwse-resize }
+      .rsz-se { bottom:0; right:0; cursor:nwse-resize } .rsz-sw { bottom:0; left:0; cursor:nesw-resize }
+      button,.move,select { transition:background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease,
+        transform 0.15s ease, box-shadow 0.15s ease, opacity 0.16s ease }
+      :focus-visible { outline:2px solid #5eead4; outline-offset:-2px }
+      ::-webkit-scrollbar { width:5px; height:5px }
+      ::-webkit-scrollbar-thumb { background:rgba(94,234,212,.24); border-radius:9px }
+      ::-webkit-scrollbar-thumb:hover { background:rgba(94,234,212,.42) }
+      header,#pill { cursor:grab; touch-action:none; user-select:none }
+      header:active,#pill:active { cursor:grabbing }
+      header,footer,.line,#pill,.name { display:flex; align-items:center; gap:6px; white-space:nowrap }
+      header,footer,.line { padding:9px 12px }
+      header,footer { flex-wrap:wrap }
+      header { border-bottom:1px solid #ffffff12 }
+      footer { border-top:1px solid #ffffff12 }
+      .end { margin-left:auto }
+      .clip { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+      #pill { border-radius:11px; padding:7px 8px; gap:0; justify-content:center }
+      #pill:hover { transform:translateY(-1px); box-shadow:0 10px 28px rgba(0,0,0,0.65), 0 0 0 1px rgba(245,197,66,0.5) }
+      .logo { display:block; flex:none; pointer-events:none }
+      .brand-title { color:#f6d983; font-size:15px; font-weight:700; letter-spacing:.2px }
+      .brand-ver { color:#a8c2b7; font-size:12px; font-weight:500 }
+      em,button:hover:enabled,button[aria-pressed=true] { color:#5eead4 }
+      i { width:7px; height:7px; border-radius:50%; background:var(--dot); box-shadow:0 0 7px var(--dot); flex:none }
+      :host([data-loading="true"]) i { animation:kdPulse 1.35s ease-in-out infinite }
+      @keyframes kdPulse { 50% { opacity:.52; transform:scale(.8) } }
+      #status,#meta,small,p { color:#b2cbc0; font-size:12.5px }
+      #meta { gap:10px; padding:8px 14px; background:rgba(255,255,255,.025); border-bottom:1px solid rgba(255,255,255,.07) }
+      #meta .end { color:#e6f4ee; font-weight:600 }
+      select,button { border:0; background:transparent; color:#d2e6dd; font:inherit; cursor:pointer; border-radius:6px; padding:4px 7px }
+      select { min-width:0; flex:1; max-width:340px; background:#142821; border:1px solid rgba(255,255,255,.14); color:#eff8f4; padding:4px 8px; font-size:13px }
+      select option { background:#11221c; color:#eff8f4 }
+      button:enabled:hover,.move:hover { background-color:rgba(94,234,212,0.10) }
+      footer button:not(.primary):enabled:hover { background:transparent; transform:translateY(-1px) }
+      footer .amber:enabled:hover { color:#ffd38c }
+      button:disabled { opacity:.45; cursor:default }
+      .amber { color:#f6c465 }
+      button.primary { background:linear-gradient(135deg,#5eead4,#34d399); color:#051e16; padding:7px 15px; font-weight:700; font-size:14px; border-radius:7px }
+      button.primary:hover:enabled { color:#051e16; transform:translateY(-1px); box-shadow:0 4px 14px rgba(52,211,153,0.35) }
+      main { flex:1 1 auto; min-height:0; overflow:auto; max-height:none; padding:0 12px 10px; overscroll-behavior:contain }
+      p { padding:18px; text-align:center }
+      .grid,.move,.rd { display:grid; align-items:center; text-align:center; width:100%; min-width:368px; padding:8px 0; font-size:13.5px }
+      .grid { grid-template-columns: 1fr 56px 56px 56px 48px }
+      .grid>:first-child { text-align:left; padding-left:12px }
+      .player,.move,.rd-row { border-top:1px solid rgba(255,255,255,.07); color:#f2faf6 }
+      .player { position:relative; min-height:54px; font-size:14.5px }
+      .player strong { font-size:16px }
+      .player::before { content:""; position:absolute; inset:9px auto 9px 0; width:3px; background:var(--rank); border-radius:2px }
+      .name-col { display:flex; flex-direction:column; gap:2px; min-width:0 }
+      .rank-pt { font-size:12.5px; color:#b2cbc0 }
+      .rank-pt b { color:var(--rank); font-weight:700 }
+      .player.self { background-image:linear-gradient(90deg, rgba(94,234,212,0.11), rgba(94,234,212,0.03)) }
+      .player:enabled:hover,.rd-row:enabled:hover { color:#ffffff }
+      .muted { color:#89a59a }
+      .delta-pos { color:#86efac; font-weight:600 }
+      .delta-neg { color:#fca5a5; font-weight:600 }
+      em { font:700 11px "Microsoft YaHei",sans-serif; color:#5eead4; background:rgba(94,234,212,.16); padding:2px 6px; border-radius:10px; flex:none }
+      .bad { color:#ff8080; font-weight:700 }
+      .zero { color:#4ade80; font-weight:700 }
+      .rate { color:#e8f5ef; font-weight:600 }
+      small { display:block; font-size:11.5px; color:inherit; opacity:.9 }
+      .rd-luck { white-space:nowrap; font-weight:600; font-size:13.5px }
+      .rd-luck small { display:inline; margin-left:4px; font-size:12px; font-weight:500; opacity:.88 }
+      .det-nav { display:flex; align-items:center; gap:5px; padding:8px 0 7px; border-bottom:1px solid rgba(255,255,255,.07) }
+      .det-back { background:rgba(94,234,212,.11); color:#5eead4; font-size:12.5px; font-weight:600; padding:4px 8px; border-radius:6px; flex:none }
+      .det-back:hover:enabled { background:rgba(94,234,212,.2) }
+      .tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; flex:1; min-width:0 }
+      .tabs button { display:flex; align-items:center; justify-content:center; padding:4px 4px;
+        font-size:12px; color:#a4beb3; border-radius:5px }
+      .tabs button[aria-pressed=true] { background:color-mix(in srgb, var(--rank) 18%, transparent); color:var(--rank); font-weight:700 }
+      .det-hero { margin:9px 0 6px; padding:10px 12px; border-radius:9px;
+        background:linear-gradient(135deg, color-mix(in srgb, var(--rank) 11%, transparent), rgba(94,234,212,.03));
+        border:1px solid color-mix(in srgb, var(--rank) 28%, transparent) }
+      .det-hero-top { display:flex; align-items:center; justify-content:space-between; gap:10px }
+      .det-who { display:flex; align-items:center; gap:9px; min-width:0 }
+      .det-rk { width:30px; height:30px; border-radius:7px; flex:none; display:grid; place-items:center;
+        font-size:15px; font-weight:800; color:var(--rank);
+        background:color-mix(in srgb, var(--rank) 18%, transparent); border:1px solid color-mix(in srgb, var(--rank) 45%, transparent) }
+      .det-meta { display:flex; flex-direction:column; min-width:0 }
+      .det-meta strong { font-size:14.5px; font-weight:700; color:#fff; line-height:1.25 }
+      .det-sub { font-size:12px; color:#b6cfc4 }
+      .det-kpis { display:flex; gap:12px; flex:none; text-align:right }
+      .det-kpi { display:flex; flex-direction:column }
+      .det-kpi .k { font-size:10.5px; color:#9bb6ab }
+      .det-kpi b { font-size:16px; font-weight:800; line-height:1.2 }
+      .det-luck { margin-top:8px; padding-top:7px; border-top:1px solid rgba(255,255,255,.08);
+        font-size:12px; color:#bed6cc; display:flex; align-items:center; gap:6px; flex-wrap:wrap }
+      .luck-pill { font-size:11.5px; font-weight:700; padding:1px 7px; border-radius:5px; border:1px solid; flex:none }
+      .labels { font-size:12.5px; color:#b2cbc0; font-weight:500 }
+      .rd { grid-template-columns:1fr 68px 46px 76px 52px }
+      .rd>:first-child { text-align:left; padding-left:6px }
+      .rd.labels>:first-child { padding-left:22px }
+      .rd-row { min-height:42px; padding-block:6px }
+      .rd-row strong { font-size:14.5px }
+      .rd-row:nth-of-type(even) { background-color:rgba(255,255,255,.028) }
+      .rd-row:disabled { opacity:1 }
+      .rd-row[aria-expanded=true] { background-color:rgba(94,234,212,.12); border-radius:6px 6px 0 0 }
+      .caret { display:inline-block; width:18px; text-align:center; color:#5eead4; transition:transform .16s ease }
+      [aria-expanded=true] .caret { transform:rotate(90deg) }
+      .rd-bads { background:#091310; border-left:2px solid rgba(94,234,212,.65); border-bottom:1px solid rgba(94,234,212,.20);
+        border-radius:0 0 6px 6px; margin-bottom:5px; padding:3px 6px }
+      .move { grid-template-columns:62px minmax(0,1fr) 50px 104px; font-size:13px }
+      .rd-bads .move { grid-template-columns:44px minmax(0,1fr) 50px 104px }
+      .move small { font-size:13px; color:#cfe3da }
+      .actions { color:#a8c2b7; font-size:13.5px }
+      .tile { display:inline-block; padding:2px 6px; border-radius:5px; font-weight:700; font-size:13.5px; max-width:100%;
+        overflow-wrap:anywhere; background:#ffffff14; color:#f2faf6 }
+      .tile.m { color:#fcd34d; background:rgba(251,191,36,0.16) }
+      .tile.p { color:#7dd3fc; background:rgba(96,165,250,0.16) }
+      .tile.s { color:#6ee7b7; background:rgba(74,222,128,0.16) }
+      .tile.z { color:#d8b4fe; background:rgba(192,132,252,0.16) }
+      .tile.aka { color:#fca5a5; background:rgba(248,113,113,0.22) }
+      .tile.reach,.tile.win { color:#fde047; background:#f5b92f28; box-shadow:inset 0 0 0 1px #f5c54248 }
+      .tile.call { color:#5eead4; background:#14b8a628 }
+      .tile.pass { color:#bfd4cb }
+      .move button { padding:4px 7px; font-size:13px; font-weight:600; border:1px solid; border-radius:5px }
+      .move button[data-mode=puzzle] { color:#f5b95b; border-color:#f5b95b55 }
+      .move button[data-mode=puzzle]:hover { background-color:#f5b95b18 }
+      .move button[data-mode=play] { color:#5eead4; border-color:#5eead455; margin-left:4px }
+      .move button:enabled:hover { border-color:currentColor; transform:translateY(-1px) }
+      .loss { color:#f87171; font-weight:600 }
+      .ic-btn { font-size:16px; line-height:1; padding:3px 6px; color:#b2cbc0 }
+      .tri-btn { font-size:13px; padding:5px 7px; color:#9eb8ad }
+      .tri-btn[aria-expanded=true] { color:#5eead4; background:rgba(94,234,212,.12) }
+      #menu { display:flex; align-items:center; gap:5px; padding:7px 12px; border-top:1px solid rgba(255,255,255,.07);
+        background:rgba(6,14,11,.78); font-size:12.5px }
+      #menu .m-lbl { color:#94b0a4; margin-right:2px }
+      #menu button { padding:3px 7px; font-size:12px }
+      #toast { position:absolute; right:0; bottom:0; padding:9px 14px; max-width:90vw; width:max-content;
+        pointer-events:none; border-color:#34d39980; color:#86efac; opacity:0; transform:translateY(6px);
+        transition:opacity .16s ease, transform .18s ease; overflow-wrap:anywhere }
+      #toast.err { border-color:#f8717180; color:#fca5a5 }
+      #toast.show { opacity:1; transform:translateY(0) }
+      @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important } }
+    </style>
+    <button id="pill" aria-label="展开魂天道场"></button>
+    <section hidden>
+      <header>${BRAND_LOGO}<strong class="brand-title">魂天道场·雀魂助手</strong><span class="brand-ver">${VERSION}</span><i class="end"></i><span id="status"></span>
+        <button class="ic-btn" data-act="refresh" title="刷新评分" aria-label="刷新评分">↻</button><button class="ic-btn" data-act="collapse" title="收起浮窗" aria-label="收起浮窗">−</button></header>
+      <div class="line" id="meta"></div><main></main><div id="menu" hidden></div><footer></footer>
+      ${['n','s','e','w','ne','nw','se','sw'].map(d => `<b class="rsz rsz-${d}" data-dir="${d}"></b>`).join('')}
+    </section><div id="toast" role="status"></div>`;
+    const find = selector => root.querySelector(selector);
+    const panel = find('section'), pill = find('#pill');
+    pill.innerHTML = BRAND_LOGO;
+    uiRefs = { host, panel, pill, toast: find('#toast'), main: find('main'),
+      menu: find('#menu'), footer: find('footer'), status: find('#status'), meta: find('#meta') };
+    bindDrag(find('header'));
+    bindDrag(pill, true);
+    bindResizeHandles(panel);
+    panel.onclick = handleClick;
+    panel.onchange = e => {
+      state.activeReplayUuid = e.target.value;
+      state.activeReviewSeat = null;
+      state.captureError = '';
+      renderUi();
+    };
+    window.addEventListener('resize', () => {
+      applyPanelSize(panel);
+      placePanel();
+    });
+    (document.body || document.documentElement).appendChild(host);
+    renderUi();
+  }
+
   function ensureMounted() {
     const parent = document.body || document.documentElement;
     if (!parent) return false;
-    if (!state.uiMounted) {
+    if (!uiRefs) {
       mountUi();
-    } else if (uiRefs && uiRefs.host && !document.contains(uiRefs.host)) {
+    } else if (!document.contains(uiRefs.host)) {
       parent.appendChild(uiRefs.host);
     }
-    return Boolean(state.uiMounted && uiRefs && document.contains(uiRefs.host));
+    return document.contains(uiRefs.host);
   }
 
   ensureMounted();
@@ -2474,7 +1683,7 @@
 
   setTimeout(() => {
     if (!state.pbRoot) {
-      discoverAndLoadProto(false);
+      discoverAndLoadProto();
     }
   }, 6000);
 })();
