@@ -131,7 +131,7 @@ class LiveCallTests(unittest.TestCase):
         self.assertIn("保住这对四筒", self.compare(b, left, call("pon","4p","4p 4p"))[0][1])
         b = position("1m 3m 5m 8m 2p 4p 6p 2s 3s 4s P P P", "P")
         kan = call("daiminkan","P","P P P")
-        self.assertIn("过了也有役", self.compare(b, kan)[1][0])
+        self.assertIn("不鸣牌仍有役", self.compare(b, kan)[1][0])
         b["riichi_declared"][2] = True
         self.assertIn("对家已立直", self.compare(b, kan, call("pon","P","P P"))[0][1])
 

@@ -359,11 +359,11 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
   if (shanten < 0 && canWin) {
     shEl.innerHTML = `<span class="tenpai-pill" style="background:rgba(34,197,94,0.22);border-color:rgba(74,222,128,0.65);color:#86efac;">可和牌</span>`;
   } else if (shanten < 0) {
-    shEl.innerHTML = `<span class="tenpai-pill" style="background:rgba(148,163,184,0.18);border-color:rgba(148,163,184,0.5);color:#cbd5e1;">无役 (和牌形)</span>`;
+    shEl.innerHTML = `<span class="tenpai-pill" style="background:rgba(148,163,184,0.18);border-color:rgba(148,163,184,0.5);color:#cbd5e1;">和牌形（无役）</span>`;
   } else if (shanten === 0 && waits && waits.length > 0) {
     shEl.innerHTML = `<span class="tenpai-pill">听牌：${waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
   } else if (shanten === 0) {
-    shEl.innerHTML = `<span class="tenpai-pill">0 向听 (可听牌)</span>`;
+    shEl.innerHTML = `<span class="tenpai-pill">0 向听（可听牌）</span>`;
   } else {
     shEl.innerHTML = `<span style="color:#9ec4b6;">当前 ${shanten} 向听</span>`;
   }

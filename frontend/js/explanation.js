@@ -47,9 +47,9 @@ function puzzleRadar(target, choices, other) {
     return {point, score};
   });
   const seals = [
-    ["速","速度：进张与听牌推进"], ["形","牌形：好形与搭子质量"],
-    ["势","局势：场况、顺位与综合余项"], ["守","守备：避铳与防守安全"],
-    ["番","打点：番数与和牌价值"],
+    ["速","速：进张与听牌效率"], ["形","形：牌形与搭子质量"],
+    ["势","势：场况及其他综合因素"], ["守","守：防守与避铳能力"],
+    ["番","番：打点与和牌价值"],
   ];
   const differences = spokes.map(({score}, i) => ({i, delta:score(first) - score(other)}));
   const leaders = differences.filter(d => Math.abs(d.delta) >= .12)
@@ -79,7 +79,7 @@ function puzzleRadar(target, choices, other) {
         <stop stop-color="#34d399" stop-opacity=".08"/>
         <stop offset="1" stop-color="#5eead4" stop-opacity=".34"/>
       </radialGradient></defs>
-      <title>各轴按本题候选归一化，越外分量越高。安全分与即时放铳概率分开显示。「势」是综合余项，不能单独解读为顺位。</title>
+      <title>五维评分按本题候选相对缩放，越靠外评分越高。「守」反映综合防守表现，与即铳率分别展示。「势」涵盖场况及其他综合因素，不能单独解读为顺位优势。</title>
       <g fill="none" stroke="#96c6b5" stroke-opacity=".26">
         ${grid}<path d="${spokes.map(s => `M105 95L${s.point(72)}`).join("")}" stroke-opacity=".18"/>
       </g>
@@ -147,7 +147,7 @@ function publicEvidence(target, pick, radar = "", other) {
 function handLink(tiles, label) {
   if (!tiles.length) return "";
   return `role="button" tabindex="0" data-hand-tiles="${evidenceText(tiles.join(" "))}"
-          aria-label="${evidenceText(label)}，在手牌中标出" title="在手牌中标出，再点取消"`;
+          aria-label="${evidenceText(label)}，点击高亮对应手牌" title="点击高亮对应手牌，再次点击取消"`;
 }
 
 function puzzleCallGroup(o) {
@@ -172,7 +172,7 @@ function puzzleActionName(o) {
 function scoreHeading(target, defensive) {
   const live = target.live === true;
   const folded = live && liveFolded;
-  return `<div class="pz-score-head" title="数字为各选项的相对推荐权重，不代表和牌率。条长按首选对齐。">
+  return `<div class="pz-score-head" title="百分比表示相对推荐度，并非和牌率。条长以首选为基准。">
     <b>${SATORI_MODEL_TAG} 推荐度</b>
     ${defensive && !folded ? '<span class="pz-topic">防守合理</span>' : live ? "" : "<span>点击对比</span>"}
     ${live ? `<button type="button" class="live-fold" onclick="toggleLiveCoach()"
@@ -247,7 +247,7 @@ function puzzleDiagram(diagram, dt, hand, interactive = true) {
     const groups = r.groups.map((g, i) => {
       const real = g.map(p => r.dead?.includes(p) ? `<span class="pz-dead" title="已见尽">${face(p)}</span>` : face(p));
       const needed = i === r.groups.length-1 ? (r.ghost || []).map(p =>
-        `<span class="pz-ghost" title="还需要补入的牌">${face(p)}</span>`).join("") : "";
+        `<span class="pz-ghost" title="所需牌张">${face(p)}</span>`).join("") : "";
       if (needed) real.splice(r.ghost_at ?? real.length, 0, needed);
       return `<span class="pz-diagram-group">${real.join("")}</span>`;
     }).join("");

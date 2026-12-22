@@ -20,7 +20,7 @@ async function importPaipuFromUrl() {
     window.addEventListener("focus", refreshPaipuLibrary, {once: true});
     window.open(targetUrl, "_blank", "noopener");
     if (input) input.value = "";
-    showToast("已打开雀魂回放，请登录并启用道场脚本");
+    showToast("已打开雀魂回放，请登录并启用「魂天道场·雀魂助手」");
     return;
   }
 

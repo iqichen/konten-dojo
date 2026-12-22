@@ -1149,7 +1149,7 @@ def main() -> int:
     print(
         f"复盘完成：{report['pov_name']}（{report['pov_rank']}位 {report['pov_score']}点） | "
         f"操作={report['overall_play']}分{mb_str} | 运气={report['overall_luck']}（{report['overall_luck_tag']}） | "
-        f"一致={report['match_rate']}% | 恶手={report['bad_moves']}/{report['decisions']}"
+        f"妙手率={report['match_rate']}% | 恶手={report['bad_moves']}/{report['decisions']}"
     )
     for r in report["rounds"]:
         dt = f"{r['delta']:+d}" if r["delta"] != 0 else "±0"

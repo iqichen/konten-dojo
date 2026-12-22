@@ -146,7 +146,7 @@ def _describe(board, calls, kind, used, pai, values, before):
     if pai in values:
         route = values[pai]
         if board["human_hand"].count(pai) >= 3:
-            lead = f"手里已经有{name}的刻子，过了也有役。"
+            lead = f"手里已有{name}刻子，不鸣牌仍有役。"
         elif len(calls) == 3:
             lead = f"{action}就有役，剩下要留一张单骑。"
         else:
@@ -166,7 +166,7 @@ def _describe(board, calls, kind, used, pai, values, before):
     else:
         bonus = {dora_from_marker(t) for t in board.get("dora_markers", [])}
         has_bonus = any(t.endswith("r") or t in bonus for t in group + rest)
-        caution = "宝牌不算役，开门还得另找役" if has_bonus else "还得想好靠什么役和牌"
+        caution = "宝牌不算役，副露后还需另找役" if has_bonus else "副露后还需明确成役路线"
         lead = f"{action}{speed}，{caution}。"
     row = dict(label=_LABEL[kind], groups=[group], held=used, note=route or speed or "要补摸岭上牌")
     return row, lead, branch
@@ -259,7 +259,7 @@ def _compare(board, first, other):
             enough = (board.get("scores") or [0])[0] >= 1000 and (board.get("live_left") or 0) >= 8
             passing = "过了能保留门清，给立直留机会。" if enough else "过了能保留门清，牌形也还能改。"
         elif kind == "pon" and sum(mjai_to_deaka(t) == mjai_to_deaka(pai) for t in hand) == 2:
-            passing = f"过了能把这对{TILE_CN[mjai_to_deaka(pai)]}留作雀头。"
+            passing = f"不鸣牌可将这对{TILE_CN[mjai_to_deaka(pai)]}留作雀头。"
         else:
             passing = "过了不用马上出牌，手里的牌还能重新组合。"
         lines[1-i] = passing
@@ -271,14 +271,14 @@ def _compare(board, first, other):
         if "daiminkan" in kinds:
             follow = pressure + "，开杠也可能给对方增加宝牌。"
         elif i:
-            lead = pressure + "，过了可以把手牌留着防守。"
+            lead = pressure + "，不鸣牌可保留手牌用于防守。"
         else:
             common = set.intersection(*(set(safe_tiles(board, seat)) for seat in threats))
             out = next((p for p in discards[i] if mjai_to_deaka(p) in common), None)
             follow = (pressure + f"，{rows[i]['label']}完还能打现物{TILE_CN[out]}。"
                       if out else pressure + "，鸣完就要打牌，先看有没有现物。")
     lesson = dict(topic="鸣牌取舍", tip=dict(lead=lead, follow=follow),
-                  diagram=dict(kind="call", title="鸣牌怎么取舍", rows=rows))
+                  diagram=dict(kind="call", title="鸣牌取舍", rows=rows))
     return lesson, choices, branches, before, threats
 
 

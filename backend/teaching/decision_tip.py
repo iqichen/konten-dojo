@@ -65,7 +65,7 @@ def _plan(view, hand, melds, closed, bonus, can_reach):
     if not closed:
         if not any(len(t) == 1 or t[0] in "19" for t in fixed):
             return "副露全是中张，处理幺九字牌后可做断幺九。"
-        return "已经开门了，先留住能做役的部分，再考虑抢速度。"
+        return "已副露，先保留成役路线，再考虑抢速度。"
     return _sequence_plan(view, hand, values, can_reach) if not fixed else ""
 
 
@@ -84,7 +84,7 @@ def model_note(c, topic, threats, evidence):
     a, b = TILE_CN[c["ai_pai"]], TILE_CN[c["user_pai"]]
     x, y = (o.get("p_deal_in_now") for o in evidence)
     if all(number(p) and 0 <= p <= 1 for p in (x, y)) and abs(x - y) >= .02 - float_info.epsilon:
-        return f"模型估计切{a}即时放铳风险约 {x:.1%}，切{b}约 {y:.1%}"
+        return f"预计即铳率：切{a}约 {x:.1%}，切{b}约 {y:.1%}"
 
     if topic not in ("手牌路线", "牌效何切"):
         return ""
@@ -94,10 +94,10 @@ def model_note(c, topic, threats, evidence):
         return ""
     gaps = {k: left[k] - right[k] for k in keys}
     if gaps["residual"] >= .2 and gaps["residual"] > sum(abs(gaps[k]) for k in keys[:-1]):
-        return "模型分差主要来自综合余项，难以归因到具体牌理"
+        return "分差主要来自「势」，难以归因于具体牌理"
     if (c["ai_shanten"] == c["user_shanten"] and abs(c["ai_ukeire"] - c["user_ukeire"]) <= 2
             and gaps["shape"] >= .2 and gaps["shape"] > abs(gaps["residual"])):
-        return f"进张接近，模型更看好切{a}后的牌形"
+        return f"进张相近，Satori 认为切{a}后的牌形更优"
     return ""
 
 

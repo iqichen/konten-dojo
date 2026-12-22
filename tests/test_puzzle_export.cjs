@@ -268,8 +268,8 @@ test("four leaders plus only an outside pick, radar defaults and local switching
     assert.equal(html.match(/pz-score-row/g).length,pick === extra ? 5 : 4);
     assert.equal(html.match(/<polygon /g).length,2);
     assert.deepEqual([...html.matchAll(/<text [^>]*><title>([^<]+)<\/title>(.)<\/text>/g)].map(m=>m.slice(1)), [
-      ["速度：进张与听牌推进","速"], ["牌形：好形与搭子质量","形"], ["局势：场况、顺位与综合余项","势"],
-      ["守备：避铳与防守安全","守"], ["打点：番数与和牌价值","番"],
+      ["速：进张与听牌效率","速"], ["形：牌形与搭子质量","形"], ["势：场况及其他综合因素","势"],
+      ["守：防守与避铳能力","守"], ["番：打点与和牌价值","番"],
     ]);
     assert.equal(html.match(/<circle /g).length,10);
     assert.equal(html.match(/<path d="M[^"]+Z"/g).length,3);
@@ -299,7 +299,7 @@ test("four leaders plus only an outside pick, radar defaults and local switching
   assert.equal(render(extra).match(/即铳 /g).length, 5);
   assert.equal(render(a).match(/即铳 /g).length, 4);
   assert.match(render(a),/pz-cut-risk warn">即铳 3.0%/);
-  assert.doesNotMatch(ui.puzzleRadar(data,[a,b],b),/即铳/);
+  assert.doesNotMatch(ui.puzzleRadar(data,[a,b],b),/即铳 \d/);
   const row = {dataset:{compare:String(c.action_idx)}};
   ui.renderPuzzleAnswer = () => {};
   ui.bindPuzzleEvidence({querySelectorAll:q=>q==="[data-compare]"?[row]:[],querySelector:()=>null});
@@ -312,7 +312,7 @@ test("four leaders plus only an outside pick, radar defaults and local switching
   assert.doesNotMatch(ui.puzzleScores(data,[{...a,mjai_type:"pon"}],a,null,[]),/即铳/);
   const close = [.007,.004,.006,.002];
   close.forEach((p,i) => { data.ranked[i].p_deal_in_now = p; });
-  assert.doesNotMatch(render(a),/即铳/);
+  assert.doesNotMatch(render(a),/pz-cut-risk/);
   assert.equal(render(extra).match(/即铳 /g).length,5);
   const riskRows = (p, mjai_type = "dahai") => ui.puzzleScores(data,
     [{...a,p_deal_in_now:.01},{...b,mjai_type,p_deal_in_now:p}],a,null,[]);
@@ -532,7 +532,7 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   assert.equal(requests.length,0);
   assert.equal(box.innerHTML.match(/pz-score-row/g).length,2);
   assert.match(box.innerHTML,/防守合理[^]*pz-legend[^]*>模拟<[^]*playDeepBtn[^]*500盘[^]*pz-radar[^]*AI解析/);
-  assert.doesNotMatch(box.innerHTML,/即铳/);
+  assert.doesNotMatch(box.innerHTML,/pz-cut-risk/);
   ui.triggerDeepRollout(true);
   assert.deepEqual(requests[0][1],{puzzle_id:"live:one",n:500,other_idx:pick.action_idx});
   assert.match(box.innerHTML,/模拟中 \(0\/500\)…[^]*取消/);

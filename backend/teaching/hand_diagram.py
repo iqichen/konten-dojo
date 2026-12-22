@@ -79,7 +79,7 @@ def _pair_blocks(view, c, raw, hand, suit):
         rows.append(dict(label=TILE_CN[single] + "作雀头",
                          groups=real_groups(raw, runs + [[single]]), ghost=[ghost]))
     if len(rows) == 2:
-        return dict(kind="blocks", title="两种配雀头的办法", rows=rows)
+        return dict(kind="blocks", title="雀头选择", rows=rows)
 
 
 def _run_or_pair(view, cuts, exp):
@@ -113,7 +113,7 @@ def _run_or_pair(view, cuts, exp):
     raw.remove(bonus)
     rows = [dict(label="成顺", cut=spare, groups=groups, note="留宝牌"),
             dict(label="留对", cut=bonus, groups=real_groups(raw, split), note="有雀头")]
-    return dict(kind="shape", title="顺子和对子怎么取舍", rows=rows[::-1] if i else rows)
+    return dict(kind="shape", title="顺子与对子的取舍", rows=rows[::-1] if i else rows)
 
 
 def _shapes(view, cuts, simple):
@@ -152,7 +152,7 @@ def _shapes(view, cuts, simple):
     if rows:
         if len(rows) == 1 and rows[0].get("cut") != cuts[0]:
             return None
-        title = "两手各留什么" if len(rows) == 2 else "可以保留的牌组"
+        title = "两手保留牌组" if len(rows) == 2 else "保留牌组"
         if simple:
             title = f"切{TILE_CN[cuts[0]]} · 往断幺九做"
         return dict(kind="shape", title=title, rows=rows)

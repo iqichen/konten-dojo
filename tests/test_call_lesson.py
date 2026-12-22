@@ -132,7 +132,7 @@ class CallLessonTests(unittest.TestCase):
         b = position("1m 3m 5m 8m 2p 4p 6p 2s 3s 4s P P P", "P")
         kan = call("daiminkan", "P", "P P P")
         text, rows = self.lesson(b, kan)
-        self.assertIn("过了也有役", text)
+        self.assertIn("不鸣牌仍有役", text)
         self.assertIn("岭上牌", text)
         self.assertEqual(rows[0]["held"], ["P"]*3)
         text, _ = self.lesson(b, kan, call("pon", "P", "P P"))

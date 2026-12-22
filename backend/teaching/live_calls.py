@@ -101,18 +101,18 @@ def _pass(view, kind, held, before, seen):
     hand = Counter(map(mjai_to_deaka, view["human_hand"]))
     closed = all(m["type"] == "ankan" for m in fixed)
     if not fixed and sum(n == 2 for n in hand.values()) >= 4:
-        return "过了能留住门清，还能往七对子做。"
+        return "不鸣牌能留住门清，还能往七对子做。"
     if closed:
         if (view.get("scores") or [0])[0] >= 1000 and (view.get("live_left") or 0) >= 8:
-            return "过了保留门清，还能争取立直。"
-        return "过了保住门清，自摸本身就有役。"
+            return "不鸣牌保留门清，还能争取立直。"
+        return "不鸣牌保住门清，自摸本身就有役。"
     if not before:
-        return "过了就能保住原来的听口。"
+        return "不鸣牌就能保住原来的听口。"
     for p in map(mjai_to_deaka, held):
         if hand[p] == 2:
-            return f"过了能把这对{TILE_CN[p]}留作雀头。"
+            return f"不鸣牌可将这对{TILE_CN[p]}留作雀头。"
     if kind == "pon":
-        return f"手里的{TILE_CN[mjai_to_deaka(held[0])]}已经成刻，过了也不用拆。"
+        return f"手里的{TILE_CN[mjai_to_deaka(held[0])]}已经成刻，不鸣牌也不用拆。"
     a, b = map(mjai_to_deaka, held)
     block = TILE_CN[a][0] + TILE_CN[b]
     ranks = [int(a[0])-1, int(b[0])+1] if int(b[0]) == int(a[0])+1 else [int(a[0])+1]
@@ -120,11 +120,11 @@ def _pass(view, kind, held, before, seen):
     live = [p for p in outs if seen[TILE_NAMES_37.index(p)] < 4]
     if not live:
         if len(outs) == 1:
-            return f"过了，{block}要等的{TILE_CN[outs[0]]}就见尽了。"
-        return f"过了，{block}两头的牌就都见尽了。"
+            return f"不鸣牌的话，{block}要等的{TILE_CN[outs[0]]}就见尽了。"
+        return f"不鸣牌的话，{block}两头的牌就都见尽了。"
     if len(live) == 2:
-        return f"过了还能保留{block}的两面。"
-    return f"过了，{block}这搭还能等{TILE_CN[live[0]]}。"
+        return f"不鸣牌还能保留{block}的两面。"
+    return f"不鸣牌的话，{block}这搭还能等{TILE_CN[live[0]]}。"
 
 
 def _run_goal(melds, group, rest, best):
@@ -158,7 +158,7 @@ def _action_line(view, kind, pai, group, before, branch, seen):
     values = _values(view)
     if pai in values:
         if view["human_hand"].count(pai) >= 3:
-            return f"手里的{TILE_CN[pai]}已经成刻，过了也有役。"
+            return f"手里已有{TILE_CN[pai]}刻子，不鸣牌仍有役。"
         return f"{action}就有役" + ("，也能快一步。" if after < before else "，但离听牌并没更近。")
     melds = view["melds"][0]
     if branch.route == "役牌":
@@ -201,11 +201,11 @@ def call_feedback(view, first, other, pick) -> tuple[str, str, str, dict | None]
             else:
                 tile = next(o["pai"] for o in options if o["mjai_type"] == "daiminkan")
                 if tile in _values(view):
-                    detail = f"{TILE_CN[tile]}已成刻，过了也有役。"
+                    detail = f"{TILE_CN[tile]}已成刻，不鸣牌仍有役。"
                 elif all(m["type"] == "ankan" for m in view["melds"][0]):
-                    detail = "过了能保住门清，开杠就不能立直。"
+                    detail = "不鸣牌能保住门清，开杠就不能立直。"
                 else:
-                    detail = "过了也保得住这组刻子，不用额外翻宝牌。"
+                    detail = "不鸣牌也能保住这组刻子，不用额外翻宝牌。"
                 if choices[picked][0] == "none":
                     main, detail = detail, main
             return "鸣牌取舍", main, detail, diagram

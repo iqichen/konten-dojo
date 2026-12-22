@@ -66,7 +66,7 @@ class ListeningTipTests(unittest.TestCase):
         b["discards"][2] = [{"pai": "P"}] * 2
         why, _ = self.tip(b, "N", "N", ar=True)
         self.assertNotIn("白", why)
-        self.assertIn("没役", why)
+        self.assertIn("无役", why)
 
     def test_same_discard_with_and_without_pinfu(self):
         yes = self.tip(closed(), "6s", "6s", ur=True)
@@ -74,16 +74,16 @@ class ListeningTipTests(unittest.TestCase):
         self.assertIn("二五索", yes[0])
         self.assertIn("默听就能荣和", yes[0])
         no = self.tip(closed("3s 4s 6s E E"), "6s", "6s", ar=True)
-        self.assertIn("没役", no[0])
+        self.assertIn("无役", no[0])
         self.assertIn("立直", no[1])
 
     def test_comparing_yaku_and_exhausted_waits(self):
         b = closed()
         why, action = self.tip(b, "6s", "3s")
-        self.assertIn("没役", why)
+        self.assertIn("无役", why)
         self.assertIn("听二五索", action)
         why, action = self.tip(b, "6s", "3s", ar=True)
-        self.assertIn("没役", why)
+        self.assertIn("无役", why)
         self.assertIn("立直", action)
         b["discards"][1] = [{"pai": "5s"}] * 3 + [{"pai": "5sr"}]
         why, action = self.tip(b, "3s", "6s")

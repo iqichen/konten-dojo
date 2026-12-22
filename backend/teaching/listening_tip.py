@@ -107,7 +107,7 @@ def listening_tip(board, c, exp, ai_reach, user_reach) -> tuple[str, str] | None
 
     def dama(s):
         if not good[s]:
-            return "默听荣和通常没役"
+            return "默听时通常无役"
         if missing[s]:
             return f"默听通常只有{_names(good[s])}能荣和"
         return "默听就有役"

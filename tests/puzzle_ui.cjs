@@ -107,7 +107,7 @@ async function run(browser) {
   assert.equal(await bar.locator(".pz-hand-diagram").count(), 0);
   assert.match(await bar.innerText(), /三索能防上家/);
   assert.equal(await bar.locator(".pz-ai-kicker").innerText(),"AI解析");
-  assert.doesNotMatch(await bar.locator(".pz-diff-bar-txt").innerText(), /即时放铳风险/);
+  assert.doesNotMatch(await bar.locator(".pz-diff-bar-txt").innerText(), /预计即铳率/);
   await checkWidth();
 
   await page.evaluate(data => applyImportedJson(data,"puzzle"), require("./fixtures/scores/exhausted-wait.json"));
@@ -159,7 +159,7 @@ async function run(browser) {
   reach.satori_options[0] = {...reach.satori_options[0], action_idx:120, label: "立直·切 三索", mjai_type:"reach", pai:"3s"};
   await restore(reach);
   assert.match(await bar.locator(".pz-choice").first().innerText(), /立直/);
-  assert.match(await bar.innerText(), /默听.*没役/);
+  assert.match(await bar.innerText(), /默听.*无役/);
   await checkWidth();
   console.log("PASS riichi vs dama");
 

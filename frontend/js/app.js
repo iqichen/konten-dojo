@@ -869,10 +869,10 @@ async function loadMajsoulPlayTurn(jobId, itemIndex, wallMode = "original") {
     switchTab("play");
     renderMajsoulPlayBar();
     await afterStateUpdate();
-    showToast(`已接管 ${msPlayContext.label || ""} 第${msPlayContext.turn || "?"}巡（${wallMode === "random" ? "新牌山" : "原牌山"}）`);
+    showToast(`已转入全局：${msPlayContext.label || ""} 第${msPlayContext.turn || "?"}巡（${wallMode === "random" ? "新牌山" : "原牌山"}）`);
   } catch (e) {
     console.error(e);
-    showToast("接管失败：" + (e.message || e));
+    showToast("转全局失败：" + (e.message || e));
   }
 }
 

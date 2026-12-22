@@ -106,7 +106,7 @@
           <option value="puzzle">何切</option>
           <option value="play">全局</option>
         </select>
-        <input id="plUrlInput" class="pl-url-input tb-url" type="text" placeholder="粘贴天凤 / 雀魂牌谱链接" title="粘贴天凤 / 雀魂链接（雀魂需在浏览器登录一次，关闭无痕模式）" onkeydown="if(event.key==='Enter') importPaipuFromUrl()" />
+        <input id="plUrlInput" class="pl-url-input tb-url" type="text" placeholder="粘贴天凤 / 雀魂牌谱链接" title="粘贴天凤或雀魂牌谱链接（雀魂需登录并启用「雀魂助手」）" onkeydown="if(event.key==='Enter') importPaipuFromUrl()" />
         <button id="plUrlBtn" class="pl-url-btn tb-btn" onclick="importPaipuFromUrl()">复盘</button>
       </div>
 
@@ -142,7 +142,7 @@
             <button class="fab-ghost" id="prevPzBtn" onclick="prevPuzzle()" disabled title="回到上一题">上一题</button>
             <button class="fab-ghost" onclick="saveCurrentToLibrary()" title="保存本题到本地牌谱">保存牌谱</button>
             <button class="fab-ghost" id="takeOverPzBtn" onclick="takeOverPuzzleInPlay()" title="从当前局面进入全局">转全局</button>
-            <button class="fab-ghost" id="pzRevealBtn" onclick="togglePuzzleHiddenHands()" title="查看三家暗牌与放铳标记">查看暗牌</button>
+            <button class="fab-ghost" id="pzRevealBtn" onclick="togglePuzzleHiddenHands()" title="显示三家暗牌与放铳标记">查看暗牌</button>
             <button class="primary fab-primary" id="genPuzzleBtn" onclick="loadPuzzle()">下一题 →</button>
         </div>
       </div>
@@ -157,7 +157,7 @@
         <button class="fab-ghost" onclick="startNewGame()" title="开始新对局">开新局</button>
         <button class="fab-ghost" onclick="saveCurrentToLibrary()" title="保存当前局面到本地牌谱">保存牌谱</button>
         <button class="fab-ghost" onclick="convertPlayToPuzzle()" title="以当前局面生成何切">转何切</button>
-        <button class="fab-ghost" id="playRevealBtn" onclick="togglePlayHiddenHands()" title="查看三家暗牌与放铳标记">查看暗牌</button>
+        <button class="fab-ghost" id="playRevealBtn" onclick="togglePlayHiddenHands()" title="显示三家暗牌与放铳标记">查看暗牌</button>
         <button class="primary fab-primary" id="undoPlayBtn" onclick="undoPlayMove()" disabled title="回到本局上一步">悔棋</button>
       </div>
     </div>

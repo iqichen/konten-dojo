@@ -65,7 +65,7 @@ class LiveRiichiTests(unittest.TestCase):
         self.assertIn("立直可补役", quiet)
         self.assertIn("立直可补役", declared)
         for line in (quiet, declared):
-            self.assertIn("默听荣和通常没役", line)
+            self.assertIn("默听时通常无役", line)
             self.assertNotIn("点", line)
 
     def test_partial_yaku_and_exhausted_dragon(self):
@@ -78,7 +78,7 @@ class LiveRiichiTests(unittest.TestCase):
             self.assertIn("一索也能荣和", line)
         b["discards"][2] = [{"pai": "P"}] * 2
         for line in self.both(b, "N"):
-            self.assertIn("默听荣和通常没役", line)
+            self.assertIn("默听时通常无役", line)
             self.assertNotIn("白", line)
 
     def test_furiten_overrides_points_and_yaku(self):

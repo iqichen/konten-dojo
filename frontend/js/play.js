@@ -347,7 +347,7 @@ function render() {
       }
       body += `</table>`;
     } else {
-      body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>场均操作分</th><th>整场运气分</th></tr>`;
+      body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>操作分</th><th>运气分</th></tr>`;
       for (const row of go.standings) {
         const hl = row.seat === 0 ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
         body += `<tr style="${hl}"><td>第 ${row.rank} 位</td><td>${row.name}</td><td>${row.score}</td><td><b>${row.avg_play ?? "—"}</b></td><td>${luckCellHtml(row.avg_luck, row.overall_luck_tag, row.luck_summary)}</td></tr>`;
@@ -371,7 +371,7 @@ function render() {
       const badN = povRec.bad_moves ?? 0;
       body += `<div class="win-box" style="font-size:12px;border-color:rgba(74,222,128,0.35);">
         <b style="color:#4ade80;">四家复盘已保存至牌谱：</b>
-        本场共 <b>${povRec.decisions ?? 0}</b> 手有效决策，一致率 <b>${povRec.match_rate ?? 0}%</b>，恶手 <b style="color:${badN > 0 ? "#fca5a5" : "#4ade80"};">${badN}</b> 手。
+        本场共 <b>${povRec.decisions ?? 0}</b> 手有效决策，妙手率 <b>${povRec.match_rate ?? 0}%</b>，恶手 <b style="color:${badN > 0 ? "#fca5a5" : "#4ade80"};">${badN}</b> 手。
       </div>`;
     }
 
@@ -382,7 +382,7 @@ function render() {
     if (archivedId) {
       footerBtns += `<button class="dock-ghost-btn" style="padding:8px 16px;font-size:13px;" onclick="openPlayReviewInPaipu('${archivedId}')">在牌谱中查看详情</button>`;
     }
-    footerBtns += `<button class="primary" style="padding:8px 20px;font-size:14px;" onclick="startNewGame()">再来一盘</button>`;
+    footerBtns += `<button class="primary" style="padding:8px 20px;font-size:14px;" onclick="startNewGame()">再战一场</button>`;
     body += `<div class="modal-footer">${footerBtns}</div>`;
     modalEl.innerHTML = body;
     modalBg.classList.add("show");
