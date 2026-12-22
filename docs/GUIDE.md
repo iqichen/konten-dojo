@@ -86,7 +86,7 @@ py -3.12 -m venv .venv
 
 > **小贴士**：
 > - 以后每次玩直接双击 **`启动魂天道场.bat`** 就行，启动时会自动检查更新（断网跳过），使用时保持黑框窗口开着，用完按 `Ctrl + C` 或关掉黑框即可。
-> - **老版本 `v4.0.x` 用户**：直接双击原有 `启动魂天道场.bat` 即可自动拉取新版、自动下载 Satori 2.0 权重并自动迁移原有 `replays/` 牌谱至 `data/replays/`，无需重装；若因无 `.git`（压缩包安装）或旧镜像失效导致无法更新，打开 [**官网下载页**](https://iqichen.github.io/konten-dojo/) 点击「**4.1前老版本更新**」直接下载 `修复更新.bat`，放入 `konten-dojo` 根目录双击即可一键修复升级；油猴 `v3.2.2` 老用户也会由 Tampermonkey 自动原地升级至 `v4.0`。
+> - **老版本 `v4.0.x` 用户**：直接双击原有 `启动魂天道场.bat` 即可自动拉取新版、自动下载 Satori 2.0 权重并自动迁移原有 `replays/` 牌谱至 `data/replays/`，无需重装；如遇更新失败或文件缺失，双击根目录 `更新失败修复.bat` 即可一键修复升级；油猴 `v3.2.2` 老用户也会由 Tampermonkey 自动原地升级至 `v4.0`。
 > - 首次上手推荐在「何切」顶部选择 **银之间**，系统会附带思考提示和术语解释。
 > - 可选环境变量（在启动前于 PowerShell 设置）：`SATORI_DEVICE`（`cpu`/`cuda`）、`SATORI_CPU_THREADS`、`SATORI_ENCODE_WORKERS`、`SATORI_NO_CUDAGRAPH=1`。
 

@@ -106,7 +106,7 @@ class MigrationTests(unittest.TestCase):
 
     def test_bat_launcher_uses_crlf(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("启动魂天道场.bat", "修复更新.bat"):
+        for name in ("启动魂天道场.bat", "更新失败修复.bat"):
             raw = (root / name).read_bytes()
             self.assertIn(b"\r\n", raw, name)
             self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), name)
