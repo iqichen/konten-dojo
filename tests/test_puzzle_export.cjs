@@ -180,21 +180,21 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.3.3 and userscript 4.0 share the Satori model", () => {
+test("dojo 4.4 and userscript 4.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.3.3 · " + MODEL));
+  assert.ok(page.includes("魂天道场 v4.4 · " + MODEL));
   assert.match(plugin, /@version\s+4\.0\s*$/m);
   assert.ok(plugin.includes("const VERSION = '4.0'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.3.3"));
+  assert.ok(assets.includes("js/table.js?v=4.4"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.3.3", file);
+    assert.equal(query, "v=4.4", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -366,12 +366,18 @@ test("public results stay paired with the answer when the radar changes", async 
   pz._compareIdx = c.action_idx;
   pz.n_rollouts = 80;
   pz.analysis = {7:{win_rate:31,deal_in_rate:9,robust_ev:300},28:{win_rate:21,deal_in_rate:13,robust_ev:-80}};
-  assert.doesNotMatch(ui.publicEvidence(pz,a),/你选|21%/);
-  assert.doesNotMatch(ui.publicEvidence(pz,{...b,q:a.q-.05}),/你选|21%/);
+  const bestVsSecond = ui.publicEvidence(pz,a);
+  assert.match(bestVsSecond,/首选[^]*次选[^]*切南[^]*80盘[^]*31%[^]*21%[^]*9%[^]*13%[^]*局均收支[^]*\+300[^]* vs [^]*-80/);
+  assert.equal(bestVsSecond.match(/pz-public-track/g).length,4);
+  const tiedPick = ui.publicEvidence(pz,{...b,q:a.q-.05});
+  assert.match(tiedPick,/首选[^]*你选[^]*21%/);
+  assert.equal(tiedPick.match(/pz-public-track/g).length,4);
   const paired = ui.publicEvidence(pz,b);
   assert.match(paired,/首选[^]*你选[^]*切南[^]*80盘[^]*31%[^]*21%[^]*9%[^]*13%[^]*局均收支[^]*\+300[^]* vs [^]*-80/);
   assert.equal(paired.match(/pz-public-track/g).length,4);
-  assert.equal(ui.publicEvidence(pz,a).match(/pz-public-track/g).length,2);
+  const liveOk = ui.publicEvidence({...pz,live:true},a);
+  assert.doesNotMatch(liveOk,/你选|次选|21%/);
+  assert.equal(liveOk.match(/pz-public-track/g).length,2);
   assert.doesNotMatch(paired,/<table/);
   Object.assign(pz,{analysis_status:"computing",analysis_total:500,analysis_completed:120});
   assert.match(ui.publicEvidence(pz,b),/模拟中 \(120\/500\)…[^]*取消/);
@@ -788,7 +794,7 @@ test("review URL opens a saved replay on the requested seat", async () => {
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const ok = data => ({ok:true,json:async()=>data});
 
-for (const [choice, other] of [["A", undefined], ["D", 28], ["tie", undefined], ["free", 0]]) {
+for (const [choice, other] of [["A", 28], ["D", 28], ["tie", 28], ["free", 0]]) {
   test("public pre-run, submitted action and 500 targets: " + choice, async () => {
     const {ui,run} = session();
     run("renderPuzzleAnswer=recordPuzzleAnswer=()=>{}");

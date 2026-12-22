@@ -167,7 +167,9 @@ function stopRollout() {
 
 function pickedAlternative() {
   const pick = getPickedOptionObj();
-  return puzzleGrade(pick) === "ok" ? undefined : pick?.action_idx;
+  const first = pzData?.ranked?.[0];
+  if (!pick || pick.action_idx === first?.action_idx) return pzData?.ranked?.[1]?.action_idx;
+  return pick.action_idx;
 }
 
 function startRollout(n = 80) {

@@ -97,12 +97,15 @@ function rolloutStatus(target) {
 function publicEvidence(target, pick, radar = "", other) {
   if (!target.puzzle_id && !radar) return "";
   const first = target.ranked[0];
-  const moves = gradeQ(first.q, pick.q).grade === "ok" ? [first] : [first, pick];
+  const second = target.live
+    ? (gradeQ(first.q, pick.q).grade === "ok" ? null : pick)
+    : (pick && pick.action_idx !== first.action_idx ? pick : target.ranked[1] || null);
+  const moves = second ? [first, second] : [first];
   const legend = radar ? [first, other] : moves;
   const key = legend.map(o => `<span>${evidenceText(puzzleActionName(o))}</span>`).join("");
-  // The simulation follows the submitted pick even when the radar selection changes.
+  // The simulation follows the submitted pick (or 2nd choice when picking best) even when the radar changes.
   const scope = radar && moves[1]?.action_idx !== other.action_idx
-    ? (moves[1] ? `仅对比${evidenceText(puzzleActionName(first))}与${evidenceText(puzzleActionName(pick))}` : "仅模拟首选") : "";
+    ? (moves[1] ? `仅对比${evidenceText(puzzleActionName(first))}与${evidenceText(puzzleActionName(moves[1]))}` : "仅模拟首选") : "";
   const rows = moves.map(o => target.analysis?.[o.action_idx]);
   const ready = rows.every(Boolean) && target.analysis_status !== "computing";
   const n = ready ? target.n_rollouts : target.analysis_total;
@@ -112,7 +115,7 @@ function publicEvidence(target, pick, radar = "", other) {
   const button = done ? "" : `<button type="button" class="pz-deep-btn${running ? " running" : ""}"
     id="${target.live ? "playDeepBtn" : "pzDeepBtn"}" onclick="triggerDeepRollout(${!!target.live})"
     >${running ? "取消" : "500盘"}</button>`;
-  const labels = moves.map((o,i) => (i ? "你选 " : "首选 ") + evidenceText(puzzleActionName(o)));
+  const labels = moves.map((o,i) => (i ? (o.action_idx === pick?.action_idx ? "你选 " : "次选 ") : "首选 ") + evidenceText(puzzleActionName(o)));
   const values = (format, separator) => rows.map((row,i) =>
     `<span title="${labels[i]}">${format(row)}</span>`).join(separator);
   const metric = (name, key, ceiling) => {
