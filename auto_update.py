@@ -16,8 +16,12 @@ _STAMP_PATH = ROOT / ".git" / ".last_auto_update"
 _CHECK_INTERVAL_SEC = 600  # Skip remote check if already checked within 10 minutes
 
 RELEASE_TAG = "satori-2.0"
+REPO_DIRECT_URL = "https://github.com/iqichen/konten-dojo.git"
+MIRROR_PREFIX = "https://gh-proxy.com/"
+LEGACY_MIRROR_HOSTS = ("ghfast.top",)
+PIP_MIRROR_URL = "https://pypi.tuna.tsinghua.edu.cn/simple"
 RELEASE_BASE = f"https://github.com/iqichen/konten-dojo/releases/download/{RELEASE_TAG}"
-RELEASE_MIRROR = f"https://gh-proxy.com/{RELEASE_BASE}"
+RELEASE_MIRROR = f"{MIRROR_PREFIX}{RELEASE_BASE}"
 REQUIRED_MODEL_FILES = ("model.pt", "manifest.json", "config.json")
 
 
@@ -116,21 +120,57 @@ def ensure_satori_weights(
                 print(f"[模型] {source} 下载失败 ({exc})，尝试下一源...", flush=True)
         if not downloaded:
             print(f"[模型] 自动下载 {name} 失败：{last_err}", flush=True)
-            print(f"[模型] 请手动下载并放入 {model_dir}：{RELEASE_BASE}/{name}", flush=True)
+            print(
+                f'[模型] 请手动运行：New-Item -ItemType Directory -Force "{model_dir}" | Out-Null; '
+                f'Invoke-WebRequest -Uri "{RELEASE_MIRROR}/{name}" -OutFile "{target}"',
+                flush=True,
+            )
+            print(f"[模型] 原站直链：{RELEASE_BASE}/{name}", flush=True)
             return False
 
     print("[模型] Satori 2.0 权重就绪。", flush=True)
     return True
 
 
-def check_git_update() -> None:
+def _migrate_legacy_origin() -> str:
+    """Replace known dead mirror hosts in origin URL and return the current URL."""
+    origin = _run(["git", "remote", "get-url", "origin"], timeout=2).stdout.strip()
+    if origin and any(host in origin for host in LEGACY_MIRROR_HOSTS):
+        new_origin = origin
+        for host in LEGACY_MIRROR_HOSTS:
+            new_origin = new_origin.replace(f"https://{host}/", MIRROR_PREFIX).replace(f"http://{host}/", MIRROR_PREFIX)
+        if new_origin != origin:
+            res = _run(["git", "remote", "set-url", "origin", new_origin], timeout=2)
+            if res.returncode == 0:
+                print(f"[更新] 检测到已失效镜像，已自动将 origin 切换为 {new_origin}", flush=True)
+                return new_origin
+    return origin
+
+
+def _sync_requirements(req: pathlib.Path) -> None:
+    print("[更新] 检测到依赖变化，正在同步 requirements.txt ...", flush=True)
+    res = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-r", str(req), "-i", PIP_MIRROR_URL, "-q"],
+        timeout=120,
+        cwd=str(ROOT),
+    )
+    if res.returncode != 0:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-r", str(req), "-q"],
+            timeout=120,
+            cwd=str(ROOT),
+        )
+
+
+def check_git_update() -> bool:
+    """Check and fast-forward pull from origin. Returns True when code updated."""
     if not (ROOT / ".git").exists():
-        return
+        return False
     try:
         if _STAMP_PATH.exists():
             last_ts = float(_STAMP_PATH.read_text(encoding="utf-8").strip() or "0")
             if (time.time() - last_ts) < _CHECK_INTERVAL_SEC:
-                return
+                return False
     except Exception:
         pass
 
@@ -140,38 +180,59 @@ def check_git_update() -> None:
         if dirty:
             print("[更新] 本地有未提交修改，跳过自动更新", flush=True)
             _touch_stamp()
-            return
+            return False
 
+        origin = _migrate_legacy_origin()
         req = ROOT / "requirements.txt"
         h0 = hashlib.md5(req.read_bytes()).hexdigest() if req.exists() else ""
         old = _run(["git", "rev-parse", "--short", "HEAD"], timeout=2).stdout.strip()
 
-        r = _run(["git", "pull", "--ff-only"], timeout=5)
-        _touch_stamp()
+        r = _run(["git", "pull", "--ff-only"], timeout=15)
         if r.returncode != 0:
-            print("[更新] 跳过自动更新（网络超时或分支偏离）", flush=True)
-            return
+            branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], timeout=2).stdout.strip()
+            alt_url = ""
+            if origin.startswith(MIRROR_PREFIX):
+                alt_url = origin[len(MIRROR_PREFIX):]
+            elif origin == REPO_DIRECT_URL:
+                alt_url = f"{MIRROR_PREFIX}{REPO_DIRECT_URL}"
+            if alt_url and branch and branch != "HEAD":
+                label = "GitHub 原站" if not alt_url.startswith(MIRROR_PREFIX) else "国内镜像"
+                print(f"[更新] 默认源拉取失败，尝试通过 {label} 更新...", flush=True)
+                r = _run(["git", "pull", "--ff-only", alt_url, branch], timeout=20)
+        if r.returncode != 0:
+            print("[更新] 跳过自动更新（网络超时或分支偏离，下次启动将自动重试）", flush=True)
+            return False
 
+        _touch_stamp()
         new = _run(["git", "rev-parse", "--short", "HEAD"], timeout=2).stdout.strip()
         h1 = hashlib.md5(req.read_bytes()).hexdigest() if req.exists() else ""
         if new and new != old:
             print(f"[更新] 已自动更新至最新版本 ({old} -> {new})", flush=True)
             if h1 != h0:
-                print("[更新] 检测到依赖变化，正在同步 requirements.txt ...", flush=True)
-                subprocess.run(
-                    [sys.executable, "-m", "pip", "install", "-r", str(req), "-q"],
-                    timeout=120,
-                    cwd=str(ROOT),
-                )
-        else:
-            print("[更新] 当前已是最新版本", flush=True)
+                _sync_requirements(req)
+            return True
+        print("[更新] 当前已是最新版本", flush=True)
+        return False
     except Exception:
-        _touch_stamp()
-        print("[更新] 跳过自动更新（超时或环境不支持）", flush=True)
+        print("[更新] 跳过自动更新（超时或环境不支持，下次启动将自动重试）", flush=True)
+        return False
 
 
-def main():
-    check_git_update()
+def main(argv: list[str] | None = None):
+    args = sys.argv[1:] if argv is None else argv
+    if "--weights-only" in args:
+        ensure_satori_weights()
+        return
+    updated = check_git_update()
+    if updated:
+        # Re-exec so newly pulled mirror URLs / hashes take effect immediately.
+        res = subprocess.run(
+            [sys.executable, str(ROOT / "auto_update.py"), "--weights-only"],
+            cwd=str(ROOT),
+        )
+        if res.returncode != 0:
+            ensure_satori_weights()
+        return
     ensure_satori_weights()
 
 

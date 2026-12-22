@@ -108,3 +108,46 @@ class MigrationTests(unittest.TestCase):
         raw = (Path(__file__).resolve().parent.parent / "启动魂天道场.bat").read_bytes()
         self.assertIn(b"\r\n", raw)
         self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
+
+    def test_migrate_legacy_origin_replaces_dead_mirror(self):
+        calls = []
+
+        def fake_run(args, timeout=3):
+            calls.append(args)
+            out = "https://ghfast.top/https://github.com/iqichen/konten-dojo.git\n" if "get-url" in args else ""
+            return mock.Mock(returncode=0, stdout=out, stderr="")
+
+        with mock.patch.object(auto_update, "_run", side_effect=fake_run):
+            updated_url = auto_update._migrate_legacy_origin()
+        self.assertEqual(updated_url, "https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git")
+        self.assertIn(["git", "remote", "set-url", "origin", updated_url], calls)
+
+    def test_failed_pull_does_not_touch_stamp_and_update_reexecs_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stamp = Path(tmp) / ".last_auto_update"
+            responses = {
+                ("git", "status", "--porcelain", "-uno"): mock.Mock(returncode=0, stdout=""),
+                ("git", "remote", "get-url", "origin"): mock.Mock(returncode=0, stdout=auto_update.REPO_DIRECT_URL),
+                ("git", "rev-parse", "--short", "HEAD"): mock.Mock(returncode=0, stdout="aaa111"),
+                ("git", "pull", "--ff-only"): mock.Mock(returncode=1, stdout=""),
+                ("git", "rev-parse", "--abbrev-ref", "HEAD"): mock.Mock(returncode=0, stdout="main"),
+            }
+
+            def fake_run(args, timeout=3):
+                t = tuple(args)
+                if t in responses:
+                    return responses[t]
+                return mock.Mock(returncode=1, stdout="")
+
+            with mock.patch.object(auto_update, "_STAMP_PATH", stamp), \
+                 mock.patch.object(auto_update, "_run", side_effect=fake_run):
+                self.assertFalse(auto_update.check_git_update())
+            self.assertFalse(stamp.exists())
+
+        with mock.patch.object(auto_update, "check_git_update", return_value=True), \
+             mock.patch.object(auto_update.subprocess, "run", return_value=mock.Mock(returncode=0)) as sp_run, \
+             mock.patch.object(auto_update, "ensure_satori_weights") as ensure_w:
+            auto_update.main([])
+            sp_run.assert_called_once()
+            self.assertIn("--weights-only", sp_run.call_args.args[0])
+            ensure_w.assert_not_called()
