@@ -103,3 +103,49 @@ for (const pick of ranked) {
   assert.match(html, /80盘<.*500盘</s);
   assert.doesNotMatch(context.publicEvidence({...target, analysis_status:"computing"}, pick), /80盘</);
 }
+
+const firstMove = {action_idx:1,label:"切南"}, pickMove = {action_idx:2,label:"切北"};
+const stats = {wins:132,deal_ins:39,win_rate:26.4,deal_in_rate:7.8,robust_ev:380,
+  robust_win_pts:5400,avg_deal_in_pts:5800,instant_deal_in_rate:1,tenpai_rate:54.2,
+  tsumo_loss_rate:23,other_ron_rate:24.8,draw_rate:18,draw_tenpai_rate:52,
+  riichi_rate:18,call_rate:31,rank_up_rate:10,rank_down_rate:11,
+  route_yaku:[{name:"平和",pct:56}],top_yaku:[{name:"立直",pct:50}]};
+const alt = {...stats,route_yaku:[],wins:9,paired_baseline_better_pct:31,paired_tie_pct:48,
+  paired_selected_better_pct:21,comparison:{status:"baseline_higher",delta:-260,half_width:110,detail:'a"b'}};
+const puzzle = {puzzle_id:"routes",ranked:[firstMove,pickMove],n_rollouts:500,analysis:{1:stats,2:alt}};
+const render = () => context.publicEvidence(puzzle,pickMove);
+const htmlRoutes = render();
+assert.equal(htmlRoutes.match(/局均收支/g).length,1);
+assert.equal(htmlRoutes.match(/class="pz-outcomes"/g).length,2);
+assert.equal(htmlRoutes.match(/style="flex:/g).length,10);
+for (const part of ["26.4%","首选 +260 (±110)","a&quot;b","胜31/平48/负21%","流局听牌率","顺位下降",
+  '<span class="pz-yaku-chip cj">平和 <b>56%</b></span>',
+  '<span class="pz-yaku-chip ca">立直 <b>50%</b></span>',
+  '均 <span class="j">+5400</span>/<span class="a">样本少</span>',
+  'title="即铳 1%/1% · 均损 -5800/-5800">即铳 <span class="j">1%</span>/<span class="a">1%</span>',
+  '被自摸 <span class="j">23%</span>/<span class="a">23%</span>',
+  '顺位上升 <b><span class="j">10%</span> / <span class="a">10%</span></b>'
+]) assert.ok(htmlRoutes.includes(part),part);
+assert.equal(htmlRoutes.match(/class="pz-public-metric/g).length,4);
+assert.match(htmlRoutes,/<div>和牌率<\/div><strong title="首选 切南 26\.4% \/ 你选 切北 26\.4%">/);
+assert.match(css,/\.pz-public-box\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+assert.match(css,/\.dock-body,\s*\.dock-body :is\([^)]*#playCoach\)\s*\{[^}]*scrollbar-width:\s*none/);
+const drawer = {};
+context.toggleRolloutDrawer({getAttribute:()=>"false",setAttribute(){},dataset:{key:'[false,"routes"]'},
+  closest:()=>({querySelector:()=>drawer})});
+assert.equal(drawer.hidden,false);
+assert.match(render(),/aria-expanded="true"/);
+puzzle.n_rollouts = 80;
+alt.deal_ins = 9;
+alt.comparison.status = "close";
+assert.match(render(),/>误差内 \(±110\)<\/small>[^]*26%/);
+assert.doesNotMatch(render(),/胜31|-5800/);
+alt.comparison.status = "selected_higher";
+assert.match(render(),/你选 \+260/);
+puzzle.analysis_status = "computing";
+assert.doesNotMatch(render(),/结局与路线/);
+
+const singleResult = context.publicEvidence({...puzzle,live:true,summary_label:"本局末次决策",
+  analysis_status:"ready",analysis:{1:stats}},firstMove);
+assert.equal(singleResult.match(/class="pz-outcomes"/g).length,1);
+assert.doesNotMatch(singleResult,/胜31|切北| vs /);

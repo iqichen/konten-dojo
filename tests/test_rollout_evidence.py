@@ -94,6 +94,65 @@ class RolloutEvidenceTests(unittest.TestCase):
             self.assertEqual(r["status"], "unavailable")
             self.assertIsNone(r["delta"])
 
+    def test_paired_percentages(self):
+        from backend.analysis.intent_analyzer import paired_summary
+        keys = ["paired_baseline_better_pct", "paired_tie_pct", "paired_selected_better_pct"]
+        for diffs, expected in [([], [None]*3), ([-1, -1, 0, 1], [50, 25, 25]),
+                                ([1], [0, 0, 100]), ([-1, 0, 1], [34, 33, 33])]:
+            row = paired_summary(diffs)
+            self.assertEqual([row[k] for k in keys], expected)
+
+    def test_routes_and_partition(self):
+        from collections import Counter
+        from backend.analysis.intent_analyzer import _summarize_rollout_stats, _copy_raw_stats
+        st = dict(n=7, wins=1, deal_ins=2, truncated=1, calls=0, riichis=1,
+                  win_pts_list=[3900], yaku_cnt=Counter({14: 1}), tenpai_yaku=Counter({2: 2, 14: 1}),
+                  counts=Counter(loss=11600, instant=1, tsumo=1, other=1, tenpai_only=2,
+                                 draw_ready=1, up=1, down=2),
+                  outcomes={}, replies={}, world_winsor_deltas=dict.fromkeys(range(7), 0))
+        seed = _copy_raw_stats(st)
+        seed["counts"]["instant"] += 1
+        seed["tenpai_yaku"][2] += 1
+        row = _summarize_rollout_stats([dict(action_idx=0)], {0: st}, {}, False)[0]
+        self.assertEqual((row["wins"], row["deal_ins"], row["avg_deal_in_pts"]), (1, 2, 5800))
+        self.assertEqual(row["top_yaku"], [dict(name="平和", pct=100)])
+        self.assertEqual(row["route_yaku_n"], 3)
+        self.assertEqual(row["route_yaku"], [dict(name="平和", pct=67), dict(name="立直", pct=67)])
+        self.assertAlmostEqual(sum(row[k + "_rate"] for k in
+            ("win", "deal_in", "tsumo_loss", "other_ron", "draw")), 100)
+        for key, value in dict(instant_deal_in=14.3, later_deal_in=14.3, tenpai=42.9,
+                               draw_tenpai=50, rank_up=14.3, rank_down=28.6).items():
+            self.assertEqual(row[key + "_rate"], value)
+        st.update(n=1, deal_ins=0, counts=Counter(), tenpai_yaku=Counter())
+        row = _summarize_rollout_stats([dict(action_idx=0)], {0: st}, {}, False)[0]
+        self.assertIsNone(row["avg_deal_in_pts"])
+        self.assertIsNone(row["draw_tenpai_rate"])
+
+    def test_tenpai_skips_unchanged_and_distant_discards(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from backend.analysis.intent_analyzer import _track_tenpai, riichienv
+        obs = SimpleNamespace(hand=[0, 1, 2, 3], drawn_tile=3)
+        game = dict(obs_map={0: obs}, distance=2, declared=False, env=SimpleNamespace(melds=[[]]))
+        action = SimpleNamespace(action_type=riichienv.ActionType.DISCARD, tile=3)
+        with patch.object(riichienv, "calculate_shanten", return_value=0) as shanten:
+            _track_tenpai(game, action, 0)
+            self.assertEqual(game["distance"], 2)
+            action.tile = 1
+            _track_tenpai(game, action, 0)
+            self.assertEqual(game["distance"], 1)
+            shanten.assert_not_called()
+            _track_tenpai(game, action, 0)
+            shanten.assert_called_once_with([0, 2, 3])
+            self.assertEqual(game["tenpai_hand"], ([0, 2, 3], []))
+
+    def test_tenpai_route_uses_ron_without_bonus(self):
+        from backend.analysis.intent_analyzer import _tenpai_yaku
+        # 234m 345m 456p 67s 88s
+        hand = [4, 8, 12, 9, 13, 16, 48, 52, 56, 92, 96, 100, 101]
+        self.assertTrue({2, 12, 14} <= _tenpai_yaku((hand, []), True, 1, 0))
+        self.assertEqual(_tenpai_yaku(None, True, 0, 0), {2})
+
     def test_engine_pairs_only_shared_worlds_before_rounding(self):
         from backend.analysis.intent_analyzer import _soft_winsorize, _summarize_rollout_stats
 

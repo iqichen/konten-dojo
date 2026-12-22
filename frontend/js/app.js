@@ -255,6 +255,16 @@ function _buildUnifiedBaseSnapshot(board, meta) {
   };
 }
 
+const INTENT_EXPORT_FIELDS = [
+  "model_tag", "sampling_revision", "n_rollouts", "win_rate", "deal_in_rate",
+  "robust_win_pts", "robust_ev", "paired_n", "paired_ev_diff", "paired_ev_ci95",
+  "early_stopped", "truncated", "comparison", "riichi_rate", "call_rate", "top_yaku", "wins",
+  "deal_ins", "avg_deal_in_pts", "instant_deal_in_rate", "later_deal_in_rate",
+  "tsumo_loss_rate", "other_ron_rate", "draw_rate", "tenpai_rate", "draw_tenpai_rate",
+  "rank_up_rate", "rank_down_rate", "paired_baseline_better_pct", "paired_tie_pct",
+  "paired_selected_better_pct", "route_yaku_n", "route_yaku", "is_fold", "shanten", "ukeire",
+];
+
 function buildCurrentExportPayload() {
   const now = new Date();
   const tsDisplay = `${now.getFullYear()}-${_pad2(now.getMonth()+1)}-${_pad2(now.getDate())} ${_pad2(now.getHours())}:${_pad2(now.getMinutes())}:${_pad2(now.getSeconds())}`;
@@ -311,27 +321,7 @@ function buildCurrentExportPayload() {
         is_best: puzzleGrade(item) === "ok",
       };
       if (an?.model_tag === SATORI_MODEL_TAG) {
-        o.intent = {
-          model_tag: an.model_tag,
-          sampling_revision: an.sampling_revision,
-          n_rollouts: an.n_rollouts,
-          win_rate: an.win_rate,
-          deal_in_rate: an.deal_in_rate,
-          robust_win_pts: an.robust_win_pts,
-          robust_ev: an.robust_ev,
-          paired_n: an.paired_n,
-          paired_ev_diff: an.paired_ev_diff,
-          paired_ev_ci95: an.paired_ev_ci95,
-          early_stopped: an.early_stopped,
-          truncated: an.truncated,
-          comparison: an.comparison,
-          riichi_rate: an.riichi_rate,
-          call_rate: an.call_rate,
-          top_yaku: an.top_yaku,
-          is_fold: an.is_fold,
-          shanten: an.shanten,
-          ukeire: an.ukeire,
-        };
+        o.intent = Object.fromEntries(INTENT_EXPORT_FIELDS.map(key => [key, an[key]]));
       } else if (item.ukeire !== undefined) {
         o.shanten = item.shanten;
         o.ukeire = item.ukeire;

@@ -310,9 +310,68 @@ def _soft_winsorized_mean(values: List[int], is_oya: bool) -> int:
     return int(round(sum(_soft_winsorize(v, is_oya) for v in values) / len(values)))
 
 
+def _parts(counts, units):
+    """Largest remainders keep rounded shares at exactly 100%."""
+    n = sum(counts)
+    if not n:
+        return [0] * len(counts)
+    parts = [c * units // n for c in counts]
+    order = sorted(range(len(counts)), key=lambda i: counts[i] * units % n, reverse=True)
+    for i in order[:units - sum(parts)]:
+        parts[i] += 1
+    return parts
+
+
+def _track_tenpai(game, action, seat):
+    """Keep a lower bound between hand changes, stop at the first ready hand."""
+    kind = action.action_type
+    if kind == riichienv.ActionType.RIICHI:
+        game["declared"] = True
+    elif kind == riichienv.ActionType.DISCARD:
+        obs = game["obs_map"][seat]
+        distance = game["distance"]
+        if distance is not None and not game["declared"]:
+            if action.tile == obs.drawn_tile:
+                return
+            # A single tile replacement improves shanten by at most one.
+            if distance > 1:
+                game["distance"] -= 1
+                return
+        hand = list(obs.hand)
+        hand.remove(action.tile)
+        game["distance"] = 0 if game["declared"] else riichienv.calculate_shanten(hand)
+        if game["distance"] == 0:
+            game["tenpai_hand"] = (hand, list(game["env"].melds[seat]))
+    elif kind != riichienv.ActionType.PASS:
+        # Calls and kans invalidate the bound.
+        game["distance"] = None
+
+
+def _tenpai_yaku(snapshot, riichi, seat_wind, round_wind):
+    # Sample one ron wait without incidental bonuses, once per non-winning hand.
+    ids = {2} if riichi else set()
+    if snapshot:
+        hand, melds = snapshot
+        evaluator = riichienv.HandEvaluator(hand, melds)
+        wait = next(iter(evaluator.get_waits()), None)
+        if wait is not None:
+            tile = next((t for t in range(wait * 4, wait * 4 + 4) if t not in hand), None)
+            if tile is not None:
+                cond = riichienv.Conditions(tsumo=False, riichi=riichi,
+                    player_wind=seat_wind, round_wind=round_wind)
+                result = evaluator.calc(tile, conditions=cond)
+                if result.is_win:
+                    ids.update(y for y in result.yaku if y in YAKU_CN)
+    return ids
+
+
 def paired_summary(diffs):
     n = len(diffs)
-    return dict(paired_n=n,
+    loss = sum(d < 0 for d in diffs)
+    tie = sum(d == 0 for d in diffs)
+    a, t, b = _parts([loss, tie, n - loss - tie], 100) if n else (None,) * 3
+    return dict(paired_n=n, paired_baseline_better_pct=a, paired_tie_pct=t,
+                paired_selected_better_pct=b,
                 paired_ev_diff=round(mean(diffs)) if n >= 2 else None,
                 paired_ev_ci95=round(1.96 * stdev(diffs) / sqrt(n)) if n >= 2 else None)
 
@@ -335,13 +394,23 @@ def _summarize_rollout_stats(
         st = stats[aidx]
         n = st["n"]
         wins = st["wins"]
-        win_rate = round(100.0 * wins / n, 1) if n else 0.0
-        deal_in_rate = round(100.0 * st["deal_ins"] / n, 1) if n else 0.0
+        counts = st.get("counts", Counter())
+        deals = st["deal_ins"]
+        draws = n - wins - deals - counts["tsumo"] - counts["other"]
+        parts = _parts([wins, deals, counts["tsumo"], counts["other"], draws], 1000)
+        win_rate, deal_in_rate, tsumo_rate, other_rate, draw_rate = [x / 10 for x in parts]
+
+        def rate(count):
+            return round(100 * count / n, 1) if n else 0.0
+
+        route_n = wins + counts["tenpai_only"]
+        routes = Counter(st["yaku_cnt"]) + st.get("tenpai_yaku", Counter())
+        route_yaku = [{"name": YAKU_CN[y], "pct": round(100 * c / route_n)}
+                      for y, c in routes.most_common(4) if route_n and c * 10 >= route_n]
         robust_win_pts = _soft_winsorized_mean(st["win_pts_list"], is_oya)
         worlds = st["world_winsor_deltas"]
         robust_ev = int(round(sum(worlds.values()) / n)) if n else 0
-        riichi_rate = round(100.0 * st["riichis"] / n, 1) if n else 0.0
-        call_rate = round(100.0 * st["calls"] / n, 1) if n else 0.0
+        riichi_rate = rate(st["riichis"])
         diffs = [worlds[r] - baseline[r] for r in worlds.keys() & baseline.keys()] if aidx != baseline_idx else []
 
         top_yaku = []
@@ -369,12 +438,26 @@ def _summarize_rollout_stats(
             "action_idx": aidx,
             "sampling_revision": 2,
             "n_rollouts": n,
+            "wins": wins,
+            "deal_ins": deals,
+            "avg_deal_in_pts": round(counts["loss"] / deals) if deals and counts["loss"] else None,
+            "instant_deal_in_rate": rate(counts["instant"]),
+            "later_deal_in_rate": rate(deals - counts["instant"]),
+            "tsumo_loss_rate": tsumo_rate,
+            "other_ron_rate": other_rate,
+            "draw_rate": draw_rate,
+            "tenpai_rate": rate(route_n),
+            "draw_tenpai_rate": round(100 * counts["draw_ready"] / draws, 1) if draws else None,
+            "rank_up_rate": rate(counts["up"]),
+            "rank_down_rate": rate(counts["down"]),
+            "route_yaku_n": route_n,
+            "route_yaku": route_yaku,
             "win_rate": win_rate,
             "deal_in_rate": deal_in_rate,
             "robust_win_pts": robust_win_pts,
             "robust_ev": robust_ev,
             "riichi_rate": riichi_rate,
-            "call_rate": call_rate,
+            "call_rate": rate(st["calls"]),
             "top_yaku": top_yaku,
             "is_fold": is_fold,
             "truncated": st["truncated"],
@@ -414,6 +497,8 @@ def _copy_raw_stats(st):
     return dict(st, win_pts_list=list(st["win_pts_list"]),
                 world_winsor_deltas=dict(st["world_winsor_deltas"]),
                 outcomes=dict(st["outcomes"]), replies=dict(st["replies"]),
+                counts=Counter(st.get("counts", {})),
+                tenpai_yaku=Counter(st.get("tenpai_yaku", {})),
                 yaku_cnt=Counter(st["yaku_cnt"]))
 
 
@@ -462,7 +547,6 @@ def analyze_puzzle_options(
         else:
             static_info[aidx] = {}
 
-    # 2) Run N_rollouts x N_options in hardware-optimal chunks
     stats: Dict[int, dict] = {}
     for opt in ranked_options:
         aidx = opt["action_idx"]
@@ -479,6 +563,8 @@ def analyze_puzzle_options(
             "world_winsor_deltas": world_winsor_deltas,
             "riichis": 0,
             "calls": 0,
+            "counts": Counter(),
+            "tenpai_yaku": Counter(),
             "yaku_cnt": Counter(),
             "outcomes": {},
             "replies": {},
@@ -553,6 +639,10 @@ def analyze_puzzle_options(
                     "ahead": ahead,
                     "init_calls": world_init_calls,
                     "init_riichi": world_init_riichi,
+                    "seat_wind": (pov_seat - int(det_env.oya)) % 4,
+                    "tenpai_hand": None,
+                    "distance": None,
+                    "declared": world_init_riichi,
                 })
             return out_g
 
@@ -561,7 +651,7 @@ def analyze_puzzle_options(
         for g_list in model._encode_pool.map(_build_world_games, r_indices):
             games.extend(g_list)
 
-        # 3) Step all games in this chunk with the same policy that scored the options.
+        # Use the same policy that scored the options.
         for tick in range(max_ticks):
             if cancel_check is not None and cancel_check():
                 return None
@@ -645,6 +735,9 @@ def analyze_puzzle_options(
                     pre_last_tile = env.last_discard
                     pre_drawn = env.drawn_tile
 
+                if pov_act is not None and not g["tenpai_hand"]:
+                    _track_tenpai(g, pov_act, pov_seat)
+
                 g["obs_map"] = env.step(acts)
 
                 # O(1) Rust integer check for round end (avoids 20,000 full Rust->Python mjai_log copies!)
@@ -665,6 +758,8 @@ def analyze_puzzle_options(
                 pov_won = False
                 first_discard = True
                 instant = False
+                tsumo = other = False
+                counts = st["counts"]
 
                 for ev in new_evs:
                     et = ev.get("type")
@@ -710,13 +805,36 @@ def analyze_puzzle_options(
                         elif target == pov_seat and actor != pov_seat:
                             pov_dealt_in = True
                             instant |= first_discard
+                            counts["loss"] += max(0, -int(deltas[pov_seat]))
+                        elif actor == target:
+                            tsumo = True
+                        else:
+                            other = True
 
                 if pov_dealt_in:
                     st["deal_ins"] += 1
+                counts["instant"] += instant
+                counts["tsumo"] += tsumo and not pov_won
+                counts["other"] += other and not pov_won and not pov_dealt_in
+                draw = not (pov_won or pov_dealt_in or tsumo or other)
+                if not pov_won:
+                    snapshot = g["tenpai_hand"]
+                    if draw or g["distance"] is None:
+                        hand = list(env.hands[pov_seat])
+                        ready = len(hand) % 3 == 1 and (pov_riichi or riichienv.calculate_shanten(hand) == 0)
+                        if ready and not snapshot:
+                            snapshot = (hand, list(env.melds[pov_seat]))
+                        counts["draw_ready"] += draw and ready
+                    if pov_riichi or snapshot:
+                        counts["tenpai_only"] += 1
+                        st["tenpai_yaku"].update(_tenpai_yaku(
+                            snapshot, pov_riichi, g["seat_wind"], g["init_round_key"][0]))
                 st["n"] += 1
                 final = env.scores()
                 delta = int(final[pov_seat]) - g["init_score"]
                 change = g["ahead"] - sum(v > final[pov_seat] for v in final)
+                counts["up"] += change > 0
+                counts["down"] += change < 0
                 st["replies"][g["world"]] = _next_discard(new_evs, pov_seat)
                 st["outcomes"][g["world"]] = dict(win=pov_won, instant=instant,
                     later=pov_dealt_in and not instant, up=change > 0, down=change < 0)
@@ -726,7 +844,6 @@ def analyze_puzzle_options(
                 if pov_called and g["init_calls"] == 0:
                     st["calls"] += 1
 
-        # Count any rare unfinished games cleanly
         for g in games:
             if not g["done"]:
                 stats[g["opt_idx"]]["truncated"] += 1
@@ -739,7 +856,6 @@ def analyze_puzzle_options(
 
     if raw_stats_out is not None:
         raw_stats_out.update({idx: _copy_raw_stats(st) for idx, st in stats.items()})
-    # 4) Format clean outlier-resistant results per option
     return _summarize_rollout_stats(ranked_options, stats, static_info, is_oya, model_tag=model_tag)
 
 

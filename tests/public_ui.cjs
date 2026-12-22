@@ -32,8 +32,8 @@ async function run(browser) {
   assert.deepEqual(await page.evaluate(()=>Object.keys(pzData.analysis)), [String(first.action_idx)]);
   await page.keyboard.press(first.letter);
   assert.match(await box.innerText(), /80盘模拟/);
-  assert.equal(await box.locator(".pz-public-track").count(),2);
-  assert.match(await box.innerText(),/和牌率[^]*放铳率[^]*局均收支/);
+  assert.equal(await box.locator(".pz-outcomes").count(),1);
+  assert.match(await box.innerText(),/局均收支[^]*和牌率[^]*放铳率[^]*听牌率/);
   const risks = await page.evaluate(() => pzData.ranked.slice(0,4).map(o => o.p_deal_in_now));
   assert.equal(await card.locator(".pz-cut-risk").count(),
     Math.max(...risks) - Math.min(...risks) >= .02 - Number.EPSILON ? risks.length : 0);
@@ -60,17 +60,17 @@ async function run(browser) {
   await page.keyboard.press(other.letter);
   await done(80);
   assert.match(await box.innerText(), /80盘模拟/);
-  assert.equal(await box.locator(".pz-public-track").count(),4);
-  assert.match(await box.innerText(), /和牌率[^]*放铳率[^]*局均收支[^]* vs /);
+  assert.equal(await box.locator(".pz-outcomes").count(),2);
+  assert.match(await box.innerText(), /局均收支[^]* vs [^]*和牌率[^]*放铳率[^]*听牌率/);
   assert.match(await box.getAttribute("aria-label"), /你选/);
   assert.equal(await card.locator("details").count(),0);
   await deep.click();
   await done(500);
   assert.deepEqual(requests[3], {puzzle_id:next,n:500,other_idx:other.action_idx});
-  assert.match(await box.innerText(),/500盘模拟/);
+  assert.match(await box.innerText(),/500盘精算/);
   assert(await box.evaluate(el => el.scrollWidth <= el.clientWidth+1));
   await page.locator("#prevPzBtn").click();
-  assert.match(await box.innerText(), /500盘模拟/);
+  assert.match(await box.innerText(), /500盘精算/);
   assert.equal(requests.length,4);
   assert.deepEqual(errors,[]);
   console.log("PASS public 80 and 500, single and paired results, history and request targets");

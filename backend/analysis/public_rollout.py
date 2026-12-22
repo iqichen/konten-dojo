@@ -242,14 +242,22 @@ def public_rollout(events, seat, first, other, *, n=80, seed=51423, condition=Tr
 
 def _report(position, options, stats, diagnostics, deltas, seed, model):
     n = len(deltas)
-    fields = ("win_rate","deal_in_rate","robust_ev","n_rollouts","riichi_rate","call_rate")
-    counts = []
-    for i in (0,1):
-        outcomes = stats[i]["outcomes"]
+    fields = (
+        "win_rate", "deal_in_rate", "robust_ev", "n_rollouts", "riichi_rate", "call_rate",
+        "wins", "deal_ins", "avg_deal_in_pts", "instant_deal_in_rate", "later_deal_in_rate",
+        "tsumo_loss_rate", "other_ron_rate", "draw_rate", "tenpai_rate", "draw_tenpai_rate",
+        "rank_up_rate", "rank_down_rate", "route_yaku_n", "route_yaku",
+        "paired_baseline_better_pct", "paired_tie_pct", "paired_selected_better_pct",
+    )
+    sides = []
+    for i, entry in enumerate(stats):
+        outcomes = entry["outcomes"]
         if set(outcomes) != set(range(n)):
             raise ValueError("合成局面编号未对齐")
-        counts.append({k:sum(row[k] for row in outcomes.values()) for k in outcomes[0]})
-        counts[i]["continuation"] = _continuation(stats[i]["replies"], options[i], options[1-i])
+        side = {k: sum(row[k] for row in outcomes.values()) for k in outcomes[0]}
+        side["continuation"] = _continuation(entry["replies"], options[i], options[1-i])
+        side.update({k: entry[k] for k in fields if k in entry})
+        sides.append(side)
     diagnostics["blocks"] = [int(round(float(np.mean(chunk)))) for chunk in np.array_split(deltas,4)] if n>=32 else []
     diagnostics["sampling"] = "public-constraints-v2"
     diagnostics["policy_weighted"] = bool(diagnostics["sites"])
@@ -262,6 +270,6 @@ def _report(position, options, stats, diagnostics, deltas, seed, model):
         diagnostics["sampling_note"] = "未立直家的暗手从未见牌中抽取，可能低估中后巡的听牌和放铳风险。"
     return dict(version=1,seed=seed,diagnostics=diagnostics,model_tag=getattr(model,"tag",None),
                 actions=[[o["mjai_type"],o["pai"]] for o in options],
-                sides=[dict(counts[i],**{k:stats[i][k] for k in fields}) for i in (0,1)],
+                sides=sides,
                 comparison=compare_rollouts(stats[0],stats[1],n,complete=True))
 

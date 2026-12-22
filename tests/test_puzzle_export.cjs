@@ -180,21 +180,21 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.4.4 and userscript 4.1 share the Satori model", () => {
+test("dojo 4.5 and userscript 4.1 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
   const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.4.4 · " + MODEL));
+  assert.ok(page.includes("魂天道场 v4.5 · " + MODEL));
   assert.match(plugin, /@version\s+4\.1\s*$/m);
   assert.ok(plugin.includes("const VERSION = '4.1'"));
   assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.4.4"));
+  assert.ok(assets.includes("js/table.js?v=4.5"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.4.4", file);
+    assert.equal(query, "v=4.5", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -367,22 +367,22 @@ test("public results stay paired with the answer when the radar changes", async 
   pz.n_rollouts = 80;
   pz.analysis = {7:{win_rate:31,deal_in_rate:9,robust_ev:300},28:{win_rate:21,deal_in_rate:13,robust_ev:-80}};
   const bestVsSecond = ui.publicEvidence(pz,a);
-  assert.match(bestVsSecond,/首选[^]*次选[^]*切南[^]*80盘[^]*31%[^]*21%[^]*9%[^]*13%[^]*局均收支[^]*\+300[^]* vs [^]*-80/);
-  assert.equal(bestVsSecond.match(/pz-public-track/g).length,4);
+  assert.match(bestVsSecond,/首选[^]*次选[^]*切南[^]*80盘[^]*局均收支[^]*\+300[^]* vs [^]*-80[^]*31%[^]*21%[^]*9%[^]*13%/);
+  assert.equal(bestVsSecond.match(/pz-public-metric/g).length,3);
   const tiedPick = ui.publicEvidence(pz,{...b,q:a.q-.05});
   assert.match(tiedPick,/首选[^]*你选[^]*21%/);
-  assert.equal(tiedPick.match(/pz-public-track/g).length,4);
+  assert.equal(tiedPick.match(/pz-public-metric/g).length,3);
   const paired = ui.publicEvidence(pz,b);
-  assert.match(paired,/首选[^]*你选[^]*切南[^]*80盘[^]*31%[^]*21%[^]*9%[^]*13%[^]*局均收支[^]*\+300[^]* vs [^]*-80/);
-  assert.equal(paired.match(/pz-public-track/g).length,4);
+  assert.match(paired,/首选[^]*你选[^]*切南[^]*80盘[^]*局均收支[^]*\+300[^]* vs [^]*-80[^]*31%[^]*21%[^]*9%[^]*13%/);
+  assert.equal(paired.match(/pz-public-metric/g).length,3);
   const liveOk = ui.publicEvidence({...pz,live:true},a);
   assert.doesNotMatch(liveOk,/你选|次选|21%/);
-  assert.equal(liveOk.match(/pz-public-track/g).length,2);
+  assert.equal(liveOk.match(/pz-public-metric/g).length,3);
   const liveTied = ui.publicEvidence({...pz,live:true},{...b,q:a.q-.05});
   assert.doesNotMatch(liveTied,/你选|次选|21%/);
   const settled = ui.publicEvidence({...pz,live:true,summary_label:"本局末次决策 · 第6巡"},a);
   assert.match(settled,/首选[^]*次选[^]*31%[^]*21%/);
-  assert.equal(settled.match(/pz-public-track/g).length,4);
+  assert.equal(settled.match(/pz-public-metric/g).length,3);
   assert.doesNotMatch(paired,/<table/);
   Object.assign(pz,{analysis_status:"computing",analysis_total:500,analysis_completed:120});
   assert.match(ui.publicEvidence(pz,b),/模拟中 \(120\/500\)…[^]*取消/);
@@ -570,8 +570,8 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   };
   resolvePoll(reply({job_id:"done",status:"ready",data,n:500}));
   await flush();
-  assert.equal(box.innerHTML.match(/pz-public-track/g).length,4);
-  assert.match(box.innerHTML,/500盘模拟[^]*30%[^]*25%[^]*8%[^]*12%[^]*局均收支/);
+  assert.equal(box.innerHTML.match(/pz-public-metric/g).length,3);
+  assert.match(box.innerHTML,/500盘精算[^]*局均收支[^]*30\.0%[^]*25\.0%[^]*8\.0%[^]*12\.0%/);
   assert.doesNotMatch(box.innerHTML,/playDeepBtn|>500盘</);
 });
 
@@ -908,4 +908,15 @@ test("late starts and polls cannot cancel or overwrite a new import",async () =>
   assert.deepEqual(cancelled.sort(),["id1","id2"]);
   assert.equal(run("pzData.analysis[7].win_rate"),30);
   assert.equal(run("pzData.n_rollouts"),80);
+});
+
+test("export preserves public route, cost and paired evidence", async () => {
+  const {ui,run} = session();
+  await ui.applyImportedJson(copy(example));
+  const pz = run("pzData");
+  const row = {model_tag:MODEL,wins:12,deal_ins:10,avg_deal_in_pts:5800,draw_tenpai_rate:null,
+    route_yaku_n:21,route_yaku:[{name:"立直",pct:72}],paired_tie_pct:48};
+  pz.analysis = {[pz.ranked[0].action_idx]:row};
+  const item = ui.buildCurrentExportPayload().payload.satori_options.find(o => o.action_idx === pz.ranked[0].action_idx);
+  for (const [k,v] of Object.entries(row)) assert.deepEqual(item.intent[k],v);
 });
