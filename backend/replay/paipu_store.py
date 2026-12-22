@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -20,6 +21,7 @@ from backend.ai.satori_identity import MODEL_TAG
 
 
 REPLAYS_DIR = ROOT / "data" / "replays"
+LEGACY_REPLAYS_DIR = ROOT / "replays"
 SUBDIRS = {
     "majsoul": REPLAYS_DIR / "majsoul",
     "puzzle": REPLAYS_DIR / "puzzles",
@@ -28,12 +30,74 @@ SUBDIRS = {
 INDEX_PATH = REPLAYS_DIR / "index.json"
 
 _lock = threading.Lock()
+_legacy_migrated = False
+
+
+def _migrate_legacy_replays_unlocked():
+    """One-time lossless merge from pre-v4.1 `replays/` into `data/replays/`."""
+    global _legacy_migrated
+    if _legacy_migrated:
+        return
+    _legacy_migrated = True
+    if not LEGACY_REPLAYS_DIR.is_dir():
+        return
+    try:
+        copied = 0
+        for sub in ("majsoul", "puzzles", "plays"):
+            src_dir = LEGACY_REPLAYS_DIR / sub
+            if not src_dir.is_dir():
+                continue
+            dst_dir = REPLAYS_DIR / sub
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            for item in src_dir.iterdir():
+                if not item.is_file():
+                    continue
+                target = dst_dir / item.name
+                if not target.exists():
+                    shutil.copy2(item, target)
+                    copied += 1
+
+        legacy_idx = LEGACY_REPLAYS_DIR / "index.json"
+        if legacy_idx.is_file():
+            legacy_entries = json.loads(legacy_idx.read_text(encoding="utf-8"))
+            if isinstance(legacy_entries, list):
+                cur_entries = []
+                if INDEX_PATH.is_file():
+                    raw_cur = json.loads(INDEX_PATH.read_text(encoding="utf-8"))
+                    if isinstance(raw_cur, list):
+                        cur_entries = raw_cur
+                seen_ids = {e.get("id") for e in cur_entries if isinstance(e, dict) and e.get("id")}
+                seen_paths = {e.get("rel_path") for e in cur_entries if isinstance(e, dict) and e.get("rel_path")}
+                added = []
+                for e in legacy_entries:
+                    if not isinstance(e, dict):
+                        continue
+                    rel = e.get("rel_path")
+                    if not rel or not (REPLAYS_DIR / rel).is_file():
+                        continue
+                    if e.get("id") in seen_ids or rel in seen_paths:
+                        continue
+                    added.append(e)
+                    if e.get("id"):
+                        seen_ids.add(e["id"])
+                    seen_paths.add(rel)
+                if added:
+                    merged = cur_entries + added
+                    tmp = INDEX_PATH.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+                    os.replace(tmp, INDEX_PATH)
+                    print(f"[牌谱] 已自动迁移旧版牌谱 {len(added)} 条至 data/replays/", flush=True)
+        elif copied:
+            print(f"[牌谱] 已自动迁移旧版牌谱文件 {copied} 个至 data/replays/", flush=True)
+    except Exception as exc:
+        print(f"[牌谱] 自动迁移旧版 replays/ 目录时跳过：{exc}", flush=True)
 
 
 def _ensure_dirs():
     REPLAYS_DIR.mkdir(parents=True, exist_ok=True)
     for d in SUBDIRS.values():
         d.mkdir(parents=True, exist_ok=True)
+    _migrate_legacy_replays_unlocked()
 
 
 def _safe_name(s: str, max_len: int = 24) -> str:

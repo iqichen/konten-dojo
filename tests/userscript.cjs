@@ -109,8 +109,11 @@ test("stale actions are harmless and replay labels preserve zero points",()=>{
 test("4.0 mounts a compact panel with inline settings tray and symbol header buttons",()=>{
   const api = browser();
   assert.equal(api.VERSION,"4.0");
-  assert.match(script,/@name\s+魂天道场·雀魂助手\s*$/m);
+  assert.match(script,/@name\s+魂天道场 · 雀魂复盘\s*$/m);
   assert.match(script,/@version\s+4\.0\s*$/m);
+  assert.match(script,/@updateURL\s+https:\/\/raw\.githubusercontent\.com\/iqichen\/konten-dojo\/main\/integrations\/konten-dojo\.user\.js\s*$/m);
+  assert.match(script,/@downloadURL\s+https:\/\/raw\.githubusercontent\.com\/iqichen\/konten-dojo\/main\/integrations\/konten-dojo\.user\.js\s*$/m);
+  assert.equal(fs.readFileSync(require.resolve("../scripts/konten-dojo.user.js"),"utf8"),script);
   assert.match(script,/<strong class="brand-title">魂天道场·雀魂助手<\/strong>/);
   assert.match(script,/data-act="refresh"[^>]*>↻</);
   assert.match(script,/data-act="collapse"[^>]*>−</);

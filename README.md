@@ -38,13 +38,13 @@
   ```
   *(默认全程走国内镜像：`ghfast.top` + 清华源；如一键命令中途报错，建议改按 [**保姆级图文教程**](docs/GUIDE.md) 逐条运行，更容易定位具体卡在哪一步。)*
 
-- **放置 Satori 2.0 模型包（必须）**：Git 仓库不含模型权重。请将配套开发包中的 Satori 2.0 模型目录放到项目根目录下 `models/satori-2.0/`（包含 `model.pt`、`manifest.json`、`config.json`，详见 [MODEL_CARD.md](MODEL_CARD.md) 与 [保姆级图文教程](docs/GUIDE.md)）。
+- **自动获取 Satori 2.0 权重（无需手动折腾）**：首次双击 [`启动魂天道场.bat`](启动魂天道场.bat) 时会自动从 GitHub Releases（`satori-2.0`，优先走 `ghfast.top` 国内镜像，失败回退 GitHub 原站）下载并校验 `models/satori-2.0/model.pt`（约 52MB）；老版本 `v4.0.x` 用户双击原启动脚本即可自动拉代码、下权重、迁移旧牌谱并直达新版。
 
-### 2. 启动
-- 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 即可启动本地服务并自动打开 `http://127.0.0.1:8765`（启动脚本只运行本地代码，不会自动拉取远端或下载权重）。
+### 2. 启动与自动更新
+- 双击 [`启动魂天道场.bat`](启动魂天道场.bat) 自动检查更新（断网 5 秒跳过，不阻塞启动）、自动补齐 Satori 2.0 权重并打开 `http://127.0.0.1:8765`。
 - 默认自动选择 CUDA / CPU，可在启动前设置 `SATORI_DEVICE=cpu`、`SATORI_CPU_THREADS` 等环境变量（详见 [docs/GUIDE.md](docs/GUIDE.md)）。
 
-### 3. 魂天道场·雀魂助手（油猴脚本 `v4.0`）
+### 3. 魂天道场·雀魂助手（油猴脚本 `v4.0`，支持老版本自动无缝升级）
 1. 浏览器安装 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)，进入扩展程序管理页 → 点开篡改猴 **「详细信息」** → 勾选开启 **「允许用户脚本」**（旧版 Chrome/Edge 为开启右上角「开发者模式」）。
 2. 点击 [**一键安装 / 更新至 v4.0（国内镜像）**](https://ghfast.top/https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js) ｜ [**本地直装（需已启动道场）**](http://127.0.0.1:8765/konten-dojo.user.js) ｜ [GitHub 原站](https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js)（或手动导入 [`integrations/konten-dojo.user.js`](integrations/konten-dojo.user.js)）。
 3. 复盘时需保持本地 `启动魂天道场.bat` 运行。

@@ -68,15 +68,13 @@ py -3.12 -m venv .venv
 >   .\.venv\Scripts\python.exe -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu130
 >   ```
 
-**⑤ 放入 Satori 2.0 模型包（必须）**
-- Git 仓库不含模型权重。请将配套开发包里的 `satori-2.0` 文件夹放进 `konten-dojo\models\satori-2.0\`，确认里面包含以下 3 个文件：
-  - `model.pt`（SHA-256：`2FAAA3607A9F55076D4CE5CCD0F3173A9BE59B365FFB06EC4C2853B42F630875`）
-  - `manifest.json`
-  - `config.json`
-- 可选核对校验值：
+**⑤ 获取 Satori 2.0 模型权重（约 52MB，支持启动自动下载）**
+- 直接跳到「第四步」双击 `启动魂天道场.bat`，脚本会自动通过国内镜像下载并校验 `models\satori-2.0\model.pt`；
+- 若想提前手动下载，也可运行：
   ```powershell
-  (Get-FileHash -LiteralPath .\models\satori-2.0\model.pt -Algorithm SHA256).Hash
+  Invoke-WebRequest -Uri https://ghfast.top/https://github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt -OutFile models/satori-2.0/model.pt
   ```
+  *(海外 / 代理原站直链：`https://github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt`，SHA-256：`2FAAA3607A9F55076D4CE5CCD0F3173A9BE59B365FFB06EC4C2853B42F630875`)*
 
 ---
 
@@ -84,10 +82,11 @@ py -3.12 -m venv .venv
 
 1. 上面全部跑完没有红字报错后，关掉 PowerShell 窗口。
 2. 打开 `konten-dojo` 文件夹，双击里面的 **`启动魂天道场.bat`**。
-3. 黑框会显示加载 Satori 2.0 模型，等 **5-10 秒**，浏览器就会**自动弹出魂天道场页面**（`http://127.0.0.1:8765`）！
+3. 黑框会自动检查更新、补齐 Satori 2.0 模型并加载，等 **5-10 秒**，浏览器就会**自动弹出魂天道场页面**（`http://127.0.0.1:8765`）！
 
 > **小贴士**：
-> - 以后每次玩直接双击 **`启动魂天道场.bat`** 就行，使用时保持黑框窗口开着，用完按 `Ctrl + C` 或关掉黑框即可。
+> - 以后每次玩直接双击 **`启动魂天道场.bat`** 就行，启动时会自动检查更新（断网跳过），使用时保持黑框窗口开着，用完按 `Ctrl + C` 或关掉黑框即可。
+> - **老版本 `v4.0.x` 用户**：直接双击原有 `启动魂天道场.bat` 即可自动拉取新版、自动下载 Satori 2.0 权重并自动迁移原有 `replays/` 牌谱至 `data/replays/`，无需重装；油猴 `v3.2.2` 老用户也会由 Tampermonkey 自动原地升级至 `v4.0`。
 > - 首次上手推荐在「何切」顶部选择 **银之间**，系统会附带思考提示和术语解释。
 > - 可选环境变量（在启动前于 PowerShell 设置）：`SATORI_DEVICE`（`cpu`/`cuda`）、`SATORI_CPU_THREADS`、`SATORI_ENCODE_WORKERS`、`SATORI_NO_CUDAGRAPH=1`。
 
