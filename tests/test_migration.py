@@ -103,3 +103,8 @@ class MigrationTests(unittest.TestCase):
         import server
         self.assertTrue(callable(server.main))
         self.assertTrue(callable(server.ensure_satori_weights))
+
+    def test_bat_launcher_uses_crlf(self):
+        raw = (Path(__file__).resolve().parent.parent / "启动魂天道场.bat").read_bytes()
+        self.assertIn(b"\r\n", raw)
+        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
