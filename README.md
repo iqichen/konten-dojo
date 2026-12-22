@@ -137,4 +137,4 @@
 
 ---
 
-> 模型说明：[**MODEL_CARD.md**](MODEL_CARD.md) · 全站术语与界面规范：[**STYLE_GUIDE.md**](docs/STYLE_GUIDE.md) · 开发文档：[**DEVELOPMENT.md**](DEVELOPMENT.md) · 协议：[**MIT License**](LICENSE)
+> 模型说明：[**MODEL_CARD.md**](MODEL_CARD.md) · 协议：[**MIT License**](LICENSE)
