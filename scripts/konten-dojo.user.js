@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      4.0
-// @updateURL    https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js
-// @downloadURL  https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js
+// @version      4.1
+// @updateURL    https://iqichen.github.io/konten-dojo/konten-dojo.user.js
+// @downloadURL  https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
 // @description  雀魂历史牌谱复盘。连接本地魂天道场 4.4.3，使用 Satori 2.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
 // @author       iqichen / konten-dojo
@@ -24,7 +24,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '4.0';
+  const VERSION = '4.1';
   const SATORI_MODEL_TAG = 'Satori 2.0';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
@@ -122,6 +122,8 @@
     activeReviewSeat: null,
     expandedRounds: new Set(),
     dojoOnline: null,
+    serverScriptVersion: null,
+    updateDismissed: false,
     captureError: '',
     uiExpanded: false,
   };
@@ -940,10 +942,25 @@
     }
   }
 
+  function isNewerVersion(remote, local) {
+    if (typeof remote !== 'string' || typeof local !== 'string') return false;
+    const a = remote.trim().split('.').map(Number);
+    const b = local.trim().split('.').map(Number);
+    if (!a.length || !b.length || a.some(Number.isNaN) || b.some(Number.isNaN)) return false;
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const diff = (a[i] || 0) - (b[i] || 0);
+      if (diff !== 0) return diff > 0;
+    }
+    return false;
+  }
+
   async function dojoPost(path, payload, timeout) {
     try {
       const result = await gmPostJson(DOJO_URL + path, payload, timeout);
       state.dojoOnline = true;
+      if (result && typeof result.userscript_version === 'string') {
+        state.serverScriptVersion = result.userscript_version;
+      }
       return result;
     } catch (err) {
       state.dojoOnline = err.status ? true : err.isOffline || err.status === 0 ? false : null;
@@ -1262,7 +1279,7 @@
 
   function renderUi() {
     if (!uiRefs) return;
-    const { host, pill, panel, status, meta, main, footer } = uiRefs;
+    const { host, pill, panel, status, upd, meta, main, footer } = uiRefs;
     const rep = state.replays.get(state.activeReplayUuid);
     const rec = state.aiScores.get(rep?.uuid);
     const review = rec?.data;
@@ -1276,6 +1293,13 @@
     panel.hidden = !state.uiExpanded;
     pill.title = `展开魂天道场·雀魂助手 · ${label}${player ? `（操作分 ${player.overall_play}）` : ''}`;
     status.textContent = label;
+    const hasUpdate = Boolean(state.dojoOnline && !state.updateDismissed && isNewerVersion(state.serverScriptVersion, VERSION));
+    upd.hidden = !hasUpdate;
+    if (hasUpdate) {
+      upd.innerHTML = `<span class="upd-txt">发现新版 v${escHtml(state.serverScriptVersion)}</span>` +
+        `<button data-act="update" class="upd-btn">本地一键更新</button>` +
+        `<button data-act="dismiss-update" class="ic-btn upd-x" title="暂不提示" aria-label="暂不提示">×</button>`;
+    }
     const multi = state.replays.size > 1;
     meta.hidden = inDetail && !multi;
     const menu = multi ? `<select aria-label="切换牌谱">${Array.from(state.replays.values()).reverse().map(r =>
@@ -1455,6 +1479,8 @@
       uiRefs.main.scrollTop = 0;
     } else if (act === 'back') state.activeReviewSeat = null;
     else if (act === 'collapse') state.uiExpanded = false;
+    else if (act === 'update') return openTab(`${DOJO_URL}/konten-dojo.user.js`);
+    else if (act === 'dismiss-update') state.updateDismissed = true;
     else if (act === 'refresh') {
       state.captureError = '';
       if (!state.pbRoot) discoverAndLoadProto();
@@ -1618,6 +1644,13 @@
       .ic-btn { font-size:16px; line-height:1; padding:3px 6px; color:#b2cbc0 }
       .tri-btn { font-size:13px; padding:5px 7px; color:#9eb8ad }
       .tri-btn[aria-expanded=true] { color:#5eead4; background:rgba(94,234,212,.12) }
+      #upd { display:flex; align-items:center; gap:8px; padding:6px 12px; font-size:12.5px;
+        background:rgba(245,185,91,.10); border-bottom:1px solid rgba(245,185,91,.22); color:#f8d99a }
+      #upd .upd-txt { font-weight:600 }
+      #upd .upd-btn { margin-left:auto; padding:3px 9px; font-size:12px; font-weight:700; border-radius:5px;
+        color:#062019; background:#5eead4; border:0 }
+      #upd .upd-btn:hover { background:#7ef3e0 }
+      #upd .upd-x { font-size:15px; padding:1px 4px; color:#d4b986 }
       #menu { display:flex; align-items:center; gap:5px; padding:7px 12px; border-top:1px solid rgba(255,255,255,.07);
         background:rgba(6,14,11,.78); font-size:12.5px }
       #menu .m-lbl { color:#94b0a4; margin-right:2px }
@@ -1633,14 +1666,14 @@
     <section hidden>
       <header>${BRAND_LOGO}<strong class="brand-title">魂天道场·雀魂助手</strong><span class="brand-ver">${VERSION}</span><i class="end"></i><span id="status"></span>
         <button class="ic-btn" data-act="refresh" title="刷新评分" aria-label="刷新评分">↻</button><button class="ic-btn" data-act="collapse" title="收起浮窗" aria-label="收起浮窗">−</button></header>
-      <div class="line" id="meta"></div><main></main><div id="menu" hidden></div><footer></footer>
+      <div id="upd" hidden></div><div class="line" id="meta"></div><main></main><div id="menu" hidden></div><footer></footer>
       ${['n','s','e','w','ne','nw','se','sw'].map(d => `<b class="rsz rsz-${d}" data-dir="${d}"></b>`).join('')}
     </section><div id="toast" role="status"></div>`;
     const find = selector => root.querySelector(selector);
     const panel = find('section'), pill = find('#pill');
     pill.innerHTML = BRAND_LOGO;
     uiRefs = { host, panel, pill, toast: find('#toast'), main: find('main'),
-      menu: find('#menu'), footer: find('footer'), status: find('#status'), meta: find('#meta') };
+      menu: find('#menu'), footer: find('footer'), status: find('#status'), upd: find('#upd'), meta: find('#meta') };
     bindDrag(find('header'));
     bindDrag(pill, true);
     bindResizeHandles(panel);

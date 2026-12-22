@@ -7,7 +7,7 @@ import unittest
 from backend import APP_VERSION, ROOT
 from backend.ai.bundle import validate_metadata
 from backend.ai.satori_identity import MODEL_DIR, MODEL_TAG
-from backend.api.server import app, index, userscript_file
+from backend.api.server import api_health, app, index, userscript_file
 from backend.api.schemas import MajsoulImportJobReq
 
 
@@ -20,6 +20,7 @@ class Distribution(unittest.TestCase):
         self.assertEqual(MajsoulImportJobReq(model_tag=MODEL_TAG).model_tag, MODEL_TAG)
         self.assertEqual(Path(userscript_file().path), ROOT / "integrations/konten-dojo.user.js")
         self.assertIn(MODEL_TAG, Path(userscript_file().path).read_text(encoding="utf-8"))
+        self.assertEqual(api_health()["userscript_version"], "4.1")
 
     def test_release_config(self):
         validate_metadata(MODEL_DIR, 54_876_527)

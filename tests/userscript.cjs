@@ -106,14 +106,15 @@ test("stale actions are harmless and replay labels preserve zero points",()=>{
   assert.equal(label(null),"4位");
 });
 
-test("4.0 mounts a compact panel with inline settings tray and symbol header buttons",()=>{
+test("4.1 mounts a compact panel with Pages update URL, inline settings tray and local update banner",async()=>{
   const api = browser();
-  assert.equal(api.VERSION,"4.0");
+  assert.equal(api.VERSION,"4.1");
   assert.match(script,/@name\s+魂天道场 · 雀魂复盘\s*$/m);
-  assert.match(script,/@version\s+4\.0\s*$/m);
-  assert.match(script,/@updateURL\s+https:\/\/raw\.githubusercontent\.com\/iqichen\/konten-dojo\/main\/integrations\/konten-dojo\.user\.js\s*$/m);
-  assert.match(script,/@downloadURL\s+https:\/\/raw\.githubusercontent\.com\/iqichen\/konten-dojo\/main\/integrations\/konten-dojo\.user\.js\s*$/m);
+  assert.match(script,/@version\s+4\.1\s*$/m);
+  assert.match(script,/@updateURL\s+https:\/\/iqichen\.github\.io\/konten-dojo\/konten-dojo\.user\.js\s*$/m);
+  assert.match(script,/@downloadURL\s+https:\/\/iqichen\.github\.io\/konten-dojo\/konten-dojo\.user\.js\s*$/m);
   assert.equal(fs.readFileSync(require.resolve("../scripts/konten-dojo.user.js"),"utf8"),script);
+  assert.equal(fs.readFileSync(require.resolve("../docs/konten-dojo.user.js"),"utf8"),script);
   assert.match(script,/<strong class="brand-title">魂天道场·雀魂助手<\/strong>/);
   assert.match(script,/data-act="refresh"[^>]*>↻</);
   assert.match(script,/data-act="collapse"[^>]*>−</);
@@ -135,6 +136,18 @@ test("4.0 mounts a compact panel with inline settings tray and symbol header but
   assert.match(api.nodes["#meta"].innerHTML,/抓谱就绪/);
   assert.equal(api.nodes["#status"].textContent,"等待抓谱");
   assert.match(api.renderActionPill(45,"跳过"),/>过</);
+  // Local update banner appears only when backend advertises a newer version (semver-aware).
+  assert.equal(api.nodes["#upd"].hidden,true);
+  const updApi = browser({reply:{...review,userscript_version:"4.10"}});
+  updApi.cacheReplay(rep);
+  await updApi.requestDojoAllSeats(rep);
+  updApi.renderUi();
+  assert.equal(updApi.nodes["#upd"].hidden,false);
+  assert.match(updApi.nodes["#upd"].innerHTML,/发现新版 v4\.10[^]*本地一键更新/);
+  updApi.click({act:"update"});
+  assert.equal(updApi.opened.pop(),"http://127.0.0.1:8765/konten-dojo.user.js");
+  updApi.click({act:"dismiss-update"});
+  assert.equal(updApi.nodes["#upd"].hidden,true);
 });
 
 test("overview, seat switch, detail actions, selected review URL and collapse",async()=>{
@@ -371,7 +384,7 @@ test("incomplete protobuf events never reach Satori and complete records retain 
   assert.equal(url,"/api/review_all_seats");
   const game = JSON.parse(Buffer.from(payload.content_b64,"base64"));
   assert.equal(game.uuid,"game");
-  assert.equal(game.exporterVersion,"4.0");
+  assert.equal(game.exporterVersion,"4.1");
   assert.deepEqual(game.actions.map(a=>a.type),types);
   assert.equal(game.actions[0].data.paishan,"wall");
   assert.equal(game.rounds[0].index,1);

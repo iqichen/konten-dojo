@@ -1,11 +1,11 @@
 # <img src="logo.svg" width="26" align="absmiddle" alt="魂天道场" /> 魂天道场 `v4.4.3` · 零基础萌新保姆级安装教程（Windows）
 
 > 就算你从来没写过代码、没装过 Python，跟着下面 **5 步** 一步步点鼠标、复制粘贴，大概 **5-10 分钟** 就能跑起来！  
-> 也可以直接跟着看视频操作：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/) ｜ [**返回项目首页**](../README.md) ｜ [纯文本步骤](Windows安装.txt)
+> 也可以直接跟着看视频操作：[**UP主的B站安装视频教程（后半段）**](https://www.bilibili.com/video/BV1L1Cuz1EJL/) ｜ [**返回项目首页**](../README.md)
 >
 > **UP主推荐**：如已安装本地 AI 工具（如 Codex / Claude Code / DeepSeek Harness / Antigravity 等），直接把本仓库地址交给本地 AI 自动完成部署与排错最省心。
 
-> **当前版本 `v4.4.3`（配套 `魂天道场·雀魂助手 v4.0`）**：升级 **Satori 2.0**（五维归因 `速·形·势·守·番` + 选项行常驻即铳率），何切升级为 **银 / 金 / 玉 / 王座之间** 四房间专属题型、同局去重、五维图上移与双候选后台预热秒出，支持 500 盘流式增量复用；全站评级统一为 **`≤ 0.25 妙手 / 0.25~1.25 本手 / ≥ 1.25 恶手`**，重写 **运气分 v2**，全新暗玉原生界面的牌谱账本与 **魂天道场·雀魂助手 4.0**。
+> **当前版本 `v4.4.3`（配套 `魂天道场·雀魂助手 v4.1`）**：升级 **Satori 2.0**（五维归因 `速·形·势·守·番` + 选项行常驻即铳率），何切升级为 **银 / 金 / 玉 / 王座之间** 四房间专属题型、同局去重、五维图上移与双候选后台预热秒出，支持 500 盘流式增量复用；全站评级统一为 **`≤ 0.25 妙手 / 0.25~1.25 本手 / ≥ 1.25 恶手`**，重写 **运气分 v2**，全新暗玉原生界面的牌谱账本与 **魂天道场·雀魂助手 4.0**。
 
 ---
 
@@ -86,13 +86,13 @@ py -3.12 -m venv .venv
 
 > **小贴士**：
 > - 以后每次玩直接双击 **`启动魂天道场.bat`** 就行，启动时会自动检查更新（断网跳过），使用时保持黑框窗口开着，用完按 `Ctrl + C` 或关掉黑框即可。
-> - **老版本 `v4.0.x` 用户**：直接双击原有 `启动魂天道场.bat` 即可自动拉取新版、自动下载 Satori 2.0 权重并自动迁移原有 `replays/` 牌谱至 `data/replays/`，无需重装；如遇更新失败或文件缺失，双击根目录 `更新失败修复.bat` 即可一键修复升级；油猴 `v3.2.2` 老用户也会由 Tampermonkey 自动原地升级至 `v4.0`。
+> - **老版本 `v4.0.x` 用户**：直接双击原有 `启动魂天道场.bat` 即可自动拉取新版、自动下载 Satori 2.0 权重并自动迁移原有 `replays/` 牌谱至 `data/replays/`，无需重装；如遇更新失败或文件缺失，双击根目录 `更新失败修复.bat` 即可一键修复升级；油猴 `v3.2.2` 老用户也会由 Tampermonkey 自动原地升级至 `v4.1`。
 > - 首次上手推荐在「何切」顶部选择 **银之间**，系统会附带思考提示和术语解释。
 > - 可选环境变量（在启动前于 PowerShell 设置）：`SATORI_DEVICE`（`cpu`/`cuda`）、`SATORI_CPU_THREADS`、`SATORI_ENCODE_WORKERS`、`SATORI_NO_CUDAGRAPH=1`。
 
 ---
 
-## 第五步：安装「魂天道场·雀魂助手 4.0」插件（可选，强烈推荐！）
+## 第五步：安装「魂天道场·雀魂助手 4.1」插件（可选，强烈推荐！）
 
 如果你想在**雀魂游戏里点开历史牌谱直接看四家操作分、运气分 v2 和逐局恶手**：
 
@@ -100,9 +100,9 @@ py -3.12 -m venv .venv
    - 打开 **[Tampermonkey 官网](https://www.tampermonkey.net/)** → 点 **「去商店」** 跳转到对应浏览器扩展商店 → 点击安装。
 2. **重要（新版浏览器必做）**：打开浏览器扩展管理页（Chrome 地址栏输入 `chrome://extensions`，Edge 输入 `edge://extensions`）→ 确认篡改猴已开启 → 点 **「详细信息」** → 勾选开启 **「允许用户脚本」**（旧版浏览器为开启右上角「开发者模式」）。
 3. 以上两步都完成后，点击一键安装链接（任选其一）：
-   - [**国内镜像一键安装（推荐）**](https://gh-proxy.com/https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js)
+   - [**官网 Pages 一键安装（推荐，支持后台自动更新）**](https://iqichen.github.io/konten-dojo/konten-dojo.user.js)
    - [**本地直装（需先启动魂天道场，零网络依赖）**](http://127.0.0.1:8765/konten-dojo.user.js)
-   - [GitHub 原站备用](https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js)
+   - [国内镜像备用](https://gh-proxy.com/https://raw.githubusercontent.com/iqichen/konten-dojo/main/integrations/konten-dojo.user.js)
 4. 浏览器弹出油猴安装确认页后点击 **「安装」** 即可。
 5. 使用时：**先双击 `启动魂天道场.bat` 保持黑框开着** → 刷新雀魂网页 → 右上角会出现金色「王」字牌图标 → 点开任意一局**已结束的历史牌谱回放**，面板会自动展开并算出四家操作分、运气分 v2、妙手率与逐局恶手！
    - 点击玩家查看逐局折叠恶手（彩色牌标），一键送入道场练 **何切 / 转全局 / 错题集**，或点 **在道场打开** 直接查看存档；

@@ -186,9 +186,30 @@ def api_set_difficulty(req: DiffReq):
     return get_session().set_difficulties(req.difficulties)
 
 
+def _userscript_version() -> Optional[str]:
+    script_path = os.path.join(ROOT, "integrations", "konten-dojo.user.js")
+    try:
+        with open(script_path, "r", encoding="utf-8") as fh:
+            for _ in range(25):
+                line = fh.readline()
+                if not line:
+                    break
+                if line.startswith("// @version"):
+                    parts = line.split()
+                    if len(parts) >= 3:
+                        return parts[2].strip()
+    except OSError:
+        pass
+    return None
+
+
 @app.get("/api/health")
 def api_health():
-    return {"version": APP_VERSION, "model_tag": MODEL_TAG}
+    return {
+        "version": APP_VERSION,
+        "model_tag": MODEL_TAG,
+        "userscript_version": _userscript_version(),
+    }
 
 
 @app.post("/api/puzzle_public_rollout")
@@ -313,6 +334,9 @@ def api_review_all_seats(req: ReviewPaipuReq):
     try:
         raw_bytes = base64.b64decode(req.content_b64)
         res, _ = _review_and_archive_paipu(raw_bytes, source="majsoul")
+        us_ver = _userscript_version()
+        if isinstance(res, dict) and us_ver:
+            res = dict(res, userscript_version=us_ver)
         return res
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
