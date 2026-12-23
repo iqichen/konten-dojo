@@ -2,7 +2,7 @@
 from backend.ai.satori_engine import TILE_CN
 from backend.analysis.pressure_read import distance, pressure_read
 from backend.analysis.yaku_routes import yaku_route
-from backend.teaching.decision_tip import attribution, hand_direction, shape_detail
+from backend.teaching.decision_tip import attribution, hand_direction, shape_detail, outcome_points
 from backend.teaching.hand_diagram import hand_diagram
 from backend.teaching.listening_tip import listening_tip, ready_or_wait
 from backend.teaching.placing_tip import placing_tip
@@ -57,7 +57,7 @@ def _listening(view, c, exp, ar, ur, risk):
                  hand_diagram(view, c, exp, ar, ur), (label, follow), risk)
 
 
-def compose(view, c, ar, ur, evidence):
+def _compose(view, c, ar, ur, evidence):
     exp = c["explanation"]
     placing = placing_tip(view, c, exp, ar, ur)
     if placing:
@@ -151,15 +151,15 @@ def compose(view, c, ar, ur, evidence):
         gains = p["gains"]
         top_axes = [
             label for key, label in sorted(
-                (("speed", "速"), ("shape", "形"), ("value", "番"), ("risk", "守"), ("residual", "势")),
+                (("speed", "速"), ("shape", "形"), ("win", "和"), ("value", "番"), ("safety", "守"), ("control", "控")),
                 key=lambda item: -gains.get(item[0], 0),
             )
-            if gains.get(key, 0) > 0.05
+            if gains.get(key, 0) > 1
         ][:2] if gains else []
         if top_axes:
-            theme = "五维综合"
-            lead = f"同为{da}且进张相近，Satori 2.0 综合更偏向切{a}"
-            axes_note = ("五维", f"切{a}在{'、'.join(top_axes)}上领先切{b}")
+            theme = "六维综合"
+            lead = f"同为{da}且进张相近，Satori 3.0 综合更偏向切{a}"
+            axes_note = ("六维", f"切{a}在{'、'.join(top_axes)}上领先切{b}")
         else:
             lead = "两手进张枚数相同，单看牌效难以解释首选"
     route_cost = ("代价", route["tip"]["lead"]) if route and not ai_keeps_route else ("", "")
@@ -167,3 +167,19 @@ def compose(view, c, ar, ur, evidence):
                  route_cost, efficiency, ("风险", warning), risk, ("牌形", shape),
                  ("代价" if waits and not waits_favor_ai else "听口", waits), ("牌形", model),
                  ("打点" if kind else "牌形", direction))
+
+
+def compose(view, c, ar, ur, evidence):
+    card = _compose(view, c, ar, ur, evidence)
+    # Keep the structural explanation and its cost. Never repeat a risk line
+    # already supplied by pressure_read or crowd out a concrete teaching point.
+    points = card["points"]
+    if len(points) < 2:
+        original_count = len(points)
+        facts = outcome_points(evidence)
+        for fact in reversed(facts):
+            if len(points) < 2 and all(p["label"] != fact["label"] for p in points):
+                points.append(fact)
+        if len(points) > original_count:
+            card["tip"]["follow"] = "；".join(p["text"] for p in points) + "。"
+    return card

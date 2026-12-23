@@ -11,6 +11,7 @@ class NewGameReq(BaseModel):
 
 class ActionReq(BaseModel):
     action_idx: int
+    action_id: Optional[int] = Field(default=None, ge=0, le=681)
 
 
 class DiffReq(BaseModel):
@@ -24,6 +25,7 @@ class PuzzleReq(BaseModel):
 
 
 class ExplainDiffReq(BaseModel):
+    model_tag: Optional[str] = None
     evidence: Optional[List[dict]] = None
     board: dict
     ai_pai: str
@@ -43,6 +45,7 @@ class PublicRolloutReq(BaseModel):
     model_config = {"extra": "forbid"}
     puzzle_id: str = Field(min_length=1)
     other_idx: Optional[int] = None
+    other_id: Optional[int] = Field(default=None, ge=0, le=681)
     base_job_id: Optional[str] = None
     n: Literal[80, 500] = 80
 
@@ -53,7 +56,8 @@ class JobReq(BaseModel):
 
 
 class SelectActionReq(JobReq):
-    other_idx: int
+    other_idx: Optional[int] = None
+    other_id: Optional[int] = Field(default=None, ge=0, le=681)
 
 
 class ImportGameReq(BaseModel):
@@ -63,9 +67,11 @@ class ImportGameReq(BaseModel):
     auto_riichi_tsumogiri: bool = True
     pov_seat: int = 0
     init_state: Optional[dict] = None
-    steps: List[Dict[str, int]] = []
+    # Satori 2.0 omitted the empty action list at the opening.
+    steps: List[Dict[str, int]] = Field(default_factory=list)
     max_choices: int = 2
     actual_idx: Optional[int] = None
+    actual_id: Optional[int] = Field(default=None, ge=0, le=681)
     actual_label: Optional[str] = None
 
 

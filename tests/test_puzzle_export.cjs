@@ -6,7 +6,7 @@ const {readFileSync} = require("node:fs");
 const {join} = require("node:path");
 const {test} = require("node:test");
 const vm = require("node:vm");
-const MODEL = "Satori 2.0";
+const MODEL = "satori-3.0";
 const scores = require("node:fs").readdirSync(join(__dirname,"fixtures/scores")).filter(f => f.endsWith(".json"));
 const copy = data => JSON.parse(JSON.stringify(data));
 
@@ -21,9 +21,14 @@ function fixture(name) {
   data.satori_options.forEach((o,i) => {
     o.q = [3,2.65,.69,.5][i];
     o.q_diff = o.q - 3;
-    o.is_best = 3 - o.q <= 0.25;
-    o.attribution_available = true;
-    o.components = {speed:1-i,shape:i/2,value:1,risk:-i,residual:o.q-2+1.5*i};
+    o.is_best = 3 - o.q <= .020 * 17.76328491467708;
+    delete o.components;
+    o.action_id = o.action_idx * 20;
+    o.radar_v = 3;
+    o.teaching_axes = {speed:90-i*20,shape:50,win:80-i*12,value:65,safety:90-i,control:55};
+    o.opponents = ["shimocha","toimen","kamicha"].map(relative => ({relative,deal_in_prob:.003}));
+    o.conditional_loss = 5100;
+    o.attack = {route_probs:{riichi:.1,dama:.05,called:.02},total_win_prob:.17};
     o.p_deal_in_now = .01*(i+1);
   });
   return data;
@@ -218,12 +223,12 @@ function session() {
     fetch:async (path, opts) => {
       if (path === "/api/puzzle_public_rollout") {
         const {puzzle_id,n} = JSON.parse(opts.body);
-        assert.equal(n,80);
+        assert.equal(n,500);
         return {ok:true,json:async()=>({job_id:puzzle_id})};
       }
       if (path === "/api/puzzle_cancel_analysis") return {ok:true,json:async()=>JSON.parse(opts.body)};
       if (path.startsWith("/api/puzzle_analysis/")) return {ok:true,json:async()=>({
-        job_id:path.split("/").pop(),status:"ready",data:{},n:80,
+        job_id:path.split("/").pop(),status:"ready",data:{},n:500,
       })};
       assert.fail("Unexpected service request");
     },
@@ -358,54 +363,80 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.6.2 and userscript 4.1 share the Satori model", () => {
+test("dojo 4.7.0 and userscript 4.2 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.6.2 · " + MODEL));
-  assert.match(page, /id="brandVer"[^>]*>v4\.6\.2<\/span>/);
+  assert.ok(page.includes("魂天道场 v4.7.0 · " + MODEL));
+  assert.match(page, /id="brandVer"[^>]*>v4\.7\.0<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 4\.6\.2，/);
-    assert.match(plugin, /@version\s+4\.1\s*$/m);
-    assert.ok(plugin.includes("const VERSION = '4.1'"));
+    assert.match(plugin, /@description.*魂天道场 4\.7\.0，/);
+    assert.match(plugin, /@version\s+4\.2\s*$/m);
+    assert.ok(plugin.includes("const VERSION = '4.2'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.6.2"));
+  assert.ok(assets.includes("js/table.js?v=4.7.0"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.6.2", file);
+    assert.equal(query, "v=4.7.0", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
 
-test("Satori 2.0 examples round-trip actual action numbers, Q and components",async () => {
+test("historical five-axis snapshots remain read-only", async () => {
+  const {ui,run} = session();
+  for (const tag of ["Satori 2.0","satori-2.0"]) {
+    await ui.applyImportedJson({...require("./fixtures/scores/paired-eight.json"), model:tag},"puzzle");
+    const pz = run("pzData");
+    assert.equal(pz.model_tag,tag);
+    assert.match(ui.puzzleRadar(pz,pz.ranked,pz.ranked[1]),/五维评分/);
+    assert.equal(ui.buildCurrentExportPayload(),null);
+  }
+});
+
+test("general puzzles preserve their label and comparison through export", async () => {
+  const {ui,run} = session();
+  const data = copy(example);
+  data.stage_key = "all";
+  data.stage = "本场综合 · 旧专题";
+  data.lesson_topic = "all";
+  data.contrast_action_id = data.satori_options[1].action_id;
+  await ui.applyImportedJson(data, "puzzle");
+  assert.equal(run("pzData.ranked[1].is_contrast"), true);
+  const {payload} = ui.buildCurrentExportPayload();
+  assert.equal(payload.stage, "综合演练");
+  assert.equal(payload.stage_key, "all");
+  assert.equal(payload.lesson_topic, "all");
+  assert.equal(payload.contrast_action_id, data.contrast_action_id);
+});
+
+test("native IDs, Q and six axes survive export",async () => {
   const {ui,run} = session();
   for (const file of scores) {
-    const data = require("./fixtures/scores/" + file);
+    const data = fixture(file.slice(0,-5));
     assert.equal(data.model, MODEL);
     await ui.applyImportedJson(data,"puzzle");
     const pz = run("pzData");
     const html = ui.puzzleScores(pz,pz.ranked,pz.ranked[1],pz.ranked[1],[]);
-    assert.match(html,/Satori 2\.0 推荐度/);
+    assert.match(html,/satori-3\.0 推荐度/);
     const payload = ui.buildCurrentExportPayload().payload;
     assert.equal(payload.model,MODEL);
     assert.equal(payload.schema,"konten-dojo-v3");
     for (const [i,o] of data.satori_options.entries()) {
       const saved = payload.satori_options[i];
       assert.equal(saved.q,o.q);
-      assert.equal(saved.is_best, data.satori_options[0].q - o.q <= 0.25);
-      // Old exports can carry stale flags. Regrade from the original scores.
-      if (file === "paired-eight.json" && o.letter === "D") assert.equal(saved.is_best, true);
+      assert.equal(saved.is_best, data.satori_options[0].q - o.q <= .020 * 17.76328491467708);
       assert.equal(saved.action_idx,o.action_idx);
-      assert.deepEqual(saved.components,o.components);
-      assert.equal(saved.attribution_available,true);
+      assert.equal(saved.action_id,o.action_id);
+      assert.equal(saved.radar_v,3);
+      assert.deepEqual(copy(saved.teaching_axes),o.teaching_axes);
+      assert.deepEqual(copy(saved.opponents),o.opponents);
+      assert.equal(saved.conditional_loss,o.conditional_loss);
       assert.equal(saved.p_deal_in_now,o.p_deal_in_now);
       assert.ok(o.p_deal_in_now >= 0 && o.p_deal_in_now <= 1);
-      assert.deepEqual(Object.keys(o.components).sort(), ["residual","risk","shape","speed","value"]);
-      assert.ok(Math.abs(Object.values(o.components).reduce((a,b) => a+b, 0) - o.q) <= 0.00051);
     }
   }
   assert.equal(run("recentGrades.length"),0);
@@ -426,7 +457,7 @@ test("a safer discard keeps its bad grade and gets a separate label", async () =
   run("pzRevealed=true; pzBestPick=pzData.ranked[2].letter");
   ui.renderPuzzleAnswer();
   const answer = elements.pzAnswerPanel.innerHTML;
-  assert.match(answer,/pz-score-head[^]*?Satori 2\.0 推荐度<\/b>\s*<span class="pz-topic">防守合理<\/span>/);
+  assert.match(answer,/pz-score-head[^]*?satori-3\.0 推荐度<\/b>\s*<span class="pz-topic">防守合理<\/span>/);
   assert.match(answer,/pz-score-grade bad">恶手/);
   assert.doesNotMatch(answer,/pzDeepBtn|ΔQ|与首选一致/);
   run("pzBestPick=pzData.ranked[0].letter");
@@ -442,22 +473,20 @@ test("four leaders plus only an outside pick, radar defaults and local switching
   await ui.applyImportedJson(copy(example));
   const data = run("pzData");
   const [a,b,c] = data.ranked;
-  const extra = {...c,action_idx:0,letter:"E",label:"切一万",pai:"1m",q:1,components:{speed:0,value:0,risk:0,shape:0,residual:1}};
-  data.ranked.push(extra,{...extra,action_idx:1,letter:"F"});
+  const extra = {...c,action_id:0,action_idx:0,letter:"E",label:"切一万",pai:"1m",q:1};
+  data.ranked.push(extra,{...extra,action_id:2,letter:"F"});
   const render = pick => ui.puzzleDiffCard(data,pick,[]);
   for (const pick of [a,b,c,extra]) {
     const html = render(pick);
     assert.equal(html.match(/pz-score-row/g).length,pick === extra ? 5 : 4);
     assert.equal(html.match(/<polygon /g).length,2);
-    assert.deepEqual([...html.matchAll(/<text [^>]*><title>([^<]+)<\/title>(.)<\/text>/g)].map(m=>m.slice(1)), [
-      ["速：进张与听牌效率","速"], ["形：牌形与搭子质量","形"], ["势：场况及其他综合因素","势"],
-      ["守：防守与避铳能力","守"], ["番：打点与和牌价值","番"],
-    ]);
-    assert.equal(html.match(/<circle /g).length,10);
+    assert.deepEqual([...html.matchAll(/<text [^>]*><title>[^<]+<\/title>(.)<\/text>/g)].map(m=>m[1]), [..."速形和番守控"]);
+    assert.match(html,/下0.3%[^]*对0.3%[^]*上0.3%[^]*铳均损 5100点[^]*立直和[^]*默听和[^]*副露和/);
+    assert.equal(html.match(/<circle /g).length,12);
     assert.equal(html.match(/<path d="M[^"]+Z"/g).length,3);
     assert.match(html,/stroke-dasharray/);
-    assert.doesNotMatch(html,/NaN|Infinity|<details/);
-    assert.ok(html.includes(`data-compare="${pick === a ? b.action_idx : pick.action_idx}" aria-pressed="true"`));
+    assert.doesNotMatch(html,/NaN|Infinity/);
+    assert.ok(html.includes(`data-compare="${pick === a ? b.action_id : pick.action_id}" aria-pressed="true"`));
   }
   assert.equal(ui.buildCurrentExportPayload().payload.satori_options.length,6);
   data.ranked.length = 4;
@@ -465,14 +494,14 @@ test("four leaders plus only an outside pick, radar defaults and local switching
   assert.equal(render(extra).match(/pz-score-row/g).length,5);
   const points = () => [...render(a).matchAll(/polygon points="([^"]+)"/g)].map(m=>m[1]);
   const before = points();
-  assert.ok(before.every(p => p.split(" ").length === 5));
+  assert.ok(before.every(p => p.split(" ").length === 6));
   const rings = [...render(a).matchAll(/<path d="M([^"]+)Z"/g)];
   for (const [i,ring] of rings.entries()) {
     const vertices = ring[1].split("L");
-    assert.equal(vertices.length,5);
+    assert.equal(vertices.length,6);
     vertices.forEach((vertex,j) => {
       const [x,y] = vertex.split(",").map(Number);
-      const angle = j * 2 * Math.PI / 5;
+      const angle = j * 2 * Math.PI / 6;
       const r = 24 * (i+1);
       assert.ok(Math.abs(x-105-r*Math.sin(angle)) < .01);
       assert.ok(Math.abs(y-95+r*Math.cos(angle)) < .01);
@@ -482,7 +511,7 @@ test("four leaders plus only an outside pick, radar defaults and local switching
   assert.equal(render(a).match(/即铳 /g).length, 4);
   assert.match(render(a),/pz-cut-risk warn">即铳 3.0%/);
   assert.doesNotMatch(ui.puzzleRadar(data,[a,b],b),/即铳 \d/);
-  const row = {dataset:{compare:String(c.action_idx)}};
+  const row = {dataset:{compare:String(c.action_id)}};
   ui.renderPuzzleAnswer = () => {};
   ui.bindPuzzleEvidence({querySelectorAll:q=>q==="[data-compare]"?[row]:[],querySelector:()=>null});
   row.onclick();
@@ -502,15 +531,12 @@ test("four leaders plus only an outside pick, radar defaults and local switching
   assert.equal(riskRows(.03).match(/即铳 /g).length,2);
   assert.equal(riskRows(.9,"pon").match(/即铳 /g).length,1);
   assert.match(render(a),/pz-radar/);
-  for (const mjai_type of ["reach","chi","pon","ankan","hora"]) {
-    assert.equal(ui.puzzleRadar(data,[{...a,mjai_type},b],b),"");
-    assert.equal(ui.puzzleRadar(data,[a,b],{...b,mjai_type}),"");
-  }
-  assert.doesNotMatch(ui.puzzleRadar(data,[a,b],{...b,attribution_available:false}),/<polygon/);
-  c.components = null;
+  assert.match(riskRows(.0001,"reach"),/即铳 ＜0.1%/);
+  assert.match(ui.puzzleRadar(data,[a,b],{...b,mjai_type:"reach"}),/<polygon/);
+  c.teaching_axes = null;
   assert.doesNotMatch(render(a),/pz-radar/);
   assert.doesNotMatch(render(a),/<polygon/);
-  assert.doesNotMatch(ui.puzzleRadar(data,[a,{...b,q:b.q+1}],{...b,q:b.q+1}),/<polygon/);
+  assert.match(ui.puzzleRadar(data,[a,{...b,q:b.q+1}],{...b,q:b.q+1}),/<polygon/);
 });
 
 test("only the answer requests teaching, late replies stay on their puzzle", async () => {
@@ -520,8 +546,8 @@ test("only the answer requests teaching, late replies stay on their puzzle", asy
   const late = Promise.withResolvers();
   const paths = [];
   ui.fetch = (path,opts) => {
-    assert.deepEqual(JSON.parse(opts.body).evidence, copy(data.ranked.slice(0,2)).map(
-      ({components,p_deal_in_now}) => ({components,p_deal_in_now})));
+    assert.equal(JSON.parse(opts.body).model_tag,MODEL);
+    assert.deepEqual(JSON.parse(opts.body).evidence,copy(data.ranked.slice(0,2).map(ui.teachingEvidence)));
     paths.push([path,JSON.parse(opts.body).user_pai]);
     return late.promise;
   };
@@ -535,19 +561,59 @@ test("only the answer requests teaching, late replies stay on their puzzle", asy
   late.resolve(ok({explanation:{topic:"手牌路线"}}));
   await flush();
   assert.equal(redraws,0);
-  assert.equal(data._evidence.explanation.topic,"手牌路线");
+  assert.deepEqual(Object.keys(data._evidence),[]);
   assert.equal(run("pzData._evidence"),undefined);
 });
 
-test("public results stay paired with the answer when the radar changes", async () => {
+test("quiet hands keep instant rates and routes without negligible losses or seat clutter", async () => {
+  const {ui,run} = session();
+  await ui.applyImportedJson(copy(example));
+  const pz = run("pzData");
+  pz.puzzle_id = "quiet";
+  pz.board = {...pz.board,riichi_declared:[false,false,false,false],melds:[[],[],[],[]]};
+  for (const move of pz.ranked) {
+    move.p_deal_in_now = .0009;
+    move.conditional_loss = 3717;
+    move.opponents.forEach(o=>Object.assign(o,{deal_in_prob:.0003,cond_loss_points:3717}));
+  }
+  const [a,b] = pz.ranked;
+  const html = ui.puzzleDiffCard(pz,a,[],null);
+  assert.doesNotMatch(html,/均损|3717|分家危险度|pz-model-facts|AI 预估|80盘/);
+  assert.match(html,/即铳 ＜0\.1%/);
+  assert.equal(html.match(/pz-public-metric/g).length,4);
+  assert.equal(html.match(/500盘/g).length,1);
+  assert.match(html,/和牌路线占比/);
+  b.p_deal_in_now = .04;
+  b.conditional_loss = 6400;
+  Object.assign(b.opponents[2],{deal_in_prob:.039,cond_loss_points:6400});
+  const mixed = ui.puzzleDiffCard(pz,a,[],null);
+  assert.match(mixed,/上3\.9%[^]*6400/);
+  assert.doesNotMatch(mixed,/3717|下＜|对＜/);
+});
+
+test("saved simulation results are shown only for the selected comparison", async () => {
   const {ui,run} = session();
   await ui.applyImportedJson(copy(example));
   const pz = run("pzData");
   const [a,b,c] = pz.ranked;
   pz.puzzle_id = "test";
-  pz._compareIdx = c.action_idx;
+  pz._compareIdx = c.action_id;
+  for (const [i, move] of [a,b].entries()) {
+    move.relative_pt = i ? -.05 : 0;
+    move.ledger_vs_best = {attack_eff:-50*i,attack_val:20*i,defense_eff:-50*i,defense_val:0};
+    move.attack.expected_win_points = 6300;
+    move.attack.mangan_plus_prob = .34;
+  }
+  const instant = ui.publicEvidence(pz,a);
+  assert.equal(instant.match(/pz-public-metric/g).length,4);
+  assert.equal(instant.match(/pz-outcomes/g).length,2);
+  assert.match(instant,/攻防净差[^]*-80[^]*-0\.050[^]*和牌率[^]*6300[^]*即铳率[^]*满贯\+[^]*立直 58\.8%/);
+  assert.equal(instant.match(/500盘/g).length,1);
+  assert.doesNotMatch(instant,/80盘|AI 预估/);
+  delete b.relative_pt;
   pz.n_rollouts = 80;
-  pz.analysis = {7:{win_rate:31,deal_in_rate:9,robust_ev:300},28:{win_rate:21,deal_in_rate:13,robust_ev:-80}};
+  pz.analysis = {140:{win_rate:31,deal_in_rate:9,robust_ev:300},560:{win_rate:21,deal_in_rate:13,robust_ev:-80}};
+  assert.doesNotMatch(ui.puzzleDiffCard(pz,a,[]),/80盘模拟|局均收支/);
   const bestVsSecond = ui.publicEvidence(pz,a);
   assert.match(bestVsSecond,/首选[^]*次选[^]*切南[^]*80盘[^]*局均收支[^]*\+300[^]* vs [^]*-80[^]*31%[^]*21%[^]*9%[^]*13%/);
   assert.equal(bestVsSecond.match(/pz-public-metric/g).length,3);
@@ -566,12 +632,12 @@ test("public results stay paired with the answer when the radar changes", async 
   assert.match(settled,/首选[^]*次选[^]*31%[^]*21%/);
   assert.equal(settled.match(/pz-public-metric/g).length,3);
   assert.doesNotMatch(paired,/<table/);
-  Object.assign(pz,{analysis_status:"computing",analysis_total:500,analysis_completed:120});
+  Object.assign(pz,{analysis_status:"computing",analysis_completed:120});
   assert.match(ui.publicEvidence(pz,b),/模拟中 \(120\/500\)…[^]*取消/);
   const page = readFileSync(join(__dirname,"../frontend/index.html"),"utf8");
   assert.doesNotMatch(page,/id="pzDeepBtn"/);
   assert.doesNotMatch(page,/ukeirePanel|hintPanel|play-secondary|card-toggle|pzVerdictPill|pzIntentHint|pzDefense/);
-  assert.equal(ui.rolloutStatus({analysis_status:"computing",analysis_completed:20}),"模拟中 (20/80)…");
+  assert.equal(ui.rolloutStatus({analysis_status:"computing",analysis_completed:20}),"模拟中 (20/500)…");
   assert.match(paired,/pz-public-head[^]*80盘模拟[^]*id="pzDeepBtn"[^]*500盘/);
   for (const [id, expected] of Object.entries({
     fabPuzzle:["上一题","保存牌谱","转全局","查看暗牌","下一题 →"],
@@ -636,44 +702,80 @@ test("all dock selects share a picker and follow changing options and values", (
   stage.replaceChildren = (...options) => { stage.options = options; };
   ui.document.getElementById = id => selects.find(sel => sel.id === id);
   ui.Option = class { constructor(label,value){Object.assign(this,{label,value});} };
-  ui.syncPuzzleRoom("throne","counter_intuitive");
+  ui.syncPuzzleRoom("throne","placement");
   observers.get(stage)();
   const [trigger,menu] = stage.wrap.children;
-  assert.equal(trigger.textContent, "逆直觉切");
-  assert.deepEqual(menu.children.map(item=>item.textContent), ["本场综合","逆直觉切","南四决胜"]);
+  assert.equal(trigger.textContent, "终局顺位");
+  assert.deepEqual(menu.children.map(item=>item.textContent), ["综合演练","牌理手筋","速攻打点","副露抉择","立直决断","押引攻防","弃和避铳","终局顺位"]);
   ui.syncPuzzleRoom("gold","counter_intuitive");
   observers.get(stage)();
-  assert.equal(trigger.textContent, "本场综合");
-  assert.deepEqual(menu.children.map(item=>item.value), ["all","shape_value","call","riichi"]);
+  assert.equal(trigger.textContent, "综合演练");
+  assert.deepEqual(menu.children.map(item=>item.value), ["all","efficiency","speed_value","call","riichi","push_fold","defense","placement"]);
   assert.equal(menu.children[0]["aria-pressed"], "true");
   const added = Object.assign(new ui.HTMLSelectElement(), {nodeType:1,isConnected:true,matches:s=>s==="select"});
   observers.get(ui.document.body)([{addedNodes:[added]}]);
   assert.equal(added.hidden,true);
 });
 
-test("room links, legacy filters and history restoration rebuild only the matching topics", () => {
+test("room links and saved filters migrate without locking topics to levels", () => {
   const {ui,run} = session();
   const stage = {replaceChildren(...options){this.options = options;}};
-  const room = {};
+  const room = {}, choice = {};
   ui.Option = class { constructor(text,value){Object.assign(this,{text,value});} };
-  ui.document.getElementById = id => id === "pzStageSel" ? stage : room;
-  for (const [level,topic,expected,selected,keys] of [
-    [null,null,"gold","all","shape_value call riichi"],
-    ["guided","early","silver","basic_eff","basic_eff safe_fold"],
-    ["standard","efficiency","gold","shape_value","shape_value call riichi"],
-    ["challenge","late","jade","defense","push_fold defense"],
-    ["throne","mid","throne","all","counter_intuitive all_last"],
-    [null,"all_last","throne","all_last","counter_intuitive all_last"],
-    ["jade","push_fold","jade","push_fold","push_fold defense"],
-    ["silver","push_fold","silver","all","basic_eff safe_fold"],
+  ui.document.getElementById = id => ({pzStageSel:stage,pzLevelSel:room,pzChoiceSel:choice})[id];
+  for (const [level,topic,expected,selected] of [
+    [null,null,"gold","all"], ["guided","early","silver","efficiency"],
+    ["standard","efficiency","gold","efficiency"], ["challenge","late","jade","defense"],
+    ["throne","mid","throne","all"], ["silver","push_fold","silver","push_fold"],
   ]) {
     ui.initPuzzleRoom(level,topic);
     assert.equal(room.value,expected);
     assert.equal(stage.value,selected);
-    assert.equal(stage.options[0].text,"本场综合");
-    assert.deepEqual(stage.options.map(o=>o.value),["all",...keys.split(" ")]);
+    assert.equal(stage.options[0].text,"综合演练");
+    assert.deepEqual(stage.options.map(o=>o.value),["all","efficiency","speed_value","call","riichi","push_fold","defense","placement"]);
     assert.equal(run("pzStage"),selected);
   }
+  const key = run("PZ_FILTER_KEY");
+  const store = new Map();
+  ui.localStorage = {getItem:k=>store.get(k) ?? null,setItem:(k,v)=>store.set(k,v)};
+  for (const [old, current] of Object.entries({basic_eff:"efficiency",shape_value:"speed_value",
+      safe_fold:"defense",all_last:"placement",counter_intuitive:"all"})) {
+    store.set(key,JSON.stringify({level:"throne",stage:old,num_choices:0}));
+    ui.initPuzzleRoom();
+    assert.equal(stage.value,current);
+    assert.equal(choice.value,"0");
+    assert.equal(room.value,"throne");
+    assert.equal(JSON.parse(store.get(key)).stage,current);
+  }
+  ui.loadPuzzle = () => {};
+  ui.setPuzzleStage("call");
+  assert.equal(choice.value,"0");
+  ui.setPuzzleStage("all");
+  ui.setPuzzleChoices(4);
+  ui.setPuzzleStage("call");
+  assert.equal(choice.value,"2");
+  ui.initPuzzleRoom();
+  ui.setPuzzleLevel("silver");
+  assert.equal(stage.value,"call");
+  ui.setPuzzleStage("placement");
+  assert.equal(choice.value,"4");
+  ui.setPuzzleStage("call");
+  ui.setPuzzleChoices(2);
+  ui.setPuzzleStage("all");
+  assert.equal(choice.value,"2");
+  ui.setPuzzleChoices(4);
+  ui.setPuzzleStage("call");
+  ui.setPuzzleChoices(0);
+  ui.setPuzzleStage("all");
+  assert.equal(choice.value,"0");
+  ui.document.hidden = false;
+  ui.setTimeout = () => {};
+  let request;
+  ui.fetch = async path => {request = new URL(path, "http://localhost");};
+  ui.setPuzzlePrefetch(true);
+  assert.equal(request.searchParams.get("stage"),"all");
+  assert.equal(request.searchParams.get("level"),"silver");
+  assert.equal(request.searchParams.get("num_choices"),"0");
 });
 
 test("live review folds across turns without folding puzzle explanations", () => {
@@ -687,7 +789,7 @@ test("live review folds across turns without folding puzzle explanations", () =>
   assert.match(box.innerHTML,/防守合理[^]*aria-expanded="true"[^]*▾/);
   ui.toggleLiveCoach();
   ui.renderPlayCoach({...decision,turn:2});
-  assert.match(box.innerHTML,/Satori 2\.0 推荐度[^]*aria-expanded="false"[^]*▸/);
+  assert.match(box.innerHTML,/satori-3\.0 推荐度[^]*aria-expanded="false"[^]*▸/);
   assert.doesNotMatch(box.innerHTML,/防守合理|pz-score-row|AI解析|pz-radar|模拟/);
   const puzzle = {...run("liveCard"),live:false};
   const html = ui.puzzleDiffCard(puzzle,pick,[],{});
@@ -721,10 +823,10 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   assert.match(box.innerHTML,/pz-ai-theme">· 防守避铳[^]*pz-ai-tag warn">代价<\/span><span>退到三向听/);
   assert.equal(requests.length,0);
   assert.equal(box.innerHTML.match(/pz-score-row/g).length,2);
-  assert.match(box.innerHTML,/防守合理[^]*pz-legend[^]*>模拟<[^]*playDeepBtn[^]*500盘[^]*pz-radar[^]*AI解析/);
+  assert.match(box.innerHTML,/防守合理[^]*pz-legend[^]*playDeepBtn[^]*500盘[^]*pz-radar[^]*AI解析/);
   assert.equal(box.innerHTML.match(/pz-cut-risk/g).length,2);
   ui.triggerDeepRollout(true);
-  assert.deepEqual(requests[0][1],{puzzle_id:"live:one",n:500,other_idx:pick.action_idx});
+  assert.deepEqual(requests[0][1],{puzzle_id:"live:one",n:500,other_id:pick.action_id});
   assert.match(box.innerHTML,/模拟中 \(0\/500\)…[^]*取消/);
   ui.triggerDeepRollout(true);
   resolveStart(reply({job_id:"early"}));
@@ -737,18 +839,18 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   resolvePoll(reply({job_id:"late",status:"ready",data:{},n:500}));
   await flush();
   assert.deepEqual(requests.at(-1),["/api/puzzle_cancel_analysis",{job_id:"late"}]);
-  assert.match(box.innerHTML,/pz-score-head[^]*Satori 2\.0 推荐度/);
+  assert.match(box.innerHTML,/pz-score-head[^]*satori-3\.0 推荐度/);
   assert.doesNotMatch(box.innerHTML,/pz-comparison|pz-radar|playDeepBtn|牌效|ΔQ|与首选一致/);
   assert.equal(box.innerHTML.match(/pz-score-row/g).length,1);
   assert.equal(run("liveCard.analysis"),undefined);
   ui.renderPlayCoach({...bad,puzzle_id:"live:two",pick:{...pick,mjai_type:"reach"}});
-  assert.doesNotMatch(box.innerHTML,/pz-radar/);
+  assert.match(box.innerHTML,/pz-radar/);
   ui.triggerDeepRollout(true);
   resolveStart(reply({job_id:"done"}));
   await flush();
   const data = {
-    [other.action_idx]:{win_rate:30,deal_in_rate:8,robust_ev:100},
-    [pick.action_idx]:{win_rate:25,deal_in_rate:12,robust_ev:-50},
+    [other.action_id]:{win_rate:30,deal_in_rate:8,robust_ev:100},
+    [pick.action_id]:{win_rate:25,deal_in_rate:12,robust_ev:-50},
   };
   resolvePoll(reply({job_id:"done",status:"ready",data,n:500}));
   await flush();
@@ -811,7 +913,7 @@ test("legacy pressure renders the expert tip without a diagram or redundant tabl
   assert.match(ui.puzzleDiffCard(data,data.ranked[1],[],diff),/pz-hand-diagram/);
 });
 
-test("import never restores original-condition simulation results",async () => {
+test("import rejects mismatched simulation models and action slots",async () => {
   const {ui,run} = session();
   const data = copy(example);
   const [first,second] = data.satori_options;
@@ -835,21 +937,37 @@ test("replay-only imports send game actions without saved grades or choices",asy
     assert.deepEqual(JSON.parse(opts.body),{...replay,max_choices:4});
     return {ok:true,json:async () => response};
   };
-  const input = {...example,model:"other", replay:{...replay,q:12,grade:"ok"},user_choice:{letter:"A"}};
+  const input = {...example,model:"satori-2.0", replay:{...replay,q:12,grade:"ok"},user_choice:{letter:"A"}};
   await ui.applyImportedJson(input);
   assert.equal(called,1);
   assert.equal(run("pzData"),response);
-  await assert.rejects(ui.applyImportedJson({...input,replay:null}),/无法重新评估/);
+  await assert.rejects(ui.applyImportedJson({...input,model:"other",replay:null}),/无法重新评估/);
   await assert.rejects(ui.applyImportedJson({...input,model:MODEL,schema:"old",replay:null}),/无法重新评估/);
   assert.equal(run("pzData"),response);
   assert.throws(()=>ui.checkedSatori({model_tag:"other"}),/版本不匹配/);
 });
 
+test("drawn and concealed copies retain separate native IDs", async () => {
+  const {ui,run} = session();
+  const sample = copy(example);
+  const moves = sample.satori_options;
+  moves[0].native_mjai = {tsumogiri:false};
+  moves[1] = {...moves[0],action_id:142,letter:"B",native_mjai:{tsumogiri:true}};
+  await ui.applyImportedJson(sample,"puzzle");
+  const pool = run("pzData.ranked");
+  assert.match(ui.puzzleActionName(pool[0]),/（手切）$/);
+  assert.match(ui.puzzleActionName(pool[1]),/（摸切）$/);
+  assert.equal(ui.physicalDiscard(pool,"8m",false).action_id,140);
+  assert.equal(ui.physicalDiscard(pool,"8m",true).action_id,142);
+  assert.equal(ui.physicalDiscard([pool[0]],"8m",true,pool[0]),undefined);
+  assert.deepEqual(copy(ui.buildCurrentExportPayload().payload.satori_options.map(o=>o.action_id)),[140,142,300,480]);
+});
+
 test("an invalid or repeated action cannot steal another option's stored score",async () => {
   const {ui} = session();
-  for (const value of ["15",example.satori_options[0].action_idx,46,137,null]) {
+  for (const value of ["15",example.satori_options[0].action_id,-1,682,null]) {
     const sample = copy(example);
-    sample.satori_options[1].action_idx = value;
+    sample.satori_options[1].action_id = value;
     await assert.rejects(ui.applyImportedJson({...sample,replay:null}),/无法重新评估/);
   }
 });
@@ -891,14 +1009,14 @@ test("Paipu ledger shows dated rows and a library summary, hiding headers for em
   assert.equal(summary.textContent,"2 局 · 1 题");
 });
 
-test("older reviews show only final scores until a successful Satori 2.0 rescore",async () => {
+test("older reviews show only final scores until a successful Satori 3.0 rescore",async () => {
   const {ui,run,list} = session();
-  const row = {model_tag:"Satori 1.0",category:"majsoul",id:"replay1",rank:2,score:30900,overall_play:51,bad_count:77};
+  const row = {model_tag:"satori-2.0",category:"majsoul",id:"replay1",rank:2,score:30900,overall_play:51,bad_count:77};
   ui.row = row;
   run("paipuLibEntries=[row];renderPaipuLibrary()");
   assert.match(list.innerHTML,/class="pl-row-card"[^>]*data-rank="2"/);
   assert.match(list.innerHTML,/class="pl-rank">2位<\/b>\s*<span class="pl-score">30,900<\/span>/);
-  assert.match(list.innerHTML,/title="Satori 重评"[^>]*>\s*重评<\/button>/);
+  assert.match(list.innerHTML,/title="用 satori-3.0 重新复盘"[^>]*>\s*重评<\/button>/);
   assert.doesNotMatch(list.innerHTML,/51分|错题\(77\)/);
   const entry = {...row,model_tag:MODEL,bad_count:0,overall_play:80};
   const calls = [];
@@ -909,7 +1027,7 @@ test("older reviews show only final scores until a successful Satori 2.0 rescore
   await Promise.all([ui.reviewSavedPaipu(row.id),ui.reviewSavedPaipu(row.id)]);
   assert.deepEqual(calls,[["/api/paipu/review/replay1","POST"],["/api/paipu/list?category=all",undefined]]);
   assert.match(list.innerHTML,/80分/);
-  assert.doesNotMatch(list.innerHTML,/Satori 重评/);
+  assert.doesNotMatch(list.innerHTML,/用 satori-3.0 重新复盘/);
 });
 
 function librarySession() {
@@ -1363,8 +1481,8 @@ test("review URL opens a saved replay on the requested seat", async () => {
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const ok = data => ({ok:true,json:async()=>data});
 
-for (const [choice, other] of [["A", 28], ["D", 28], ["tie", 28], ["free", 0]]) {
-  test("public pre-run, submitted action and 500 targets: " + choice, async () => {
+for (const [choice, other] of [["A", 560], ["D", 560], ["tie", 560], ["free", 0]]) {
+  test("manual 500 pair after answer: " + choice, async () => {
     const {ui,run} = session();
     run("renderPuzzleAnswer=recordPuzzleAnswer=()=>{}");
     const calls = [];
@@ -1372,44 +1490,40 @@ for (const [choice, other] of [["A", 28], ["D", 28], ["tie", 28], ["free", 0]]) 
     ui.fetch = async (path, opts) => {
       if (path.endsWith("explain_diff")) return ok({});
       if (!opts) {
-        const data = {7:{n_rollouts:n}};
+        const data = {140:{n_rollouts:n}};
         if (idx !== undefined) data[idx] = {n_rollouts:n};
         return ok({status:"ready",job_id:"run"+n,n,data});
       }
       const body = JSON.parse(opts.body);
       calls.push([path,body]);
       if (path.endsWith("cancel_analysis")) return ok(body);
-      if (path.endsWith("select_action")) idx = body.other_idx;
-      else ({n,other_idx:idx} = body);
+      if (path.endsWith("select_action")) idx = body.other_id;
+      else ({n,other_id:idx} = body);
       return ok({job_id:"run"+n});
     };
     await ui.applyImportedJson(copy(example),"puzzle");
-    run("pzData.puzzle_id='paired-eight'; startRollout()");
+    run("pzData.puzzle_id='paired-eight'");
     await flush();
-    assert.deepEqual(calls,[["/api/puzzle_public_rollout",{puzzle_id:"paired-eight",n:80}]]);
-    assert.deepEqual(Object.keys(run("pzData.analysis")), ["7"]);
+    assert.deepEqual(calls, []);
     if (choice === "free") {
-      run("pzData.mode='free';pzData.all_legal=[...pzData.ranked,{action_idx:0}]");
+      run("pzData.mode='free';pzData.all_legal=[...pzData.ranked,{action_idx:0,action_id:0}]");
       ui.answerFreeAction(0);
     } else if (choice === "tie") {
       run("pzData.options.find(o => o.letter === 'D').q = pzData.ranked[0].q - .25");
       ui.answerPuzzle("D");
     } else ui.answerPuzzle(choice);
     await flush();
-    assert.equal(calls.length,other === undefined ? 1 : 2);
-    if (other !== undefined) assert.deepEqual(calls[1],
-      ["/api/puzzle_select_action",{job_id:"run80",other_idx:other}]);
-    const keys = other === undefined ? ["7"] : ["7",String(other)].sort();
-    assert.deepEqual(Object.keys(run("pzData.analysis")).sort(),keys);
+    assert.equal(calls.length,0);
+    const keys = ["140",String(other)].sort();
     ui.triggerDeepRollout();
     await flush();
     assert.deepEqual(calls.filter(([url])=>url.endsWith("public_rollout")).at(-1)[1],
-      copy({puzzle_id:"paired-eight",n:500,other_idx:other,base_job_id:"run80"}));
+      copy({puzzle_id:"paired-eight",n:500,other_id:other}));
     assert.equal(run("pzData.n_rollouts"),500);
     assert.deepEqual(Object.keys(run("pzData.analysis")).sort(),keys);
     ui.stopRollout();
     await flush();
-    assert.deepEqual(calls.at(-1),["/api/puzzle_cancel_analysis",{job_id:"run500"}]);
+    assert.equal(calls.length,1);
   });
 }
 
@@ -1426,19 +1540,19 @@ test("late starts and polls cannot cancel or overwrite a new import",async () =>
     }
     if (opts) return ++count === 1 ? lateStart.promise : ok({job_id:"id"+count});
     if (path.endsWith("id2")) return latePoll.promise;
-    return ok({job_id:"id3",status:"ready",n:80,data:{7:{win_rate:30}}});
+    return ok({job_id:"id3",status:"ready",n:500,data:{140:{win_rate:30}}});
   };
   for (let i=0;i<3;i++) {
     await ui.applyImportedJson(copy(example),"puzzle");
-    run("pzData.puzzle_id='paired-eight'; startRollout()");
+    run("pzData.puzzle_id='paired-eight'; launchRollout(pzData,560)");
     await flush();
   }
   lateStart.resolve(ok({job_id:"id1"}));
-  latePoll.resolve(ok({job_id:"id2",status:"ready",n:500,data:{7:{win_rate:90}}}));
+  latePoll.resolve(ok({job_id:"id2",status:"ready",n:500,data:{140:{win_rate:90}}}));
   await flush();
   assert.deepEqual(cancelled.sort(),["id1","id2"]);
-  assert.equal(run("pzData.analysis[7].win_rate"),30);
-  assert.equal(run("pzData.n_rollouts"),80);
+  assert.equal(run("pzData.analysis[140].win_rate"),30);
+  assert.equal(run("pzData.n_rollouts"),500);
 });
 
 test("export preserves public route, cost and paired evidence", async () => {
@@ -1447,8 +1561,8 @@ test("export preserves public route, cost and paired evidence", async () => {
   const pz = run("pzData");
   const row = {model_tag:MODEL,wins:12,deal_ins:10,avg_deal_in_pts:5800,draw_tenpai_rate:null,
     route_yaku_n:21,route_yaku:[{name:"立直",pct:72}],paired_tie_pct:48};
-  pz.analysis = {[pz.ranked[0].action_idx]:row};
-  const item = ui.buildCurrentExportPayload().payload.satori_options.find(o => o.action_idx === pz.ranked[0].action_idx);
+  pz.analysis = {[pz.ranked[0].action_id]:row};
+  const item = ui.buildCurrentExportPayload().payload.satori_options.find(o => o.action_id === pz.ranked[0].action_id);
   for (const [k,v] of Object.entries(row)) assert.deepEqual(item.intent[k],v);
 });
 
@@ -1465,8 +1579,8 @@ function puzzleScene(kind="dahai", actor=1) {
   node("pzRiichiBar1").classList.toggle=(_,on)=>{scene.stick=on;};
   ui.requestAnimationFrame=()=>{};
   run(`activeTab="puzzle"; renderPuzzle=realRenderPuzzle; pzData=question;
-    renderMajsoulQueueBar=recordPuzzleAnswer=submitRolloutPick=loadPuzzleLessonEvidence=
-    stopRollout=startRollout=syncPuzzleRoom=renderPuzzleStats=_applyDockModeUi=()=>{};
+    renderMajsoulQueueBar=recordPuzzleAnswer=loadPuzzleLessonEvidence=
+    stopRollout=syncPuzzleRoom=renderPuzzleStats=_applyDockModeUi=()=>{};
     renderPuzzleAnswer=()=>{document.getElementById("answer").visible=pzRevealed};
     renderPuzzle()`);
   return scene;
@@ -1560,4 +1674,74 @@ test("free puzzle previews legal red fives only and keeps live pulses isolated",
   ui.clearOpponentCues("pz");
   assert.ok(node("#river1 .riichi-tile").classList.contains("opponent-pulse"));
   assert.ok(!node("#pzHumanHand .mine + .tile").classList.contains("opponent-pulse"));
+});
+
+test("old opening replay defaults to empty steps and old scores need no native ID", async () => {
+  const {ui,run} = session();
+  const data = copy(example);
+  data.model = "satori-2.0";
+  for (const o of data.satori_options) delete o.action_id;
+  await ui.applyImportedJson(data,"puzzle");
+  assert.equal(run("puzzleGrade(pzData.ranked[1])"),"mid");
+  delete data.model;
+  await ui.applyImportedJson(data,"puzzle");
+  assert.equal(run("pzData.model_tag"),"satori-2.0");
+  let sent;
+  ui.fetch = async (_, opts) => {
+    sent = JSON.parse(opts.body);
+    return ok({model_tag:MODEL,board:{round_label:"东一"},turn:1});
+  };
+  await ui.applyImportedJson({...data,replay:{seed:11}},"puzzle");
+  assert.deepEqual(sent,{seed:11,steps:[],max_choices:4});
+});
+
+test("current saved simulation and Q-only native grades survive a round trip", async () => {
+  const {ui,run} = session();
+  const data = copy(example);
+  data.satori_options[0].intent = {model_tag:MODEL,n_rollouts:500,win_rate:30};
+  data.analysis = {model_tag:MODEL,data:{560:{win_rate:21}}};
+  await ui.applyImportedJson(data,"puzzle");
+  const target = run("pzData");
+  assert.equal(ui.puzzleGrade(target.ranked[1]),"ok");
+  const html = ui.puzzleDiffCard(target,target.ranked[0],[]);
+  assert.match(html,/500盘精算[^]*30\.0%[^]*21\.0%/);
+  assert.doesNotMatch(html,/id="pzDeepBtn"/);
+  assert.equal(ui.buildCurrentExportPayload().payload.satori_options[1].intent.win_rate,21);
+});
+
+test("pair-specific teaching ignores out-of-order replies and reuses completed pairs", async () => {
+  const {ui,run} = session();
+  await ui.applyImportedJson(copy(example));
+  const target = run("pzData");
+  const [a,b,c] = target.ranked;
+  const calls = [];
+  ui.fetch = (path,opts) => {
+    const req = Promise.withResolvers();
+    calls.push({...req, body:JSON.parse(opts.body)});
+    return req.promise;
+  };
+  let redraws = 0;
+  ui.renderPuzzleAnswer = () => redraws++;
+  ui.answerPuzzle(a.letter);
+  function select(move) {
+    const row = {dataset:{compare:String(move.action_id)}};
+    ui.bindPuzzleEvidence({querySelectorAll:s=>s==="[data-compare]"?[row]:[],querySelector:()=>null});
+    row.onclick();
+  }
+  select(c);
+  assert.equal(ui.pickedAlternative(),c.action_id);
+  assert.deepEqual(calls.map(r=>r.body.user_pai),[b.pai,c.pai]);
+  calls[1].resolve(ok({explanation:{summary:"第三手",diagram:{kind:"blocks"}}}));
+  await flush();
+  calls[0].resolve(ok({explanation:{summary:"已过期"}}));
+  await flush();
+  assert.equal(redraws,2);
+  assert.deepEqual(Object.keys(target._evidence),["140::300"]);
+  assert.equal(target._evidence[ui.lessonKey(target,a)].explanation.diagram.kind,"blocks");
+  select(b);
+  calls[2].resolve(ok({explanation:{summary:"第二手"}}));
+  await flush();
+  select(c);
+  assert.equal(calls.length,3);
+  assert.equal(target._evidence[ui.lessonKey(target,a)].explanation.summary,"第三手");
 });

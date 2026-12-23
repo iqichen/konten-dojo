@@ -1,0 +1,154 @@
+{
+  "bot": "C",
+  "decisions": 7173,
+  "excluded_echoes": 66,
+  "holdout": [
+    3100010000009,
+    3100010000010,
+    3100010000011
+  ],
+  "pt_to_delta_q": 17.76328491467708,
+  "pair_scope": "Recorded top actions, best variant per shared legacy slot. Signed Q in B order. Grades use absolute gaps.",
+  "train": {
+    "n": 40181,
+    "median_ratio": 14.562299652593602,
+    "signed_r2": -2.930462917367277,
+    "magnitude_r2": -4.330341319819683,
+    "direction_agreement": 0.8330554242054703,
+    "teacher": {
+      "excellent": 0.056867673776162864,
+      "middle": 0.19230482068639407,
+      "bad": 0.750827505537443
+    },
+    "predicted": {
+      "excellent": 0.11283940170727458,
+      "middle": 0.243398621238894,
+      "bad": 0.6437619770538314
+    },
+    "grade_agreement": 0.6374903561384734
+  },
+  "held_out": {
+    "n": 14548,
+    "median_ratio": 14.678703134986295,
+    "signed_r2": -3.133276826185466,
+    "magnitude_r2": -4.7135878761403145,
+    "direction_agreement": 0.825405554028045,
+    "teacher": {
+      "excellent": 0.058839703051965904,
+      "middle": 0.19390981578223812,
+      "bad": 0.747250481165796
+    },
+    "predicted": {
+      "excellent": 0.1158234808908441,
+      "middle": 0.2502062139125653,
+      "bad": 0.6339703051965906
+    },
+    "grade_agreement": 0.6329392356337641
+  },
+  "fit": "Training median of abs(delta_q)/delta_pt for abs(delta_q)<=3 and delta_pt>0",
+  "grades": {
+    "excellent_max": 0.25,
+    "bad_min": 1.25
+  },
+  "competitive": {
+    "train": {
+      "n": 20076,
+      "median_ratio": 13.584755382242424,
+      "signed_r2": -6.3419259711100695,
+      "magnitude_r2": -16.386203138951984,
+      "direction_agreement": 0.704323570432357,
+      "teacher": {
+        "excellent": 0.11381749352460649,
+        "middle": 0.38488742777445706,
+        "bad": 0.5012950787009365
+      },
+      "predicted": {
+        "excellent": 0.1911237298266587,
+        "middle": 0.36361825064753933,
+        "bad": 0.44525801952580196
+      },
+      "grade_agreement": 0.4327057182705718
+    },
+    "held_out": {
+      "n": 7292,
+      "median_ratio": 13.799582579418031,
+      "signed_r2": -7.7804715495866805,
+      "magnitude_r2": -20.073414945434507,
+      "direction_agreement": 0.695693911135491,
+      "teacher": {
+        "excellent": 0.11738891936368623,
+        "middle": 0.3868623148656061,
+        "bad": 0.49574876577070764
+      },
+      "predicted": {
+        "excellent": 0.1962424574876577,
+        "middle": 0.3643719144267691,
+        "bad": 0.43938562808557324
+      },
+      "grade_agreement": 0.4373285792649479
+    }
+  },
+  "risk_model": "native",
+  "cv": {
+    "native": {
+      "n": 43610,
+      "brier": 0.02193405036482391,
+      "ece": 0.0026089390762857683
+    },
+    "platt": {
+      "n": 43610,
+      "brier": 0.021955363809263606,
+      "ece": 0.002778099569612202
+    },
+    "folds": 9
+  },
+  "held_out_risk": {
+    "native": {
+      "n": 15672,
+      "brier": 0.025469682760566294,
+      "ece": 0.005192340327164444
+    },
+    "platt": {
+      "n": 15672,
+      "brier": 0.025408800874997955,
+      "ece": 0.00422520506566772
+    }
+  },
+  "anchor_population": "Held-out recorded discards including joint reach",
+  "anchor_n": 16264,
+  "percentiles": [
+    5,
+    50,
+    95
+  ],
+  "anchors": {
+    "win_chance": [
+      0.010675704342270364,
+      0.1262384901783662,
+      0.37980672857436837
+    ],
+    "hand_value": [
+      1976.5050721050013,
+      5534.35226298849,
+      10660.851640169927
+    ],
+    "deal_in_safety": [
+      0.8283561886048265,
+      0.9993126190936636,
+      0.9999895096175649
+    ],
+    "loss_control": [
+      -17994.918927437964,
+      -3804.890260991575,
+      -0.8840736112119889
+    ]
+  },
+  "c_fit_seconds": 35.35,
+  "c_train_n": 6398,
+  "c_val_n": 2346,
+  "c_val_median_ratio": 16.83932096234242,
+  "pt_grades": {
+    "excellent_max_pt": 0.02,
+    "bad_min_pt": 0.09
+  }
+}

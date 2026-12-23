@@ -30,6 +30,21 @@ def same_finish():
 
 
 class ReadTests(unittest.TestCase):
+    def test_per_seat_risk_and_conditional_cost(self):
+        from backend.analysis.pressure_read import model_evidence
+        axes = dict.fromkeys(("speed", "shape", "win", "value", "safety", "control"), 50)
+        high = dict(p_deal_in_now=.09, conditional_loss=6200, teaching_axes=axes,
+                    opponents=[dict(relative=side, deal_in_prob=p) for side, p in
+                               zip(("shimocha", "toimen", "kamicha"), (.01, .06, .02))])
+        low = dict(p_deal_in_now=.01, teaching_axes=dict(axes, safety=80))
+        pair = dict(ai_pai="1m", user_pai="2m")
+        gap, estimate, gains = model_evidence(pair, [low, high])
+        self.assertAlmostEqual(gap, .08)
+        self.assertIn("主要防对家", estimate)
+        self.assertIn("6200点", estimate)
+        self.assertEqual(gains["safety"], 30)
+        self.assertEqual(model_evidence(pair, [{}, high]), (None, "", {}))
+
     @patch("backend.teaching.explanation_composer.hand_diagram", side_effect=AssertionError)
     def test_last_terminal_is_not_genbutsu_by_count(self, diagram):
         for a, b in [("1m", "9s"), ("9s", "1m")]:

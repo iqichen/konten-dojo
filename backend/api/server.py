@@ -1,4 +1,5 @@
 import base64
+from contextlib import asynccontextmanager
 from collections import OrderedDict
 import gzip
 import json
@@ -52,7 +53,21 @@ def _normalize_diffs(diffs: List[str]) -> List[str]:
     return [d if d in DIFFICULTY_PRESETS else "saint" for d in (list(diffs) + ["saint", "saint", "saint"])[:3]]
 
 
-app = FastAPI(version=APP_VERSION, title="魂天道场 · 本地日麻训练台")
+def _warmup_puzzles():
+    try:
+        get_puzzle_bank().warmup()
+    except Exception as exc:
+        print(f"[Satori] 首题预热失败 {exc}", flush=True)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if os.getenv("DOJO_SKIP_WARMUP") != "1":
+        threading.Thread(target=_warmup_puzzles, name="puzzle-warmup", daemon=True).start()
+    yield
+
+
+app = FastAPI(lifespan=lifespan, version=APP_VERSION, title="魂天道场 · 本地日麻训练台")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -165,7 +180,7 @@ def api_new_game(req: NewGameReq):
 
 @app.post("/api/action")
 def api_action(req: ActionReq):
-    return get_session().apply_human_action(req.action_idx)
+    return get_session().apply_human_action(req.action_idx, req.action_id)
 
 
 @app.post("/api/undo")
@@ -218,9 +233,10 @@ def api_health():
 def api_public_rollout(req: PublicRolloutReq):
     try:
         bank = get_puzzle_bank()
-        inputs = (get_session().live_public_inputs(req.puzzle_id, req.n, req.other_idx)
+        inputs = (get_session().live_public_inputs(req.puzzle_id, req.n, req.other_idx, req.other_id)
                   if req.puzzle_id.startswith("live:") else bank.public_inputs(req.puzzle_id))
-        return bank.start_analysis(*inputs, req.n, req.other_idx, base_job_id=req.base_job_id)
+        return bank.start_analysis(*inputs, req.n, req.other_idx, base_job_id=req.base_job_id,
+                                   other_id=req.other_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -228,9 +244,22 @@ def api_public_rollout(req: PublicRolloutReq):
 @app.post("/api/puzzle_select_action")
 def api_select_action(req: SelectActionReq):
     try:
-        return get_puzzle_bank().select_action(req.job_id, req.other_idx)
+        if req.other_idx is None and req.other_id is None:
+            raise ValueError("需要指定模拟动作")
+        return get_puzzle_bank().select_action(req.job_id, req.other_idx, req.other_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/puzzle/prefetch")
+def api_puzzle_prefetch(enabled: bool, client_id: Optional[str] = None,
+                        stage: Optional[str] = None, num_choices: Optional[int] = None,
+                        level: Optional[str] = None):
+    try:
+        get_puzzle_bank().set_prefetch(enabled, client_id, stage=stage, num_choices=num_choices, level=level)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True}
 
 
 @app.post("/api/puzzle")
@@ -241,9 +270,15 @@ def api_puzzle(req: PuzzleReq):
 @app.post("/api/puzzle_explain_diff")
 def api_puzzle_explain_diff(req: ExplainDiffReq):
     try:
-        return explain_discard(req.board, req.ai_pai, req.user_pai,
-                               evidence=req.evidence,
-                               ai_reach=req.ai_reach, user_reach=req.user_reach, draws=req.draws)
+        evidence = req.evidence
+        if (req.model_tag not in (None, MODEL_TAG) or not evidence or len(evidence) != 2
+                or not all(o.get("radar_v") == 3 and o.get("action_id") is not None
+                           and o.get("pai", tile) == tile for o, tile in
+                           zip(evidence, (req.ai_pai, req.user_pai)))):
+            evidence = None
+        result = explain_discard(req.board, req.ai_pai, req.user_pai, evidence=evidence,
+                                 ai_reach=req.ai_reach, user_reach=req.user_reach, draws=req.draws)
+        return dict(result, model_tag=MODEL_TAG if evidence else None)
     except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
         raise HTTPException(status_code=400, detail=f"无效牌面或切牌：{exc}") from exc
 
@@ -299,6 +334,7 @@ def api_import_as_puzzle(req: ImportGameReq):
             max_choices=req.max_choices,
             init_state=req.init_state,
             must_include_idx=req.actual_idx,
+            must_include_id=req.actual_id,
             must_include_label=req.actual_label,
         )
     except ValueError as exc:
@@ -579,6 +615,7 @@ def api_get_majsoul_import_job(job_id: str):
 
 def _public_import_job(job):
     return {
+        "model_tag": MODEL_TAG,
         "job_id": job["job_id"],
         "mode": job["mode"],
         "pov_seat": job["pov_seat"],
@@ -616,6 +653,7 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
         raise HTTPException(status_code=400, detail=str(exc))
 
     meta = {
+        "model_tag": MODEL_TAG, "actual_id": it.get("actual_id", it.get("action_id")),
         "job_id": job["job_id"],
         "item_index": idx,
         "total_items": len(items),
@@ -654,6 +692,7 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
             max_choices=req.num_choices,
             init_state=spec["init_state"],
             must_include_idx=it.get("actual_idx"),
+            must_include_id=meta["actual_id"],
             must_include_label=it.get("actual"),
         )
     except ValueError as exc:

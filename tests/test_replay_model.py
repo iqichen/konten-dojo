@@ -16,7 +16,7 @@ def review(points=80, pov=2):
     seats = []
     for i in range(4):
         moves = [dict(ev_idx=12, turn=4, actual_label="5s", best_label="8p",
-                      actual_idx=22, q_loss=1.25)] if i == 2 else []
+                      actual_idx=22, actual_id=440, best_id=320, q_loss=1.25)] if i == 2 else []
         seats.append(dict(seat=i, name=f"player{i}", rank=i+1, score=40000-10000*i,
                           overall_play=points+i, overall_luck=60-i, bad_moves=len(moves),
                           rounds=[dict(idx=3, label="东四局", bad_moves=moves)]))
@@ -135,6 +135,7 @@ class ArchiveSourceTests(unittest.TestCase):
         entry = store.archive_majsoul(RAW, review())
         self.assertEqual(entry["model_tag"], MODEL_TAG)
         self.assertEqual((entry["overall_play"], entry["bad_count"]), (82, 1))
+        self.assertEqual(entry["seats"][2]["bads"][0]["actual_id"], 440)
         self.assertEqual(entry["seats"][2]["bads"][0]["best"], "8p")
         self.assertEqual(store.list_entries("majsoul"), [entry])
         for category in ("puzzle", "play"):
@@ -170,7 +171,9 @@ class ArchiveSourceTests(unittest.TestCase):
         self.assertEqual(old_review["rank"], 3)
         self.assertEqual(old_puzzle["id"], snapshot["id"])
         self.assertNotIn("subtitle", old_puzzle)
-        for field in ("overall_play", "bad_count", "seats", "filename", "rel_path", "model_tag"):
+        self.assertTrue(old_review["read_only"])
+        self.assertIsNone(old_review["model_tag"])
+        for field in ("overall_play", "bad_count", "seats", "filename", "rel_path"):
             self.assertNotIn(field, old_review)
         self.assertEqual(store.list_entries("majsoul"), [old_review])
         self.assertEqual(self.index.read_bytes(), before)

@@ -7,7 +7,7 @@ const DIFF_OPTS = [
 ];
 
 let gState = null;
-const SATORI_MODEL_TAG = "Satori 2.0";
+const SATORI_MODEL_TAG = "satori-3.0";
 function checkedSatori(data) {
   if (data?.model_tag !== SATORI_MODEL_TAG) throw new Error("模型版本不匹配，请刷新后重试。");
   return data;
@@ -163,6 +163,13 @@ function actionButton(kind, label, click, letter = "") {
   const {cls, ch} = actionSealMeta(kind);
   const suffix = letter ? `<span class="pz-btn-let">${letter}</span>` : "";
   return `<button class="act-btn ${cls}" onclick="${click}"><span class="act-seal ${cls}">${ch}</span><span>${label}</span>${suffix}</button>`;
+}
+
+function physicalDiscard(actions, pai, drawn, fallback) {
+  return actions.find(a => (a.tile ?? a.pai) === pai &&
+    ["discard", "dahai"].includes(a.kind ?? a.mjai_type) &&
+    (a.native_mjai?.tsumogiri ?? a.tsumogiri) === !!drawn) ??
+    ((fallback?.native_mjai?.tsumogiri ?? fallback?.tsumogiri) == null ? fallback : undefined);
 }
 
 function tableActions(actions) {

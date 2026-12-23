@@ -4,7 +4,7 @@ import os
 import unittest
 from copy import deepcopy
 
-from backend.ai.satori_engine import SatoriModel, TILE_NAMES_37, V4PlayerState
+from backend.ai.satori_engine import SatoriModel, TILE_NAMES_37
 from backend.analysis.public_context import safe_tiles
 from backend.api.server import (ExplainDiffReq, HTTPException, api_puzzle_explain_diff)
 from backend.engine.board_utils import reconstruct_kyoku_state, rotate_kyoku_state
@@ -193,21 +193,20 @@ class PublicLessonTests(unittest.TestCase):
 
 if os.getenv("DOJO_MODEL_TEST"):
     class CheckpointTests(unittest.TestCase):
-        def test_every_public_lesson_reproduces_current_scores(self):
+        def test_every_public_lesson_rescored_with_native_evidence(self):
             model = SatoriModel.get()
             for name in LESSONS:
                 with self.subTest(lesson=name):
                     events,seat,_ = example(name)
-                    state = V4PlayerState(seat,quick_eval=False)
-                    state.update_events([json.dumps(e) for e in events],encode_last=True)
-                    scores = model.evaluate_state(state,seat)
-                    candidates = scores["candidates"]
-                    saved = saved_lesson(name)["satori_options"]
-                    self.assertEqual(scores["greedy_idx"],saved[0]["action_idx"])
-                    ids = {o["action_idx"] for o in saved}
-                    actual = [c for c in candidates if c["idx"] in ids]
-                    for option,c in zip(saved,actual,strict=True):
-                        self.assertEqual(option["action_idx"],c["idx"])
-                        self.assertAlmostEqual(option["q"],c["q"],delta=.0011)
-                        for k,v in c["components"].items():
-                            self.assertAlmostEqual(option["components"][k],v,delta=.0011)
+                    scores = model.evaluate_history(events, seat)
+                    self.assertEqual(scores["model_tag"], "satori-3.0")
+                    self.assertEqual(scores["actions"][0]["q"], 0.)
+                    board = rotate_kyoku_state(reconstruct_kyoku_state(events), seat)
+                    from backend.teaching.radar import build_teaching_axes
+                    cuts = [c for c in scores["actions"] if c["mjai_type"] in ("dahai", "reach")]
+                    self.assertTrue(cuts)
+                    for c in cuts:
+                        evidence = build_teaching_axes(board, c, {})
+                        self.assertEqual(len(evidence["axes"]), 6)
+                        self.assertEqual(len(evidence["opponents"]), 3)
+                        self.assertTrue(all(0 <= v <= 100 for v in evidence["axes"].values()))

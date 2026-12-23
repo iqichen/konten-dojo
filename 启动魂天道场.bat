@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Konten Dojo 4.6.2
+title Konten Dojo 4.7.0
 chcp 65001 >nul
 pushd "%~dp0" || exit /b 1
 
@@ -11,8 +11,8 @@ if not exist ".venv\Scripts\python.exe" (
 
 ".venv\Scripts\python.exe" auto_update.py
 
-if not exist "models\satori-2.0\model.pt" (
-    echo 缺少 Satori 2.0 权重，请检查网络或按 docs\GUIDE.md 手动放入 models\satori-2.0\model.pt。
+if errorlevel 1 (
+    echo Python 依赖同步或 Satori 3.0 模型包校验失败，请检查网络或参阅 docs\GUIDE.md。
     goto failed
 )
 

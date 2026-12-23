@@ -126,7 +126,7 @@ function toggleLiveCoach() {
 function drawLiveCard() {
   if (!liveCard) return;
   const d = liveCard;
-  const lesson = d.grade === "ok" && !d.summary_label ? null : {
+  const lesson = d.grade === "ok" && !d.summary_label && d.topic !== "手切与摸切" ? null : {
     topic:d.topic, theme:d.theme, points:d.points, tip:{lead:d.text, follow:d.plan}, diagram:d.diagram,
   };
   document.getElementById("playCoach").innerHTML =
@@ -150,9 +150,9 @@ function renderPlayCoach(d) {
   box.replaceChildren();
   liveCard = null;
   if (!d) return;
-  const ranked = d.grade === "ok" && !d.summary_label ? [d.pick]
+  const ranked = d.grade === "ok" && !d.summary_label && d.topic !== "手切与摸切" ? [d.pick]
     : d.agreed ? [d.pick, d.other] : [d.other, d.pick];
-  liveCard = {...d, live:true, mode:"free", model_tag:SATORI_MODEL_TAG,
+  liveCard = {...d, live:true, mode:"free", model_tag:d.model_tag ?? SATORI_MODEL_TAG,
     board:{human_hand:[]}, ranked};
   drawLiveCard();
   const side = document.getElementById("playSideBody");
@@ -204,7 +204,7 @@ function render(suppressModal = false) {
   bindDiscardPreview(handEl, {statusId:"playHandStatus", previews:gState.discard_previews, enabled:() => !busy});
   updateTableSection(handEl, hand.map((pai, i) => {
     const isLastDrawn = gState.has_drawn_gap && i === hand.length - 1;
-    const actIdx = discardMap[pai]?.idx;
+    const actIdx = physicalDiscard(legal, pai, isLastDrawn, discardMap[pai])?.idx;
     const canPlay = actIdx !== undefined && !busy;
     let extra = isLastDrawn ? "drawn-gap " : "";
     if (roundIntro?.tsumo?.actor === 0 && i === hand.length - 1) extra += "tsumo-glow ";
@@ -588,7 +588,7 @@ async function doAction(idx) {
     const res = await fetch("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action_idx: idx }),
+      body: JSON.stringify({ action_idx: idx, action_id: before?.legal_actions?.find(a => a.idx === idx)?.action_id ?? undefined }),
     });
     if (!res.ok) {
       const err = await res.text();

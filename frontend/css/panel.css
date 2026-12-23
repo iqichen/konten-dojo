@@ -1043,6 +1043,17 @@
 .pz-score-row[aria-pressed="true"] { border-color:#f4c66b; border-style:dashed; }
 .pz-radar { margin:0; min-width:0; }
 .pz-radar svg { display:block; width:100%; max-width:152px; margin:auto; }
+.pz-radar polygon { filter:drop-shadow(0 0 2px #5eead42b); }
+.pz-radar .pz-seal { cursor:help; }
+.pz-model-facts, .pz-model-detail {
+  grid-column:1/-1; color:#a7cfc1; font-size:11px; line-height:1.55;
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.pz-model-facts { margin-top:-2px; }
+.pz-model-detail { padding:4px 8px; background:#102f2a80; border-radius:6px; }
+.pz-model-detail summary { color:#88d6bf; cursor:pointer; }
+.pz-model-detail p { margin:4px 0; }
+.pz-model-detail b { color:#e2c188; }
 .pz-seal { color:#c8dcd2; }
 .pz-seal.primary { color:#5eead4; filter:drop-shadow(0 0 6px rgba(94,234,212,.55)); }
 .pz-seal.secondary { color:#f5b95b; filter:drop-shadow(0 0 6px rgba(245,185,91,.55)); }
@@ -1059,6 +1070,14 @@
 .pz-public-metric {
   background:rgba(255,255,255,0.028); border:1px solid rgba(154,206,184,0.09);
   border-radius:6px; padding:6px 8px; display:grid; gap:2px; min-width:0; align-content:start;
+}
+.pz-routes[aria-label="和牌路线占比"] .pz-route > div:first-child {
+  flex-wrap:wrap; font-size:10px; gap:4px 8px;
+}
+.pz-routes[aria-label="和牌路线占比"] b { margin-right:auto; }
+@media (prefers-reduced-motion:no-preference) {
+  .pz-public-metric,.pz-outcomes { animation:pz-metric-in .16s ease-out; }
+  @keyframes pz-metric-in { from { opacity:.65; } to { opacity:1; } }
 }
 .pz-public-metric > div { font-size:10px; color:#7e9f93; line-height:1.2; }
 .pz-public-metric > :is(strong,small) {
@@ -1213,6 +1232,11 @@
 .pz-ai-list li::before {
   content: ""; position: absolute; left: 0; top: 7px;
   width: 4px; height: 4px; border-radius: 50%; background: #48b88a;
+}
+.pz-counter-badge {
+  display:inline-block; padding:2px 8px; margin:0 0 6px;
+  border:1px solid #cdab68; border-radius:5px;
+  color:#ffdfa0; background:#48371e; font-size:12px; letter-spacing:.12em;
 }
 .pz-lesson-goal { margin:4px 0 10px; font-size:14px; color:#e1eee5; line-height:1.65; }
 .pz-lesson-goal b { display:block; color:#f4d18a; font-size:12px; }

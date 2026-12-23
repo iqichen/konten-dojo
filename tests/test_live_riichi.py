@@ -1,6 +1,7 @@
 """Synthetic decisions with a known legal opportunity to declare riichi."""
 
 from copy import deepcopy
+from tests.lesson_fixtures import native_cut
 import unittest
 
 from backend.teaching.live_coach import _cut
@@ -21,7 +22,8 @@ class LiveRiichiTests(unittest.TestCase):
         notes = []
         for declared in (False, True):
             exp = explain_discard(view, cut, cut, ai_reach=declared, user_reach=not declared)["explanation"]
-            reach, quiet = (dict(pai=cut, mjai_type=k) for k in ("reach", "dahai"))
+            reach, quiet = native_cut(cut, reach=True), native_cut(cut)
+            self.assertEqual(reach["action_id"], quiet["action_id"] + 4)
             live = _cut(view, reach, quiet) if declared else _cut(view, quiet, reach)
             self.assertEqual(live["topic"], "立直抉择")
             for key in ("topic", "tip", "diagram"):

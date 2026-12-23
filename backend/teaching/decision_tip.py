@@ -65,11 +65,9 @@ def attribution(c, gaps):
     if not gaps:
         return ""
     a = TILE_CN[c["ai_pai"]]
-    if gaps["residual"] >= .2 and gaps["residual"] > sum(abs(gaps[k]) for k in gaps if k != "residual"):
-        return "分差主要来自「势」，难以归因于具体牌理"
     if (c["ai_shanten"] == c["user_shanten"] and abs(c["ai_ukeire"] - c["user_ukeire"]) <= 2
-            and gaps["shape"] >= .2 and gaps["shape"] > abs(gaps["residual"])):
-        return f"进张相近，Satori 认为切{a}后的牌形更优"
+            and gaps["shape"] >= 10):
+        return f"进张相近，切{a}后的牌形评分更高"
     return ""
 
 
@@ -126,3 +124,43 @@ def hand_direction(view, c):
     x, y = mjai_to_deaka(c["ai_pai"]), mjai_to_deaka(c["user_pai"])
     structure = bool(note or tile_block(hand, y) or (hand[x] and tile_block(hand, x)))
     return kind, note, structure
+
+
+def outcome_points(evidence):
+    """Compare the displayed pair even when neither move is the model best."""
+    from math import isfinite
+
+    def numeric(x):
+        return type(x) in (int, float) and isfinite(x)
+
+    if not isinstance(evidence, (list, tuple)) or len(evidence) != 2 or not all(isinstance(o, dict) for o in evidence):
+        return []
+    a, b = evidence
+    x, y = a.get("ledger_vs_best"), b.get("ledger_vs_best")
+    labels = dict(attack_eff="和率", attack_val="和均打点", defense_eff="即铳率", defense_val="放铳均损")
+    if not all(isinstance(d, dict) and all(numeric(d.get(k)) for k in labels) for d in (x, y)):
+        return []
+    gaps = {k: y[k] - x[k] for k in labels}
+    cost = min(gaps, key=gaps.get)
+    points = []
+    # These are contributions to expected points, not changes in the raw
+    # probability or conditional payout. Leave small swings in the grid.
+    if gaps[cost] <= -150:
+        gain = max(gaps, key=gaps.get)
+        text = f"相比首选，{labels[cost]}的变化让对照的期望收支减少约{-gaps[cost]:.0f}点"
+        if gaps[gain] >= 150:
+            text += f"，{labels[gain]}的变化挽回约{gaps[gain]:.0f}点"
+        points.append(dict(label="收支", text=text, tone=""))
+    pa, pb = a.get("p_deal_in_now"), b.get("p_deal_in_now")
+    if not all(numeric(p) and 0 <= p <= 1 for p in (pa, pb)) or pb - pa < .02 - 1e-12:
+        return points
+    seats = dict(shimocha="下家", toimen="对家", kamicha="上家")
+    risks = [(o["deal_in_prob"] * o["cond_loss_points"], o) for o in (b.get("opponents") or [])
+             if isinstance(o, dict) and isinstance(o.get("relative"), str) and o["relative"] in seats
+             and numeric(o.get("deal_in_prob")) and .001 <= o["deal_in_prob"] <= 1
+             and numeric(o.get("cond_loss_points")) and o["cond_loss_points"] > 0]
+    if risks:
+        _, main = max(risks, key=lambda pair: pair[0])
+        text = f"对照打给{seats[main['relative']]}的概率为{main['deal_in_prob']:.1%}，铳时均损约{main['cond_loss_points']:.0f}点"
+        points.append(dict(label="风险", text=text, tone="warn"))
+    return points

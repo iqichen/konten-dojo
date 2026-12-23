@@ -1,6 +1,27 @@
+// Native ID 0 is valid. A display slot alone cannot distinguish drawn copies.
+function actionKey(move) {
+  return move?.action_id ?? move?.action_idx;
+}
+
+function teachingEvidence(o) {
+  const keys = ["action_id","radar_v","teaching_axes","opponents","conditional_loss",
+    "attack","ledger_vs_best","p_deal_in_now","pai","ukeire_kinds","relative_pt","native_mjai"];
+  return Object.fromEntries(keys.filter(k => Object.hasOwn(o, k)).map(k => [k,o[k]]));
+}
+
 // Mirror backend.ai.satori_engine.grade_q before any display rounding.
-function gradeQ(bestQ, chosenQ) {
+const PT_TO_DELTA_Q = 17.76328491467708;
+function gradeQ(bestQ, chosenQ, relativePt, modelTag) {
+  if (relativePt == null && modelTag === "satori-3.0" && Number.isFinite(bestQ) && Number.isFinite(chosenQ)) {
+    relativePt = (chosenQ - bestQ) / PT_TO_DELTA_Q;
+  }
+  if (relativePt != null) {
+    if (!Number.isFinite(relativePt)) return {grade:"", q_loss:null};
+    const loss = Math.max(0, -relativePt);
+    return {grade:loss <= .020 ? "ok" : loss >= .090 ? "bad" : "mid", q_loss:loss * PT_TO_DELTA_Q};
+  }
   if (!Number.isFinite(bestQ) || !Number.isFinite(chosenQ)) return {grade:"", q_loss:null};
+  if (modelTag && !["satori-2.0", "Satori 2.0"].includes(modelTag)) return {grade:"", q_loss:null};
   const q_loss = Math.max(0, bestQ - chosenQ);
   return {grade: q_loss <= 0.25 ? "ok" : q_loss >= 1.25 ? "bad" : "mid", q_loss};
 }
@@ -34,13 +55,13 @@ function puzzleSaferCut(board, best, move) {
 
 function assessPuzzleChoice(target, move) {
   const best = target?.ranked?.[0];
-  const result = gradeQ(best?.q, move?.q);
+  const result = gradeQ(best?.q, move?.q, move?.relative_pt, target?.model_tag);
   const defensive_ok = result.q_loss != null && !target._missingTable && puzzleSaferCut(target.board, best, move);
   return {...result, defensive_ok};
 }
 
 function puzzleGrade(move) {
-  return gradeQ(pzData?.ranked?.[0]?.q, move?.q).grade;
+  return gradeQ(pzData?.ranked?.[0]?.q, move?.q, move?.relative_pt, pzData?.model_tag).grade;
 }
 
 

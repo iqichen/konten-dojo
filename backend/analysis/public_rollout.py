@@ -3,10 +3,9 @@ from random import Random
 
 import numpy as np
 
-from backend.engine.seat_history import public_history
+from backend.analysis.rollout_driver import actor_lane, option_key
 from backend.analysis.intent_analyzer import analyze_puzzle_options, paired_summary
-from backend.ai.satori_engine import encode_decision, SatoriModel, TILE_NAMES_37, TILE_CN, mjai_to_deaka
-from backend.ai.satori_engine import V4PlayerState, json
+from backend.ai.satori_engine import SatoriModel, TILE_NAMES_37, TILE_CN, mjai_to_deaka
 from backend.analysis.public_worlds import PublicPosition
 from backend.analysis.rollout_evidence import compare_rollouts
 
@@ -23,7 +22,7 @@ def _evidence_sites(events, seat):
                 continue
             if event["type"] == "reach_accepted":
                 break
-            # An intervening dora event can reset V4's last action mask.
+            # Only actions directly attributable to a known decision frame.
             if (event["type"] == "dahai" and not event.get("tsumogiri")
                     and events[i-1]["type"] in ("tsumo","chi","pon","reach")):
                 eligible.append((i, actor, TILE_NAMES_37.index(event["pai"])))
@@ -31,47 +30,52 @@ def _evidence_sites(events, seat):
     return chosen
 
 
-def _plausibility(model, histories, sites):
-    """A bounded heuristic for synthetic deals, not a likelihood or a calibrated posterior."""
+def _plausibility(model, histories, sites, scheduler=None):
+    """Softly tilt candidate worlds by native actor regret at observed tedashi sites."""
     if not sites:
         return np.zeros(len(histories))
-    by_actor: dict[int, list[tuple[int, int, int]]] = {}
-    for site_pos, (idx, actor, action) in enumerate(sites):
-        by_actor.setdefault(actor, []).append((site_pos, idx, action))
-    for actor_sites in by_actor.values():
-        actor_sites.sort(key=lambda item: item[1])
+    by_actor = {}
+    for idx, actor, tile in sites:
+        declared = histories[0][idx-1]["type"] == "reach"
+        by_actor.setdefault(actor, []).append((idx-int(declared), tile + 100*declared))
+    losses = np.zeros(len(histories))
+    with actor_lane(model, existing=scheduler) as lane:
+        if getattr(lane, "cuda", False):
+            import torch
+            try:
+                return lane.sequence_gaps(histories, by_actor) / len(sites)
+            except torch.cuda.OutOfMemoryError:
+                # Fall back to the already allocated ring under a tight budget.
+                pass
+            torch.cuda.empty_cache()
+        tables = lane.size // 4
+        for start in range(0, len(histories), tables):
+            chunk = histories[start:start+tables]
+            cursors = [0] * 4
+            for j in range(max(map(len, by_actor.values()))):
+                rows = [None] * lane.size
+                targets = []
+                for actor, actions in by_actor.items():
+                    if j >= len(actions):
+                        continue
+                    end, slot = actions[j]
+                    for w, history in enumerate(chunk):
+                        i = 4*w + actor
+                        rows[i] = history[cursors[actor]:end]
+                        targets.append((i, slot))
+                    cursors[actor] = end
+                menus = lane.advance_menus(rows)
+                for i, slot in targets:
+                    menu = menus[i]
+                    matches = [a for a in menu if a["idx"] == slot and
+                               not a["mjai"].get("tsumogiri", False)]
+                    # A synthetic deal can make the observed hand discard impossible.
+                    gap = menu[0]["logit"] - matches[0]["logit"] if matches else 4.
+                    losses[start + i//4] += min(4., max(0., gap))
+    return losses / len(sites)
 
-    def _encode_world(h):
-        world_rows = [None] * len(sites)
-        for actor, actor_sites in by_actor.items():
-            max_idx = actor_sites[-1][1]
-            masked = public_history(h[:max_idx], actor)
-            state = V4PlayerState(actor, quick_eval=False)
-            cursor = 0
-            for site_pos, idx, action in actor_sites:
-                state.update_events([json.dumps(e) for e in masked[cursor:idx]], encode_last=True)
-                obs, mask = state.cached_obs, state.cached_mask
-                if obs is None or mask is None or not mask[action]:
-                    raise ValueError("历史手切无法从该家视角复核")
-                world_rows[site_pos] = (obs.copy(), mask.copy())
-                cursor = idx
-        return world_rows
 
-    if len(histories) > 1 and getattr(model, "_encode_pool", None) is not None:
-        rows = list(model._encode_pool.map(_encode_world, histories))
-    else:
-        rows = [_encode_world(h) for h in histories]
-    inputs = [row for world in rows for row in world]
-    indices = [action for _, _, action in sites] * len(histories)
-    obs, mask = map(np.stack, zip(*inputs))
-    q = model.forward_obs_batch(obs,mask).numpy()
-    if not np.isfinite(q[mask]).all():
-        raise ValueError("对手动作评分无效")
-    regret = np.where(mask,q,-np.inf).max(axis=1) - q[np.arange(len(q)),indices]
-    return np.clip(regret,0,4).reshape(len(histories),len(sites)).mean(axis=1)
-
-
-def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None, start_idx=0, chunk_size=16):
+def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None, start_idx=0, chunk_size=16, scheduler=None):
     """Independently propose candidate worlds per pair and sample one with a soft policy tilt."""
     sites = _evidence_sites(position.events,position.seat) if condition else []
     width = (3 if getattr(position, "open_threats", None) else 2) if sites else 1
@@ -83,7 +87,7 @@ def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None, s
         seeds = [(seed + i*10007 + j*97) for i in range(start,stop) for j in range(width)]
         proposals = list(model._encode_pool.map(position.sample,seeds))
         attempts += sum(a for _,_,a in proposals)
-        gaps = _plausibility(model,[h for _,h,_ in proposals],sites)
+        gaps = _plausibility(model,[h for _,h,_ in proposals],sites,scheduler)
         for k, idx in enumerate(range(start,stop)):
             offset = k*width
             if width > 1:
@@ -95,19 +99,19 @@ def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None, s
     return worlds, dict(attempts=attempts, accepted=(n-start_idx)*width, selected=n-start_idx, sites=len(sites))
 
 
-def _legal_pair(position, first, other):
+def _legal_pair(position, first, other, model):
+    decision = model.evaluate_history(position.events, position.seat, need_outcome=False)
     actions = []
-    for idx, opt in enumerate((first,other)):
-        kind, tile = opt.get("mjai_type"), opt.get("pai")
-        if kind not in ("reach","dahai") or tile not in position.board["human_hand"]:
-            raise ValueError("公开信息模拟仅支持两种合法切牌或立直切牌")
-        actions.append(dict(mjai_type=kind,pai=tile,action_idx=idx))
-    if actions[0]["pai"] == actions[1]["pai"] and actions[0]["mjai_type"] == actions[1]["mjai_type"]:
+    for opt in (first, other):
+        matches = [a for a in (decision or {}).get("actions", [])
+                   if a["mjai_type"] in ("dahai", "reach")
+                   and (a["mjai_type"], a["pai"]) == (opt.get("mjai_type"), opt.get("pai"))
+                   and opt.get("action_id", a["action_id"]) == a["action_id"]]
+        if len(matches) != 1:
+            raise ValueError("模拟动作无效或需指定 action_id")
+        actions.append(matches[0])
+    if option_key(actions[0]) == option_key(actions[1]):
         raise ValueError("需要不同的动作")
-    rows = encode_decision(position.events, position.seat, reach=any(o["mjai_type"] == "reach" for o in actions))
-    if not rows or any(not rows[int(o["mjai_type"]=="reach")][1][TILE_NAMES_37.index(o["pai"])]
-                       for o in actions):
-        raise ValueError("动作与当前决策时点不一致")
     return actions
 
 
@@ -141,6 +145,8 @@ class PublicRun:
         self.completed = 0
         self.other = None
         if (base_run is not None and base_run.n < n and base_run.seed == seed
+                and base_run.position.seat == seat and base_run.position.events == self.position.events
+                and base_run.model is self.model
                 and base_run.condition == condition and base_run.diagnostics and base_run.raw_stats):
             self._base_n = self.completed = base_run.n
             self._base_raw_stats = dict(base_run.raw_stats)
@@ -149,7 +155,7 @@ class PublicRun:
     def _progress(self, completed):
         self.completed = completed
 
-    def _analyze(self, missing, cancelled, *, worlds=None, offset=0, expected_n=None, seed_stats=None, progress=None):
+    def _analyze(self, missing, cancelled, *, worlds=None, offset=0, expected_n=None, seed_stats=None, progress=None, scheduler=None):
         raw_out = {}
         target_n = self.n if expected_n is None else expected_n
         stats = analyze_puzzle_options(
@@ -157,86 +163,86 @@ class PublicRun:
             public_worlds=self.worlds if worlds is None else worlds,
             policy_seed=self.seed + 92821, on_progress=progress,
             world_offset=offset, seed_raw_stats=seed_stats, raw_stats_out=raw_out,
-            cancel_check=cancelled, model=self.model)
+            cancel_check=cancelled, model=self.model, scheduler=scheduler)
         if stats is None or (cancelled and cancelled()):
             raise InterruptedError
         for item in missing:
-            idx = item["action_idx"]
+            idx = option_key(item)
             if idx not in stats or stats[idx]["truncated"] or set(stats[idx]["world_points"]) != set(range(target_n)):
                 raise ValueError("部分公开局面未能完整结束")
         self.stats.update(stats)
         self.raw_stats.update(raw_out)
 
-    def prewarm_option(self, option, cancelled):
-        if self.worlds is None or option["action_idx"] in self.stats or (cancelled and cancelled()):
-            return False
-        try:
-            self._analyze([option], cancelled)
-        except InterruptedError:
-            return False
-        return True
-
     def compute(self, first, other, cancelled):
+        if cancelled and cancelled():
+            raise InterruptedError
+        if option_key(first) in self.stats and (not other or option_key(other) in self.stats):
+            return self._compute(first, other, cancelled, None)
+        with actor_lane(self.model, cancelled, large=self.n >= 500) as lane:
+            return self._compute(first, other, cancelled, lane)
+
+    def _compute(self, first, other, cancelled, lane):
         position = self.position
         options = [first, other] if other else [first]
-        missing = [o for o in options if o["action_idx"] not in self.stats]
+        missing = [o for o in options if option_key(o) not in self.stats]
         offset, seed_stats = 0, None
         if (self.worlds is None and self._base_n and other and self._base_raw_stats
-                and all(o["action_idx"] in self._base_raw_stats for o in options)):
+                and all(option_key(o) in self._base_raw_stats for o in options)):
             offset = self._base_n
-            seed_stats = {o["action_idx"]: self._base_raw_stats[o["action_idx"]] for o in options}
+            seed_stats = {option_key(o): self._base_raw_stats[option_key(o)] for o in options}
         self.completed = offset if missing else self.n
         self.other = other
         if self.n == 500 and self.worlds is None and missing:
             diagnostics = dict(self._base_diagnostics) if offset else None
             running_raw = seed_stats
-            for batch_start in range(offset, self.n, 20):
-                batch_stop = min(self.n, batch_start + 20)
+            size = lane.size // (4 * len(missing))
+            for batch_start in range(offset, self.n, size):
+                batch_stop = min(self.n, batch_start + size)
                 batch_worlds, batch_diag = sample_worlds(
                     position, batch_stop, self.seed, self.model, condition=self.condition,
-                    cancelled=cancelled, start_idx=batch_start, chunk_size=20)
+                    cancelled=cancelled, start_idx=batch_start, chunk_size=size, scheduler=lane)
                 if diagnostics is None:
                     diagnostics = dict(batch_diag)
                 else:
                     for key in ("attempts", "accepted", "selected"):
                         diagnostics[key] += batch_diag[key]
                 self._analyze(missing, cancelled, worlds=batch_worlds, offset=batch_start,
-                              expected_n=batch_stop, seed_stats=running_raw, progress=self._progress)
-                running_raw = {o["action_idx"]: self.raw_stats[o["action_idx"]] for o in missing}
+                              expected_n=batch_stop, seed_stats=running_raw, progress=self._progress, scheduler=lane)
+                running_raw = {option_key(o): self.raw_stats[option_key(o)] for o in missing}
             self.diagnostics = diagnostics
         else:
             if self.worlds is None:
                 self.worlds, self.diagnostics = sample_worlds(
                     position, self.n, self.seed, self.model, condition=self.condition,
-                    cancelled=cancelled, start_idx=offset)
+                    cancelled=cancelled, start_idx=offset, scheduler=lane)
                 if offset:
                     for key in ("attempts", "accepted", "selected"):
                         self.diagnostics[key] += self._base_diagnostics[key]
             if missing:
-                self._analyze(missing, cancelled, offset=offset, seed_stats=seed_stats, progress=self._progress)
-        rows = [self.stats[o["action_idx"]] for o in options]
+                self._analyze(missing, cancelled, offset=offset, seed_stats=seed_stats, progress=self._progress, scheduler=lane)
+        rows = [self.stats[option_key(o)] for o in options]
         report = None
         if other:
             a, b = rows
             deltas = [b["world_points"][i] - a["world_points"][i] for i in range(self.n)]
             b.update(paired_summary(deltas))
             report = _report(position, options, rows, self.diagnostics, deltas, self.seed, self.model)
-        data = {str(row["action_idx"]): {k: v for k, v in row.items()
+        data = {str(option_key(row)): {k: v for k, v in row.items()
                 if k not in ("world_points", "outcomes", "replies")} for row in rows}
         if other:
-            data[str(other["action_idx"])]["comparison"] = report["comparison"]
+            data[str(option_key(other))]["comparison"] = report["comparison"]
         if self.n == 500:
             self.worlds = None
             self.stats.clear()
             self.raw_stats.clear()
             self._base_raw_stats = None
-        return dict(data=data, report=report, n=self.n)
+        return dict(data=data, report=report, n=self.n, model_tag=self.model.tag)
 
 
 def public_rollout(events, seat, first, other, *, n=80, seed=51423, condition=True, cancelled=None,
                    model=None):
     run = PublicRun(events, seat, n, model or SatoriModel.get(), seed, condition)
-    options = _legal_pair(run.position, first, other)
+    options = _legal_pair(run.position, first, other, run.model)
     return run.compute(*options, cancelled)["report"]
 
 
@@ -269,6 +275,7 @@ def _report(position, options, stats, diagnostics, deltas, seed, model):
     else:
         diagnostics["sampling_note"] = "未立直家的暗手从未见牌中抽取，可能低估中后巡的听牌和放铳风险。"
     return dict(version=1,seed=seed,diagnostics=diagnostics,model_tag=getattr(model,"tag",None),
+                action_ids=[option_key(o) for o in options],
                 actions=[[o["mjai_type"],o["pai"]] for o in options],
                 sides=sides,
                 comparison=compare_rollouts(stats[0],stats[1],n,complete=True))

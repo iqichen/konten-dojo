@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="魂天道场" />
-  <h1>魂天道场 (Konten Dojo) <code>v4.6.2</code></h1>
-  <p>本地日麻决策训练、1v3 人机对弈与雀魂 / 天凤赛后复盘工作台（基于 Satori 2.0）</p>
+  <h1>魂天道场 (Konten Dojo) <code>v4.7.0</code></h1>
+  <p>本地日麻决策训练、1v3 人机对弈与雀魂 / 天凤赛后复盘工作台（基于 Satori 3.0）</p>
   <p>
     <strong>简体中文</strong> ·
     <a href="README_JA.md">日本語</a>
@@ -12,9 +12,9 @@
   </p>
 </div>
 
-魂天道场包含 **本地 AI 道场** 与 **魂天道场·雀魂助手 v4.1**，按顺序完成下面 3 步就能一起用上练牌与赛后复盘。
+魂天道场包含 **本地 AI 道场** 与 **魂天道场·雀魂助手 v4.2**，按顺序完成下面 3 步就能一起用上练牌与赛后复盘。
 
-> **v4.6.2**　切换何切、全局和牌谱时，右侧栏的操作按钮始终贴底对齐。牌谱数量和筛选统计单独显示在按钮上方，滚动列表时也能随时查看。
+> **v4.7.0**　何切切换对照时，文字解析和牌形图同步更新。点击「500盘」可推演当前两手。
 
 ## 安装与启动（Windows）
 
@@ -31,20 +31,20 @@
 **CPU 通用版**（没有 NVIDIA 显卡或不确定时选这条）
 
 ```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install https://gh-proxy.com/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
+cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
 ```
 
 **NVIDIA GPU 加速版**（先安装 CUDA 版 PyTorch，再安装其余依赖，避免重复下载）
 
 ```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128 && .\.venv\Scripts\python.exe -m pip install https://gh-proxy.com/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
+cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128 && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
 ```
 
-安装成功后，打开新建的 `konten-dojo` 文件夹，双击 **`启动魂天道场.bat`**。启动时会检查更新，首次运行自动下载并校验 Satori 2.0 权重。等黑框显示「就绪」，浏览器会打开 [本地道场](http://127.0.0.1:8765)。
+安装成功后，打开新建的 `konten-dojo` 文件夹，双击 **`启动魂天道场.bat`**。启动时会检查更新，首次运行自动下载并校验 Satori 3.0 完整模型包。等黑框显示「就绪」，浏览器会打开 [本地道场](http://127.0.0.1:8765)。
 
 **使用期间保持黑框运行。** 以后直接双击同一个启动文件，无需重复部署。
 
-### 第三步　安装「魂天道场·雀魂助手 v4.1」
+### 第三步　安装「魂天道场·雀魂助手 v4.2」
 
 1. 道场启动后，推荐直接点 [**本地一键直装**](http://127.0.0.1:8765/konten-dojo.user.js)（从本机读取安装包，不依赖外网）；备用在线入口为 [GitHub Pages 安装](https://iqichen.github.io/konten-dojo/konten-dojo.user.js)。
 2. 在篡改猴确认页点 **安装**，刷新雀魂网页版。看到金色「王」字浮窗并显示 **本地在线**，就全部搞定了。
@@ -64,8 +64,8 @@ cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo
   - **王座之间**：`逆直觉切` · `南四决胜`
 
 - **切牌前后都能看进张。** 悬停手牌即可预览向听数、进张枚数和退向提示，听牌时显示听牌张、余枚与振听状态。新题触发牌轻轻脉冲，作答时古玉金印快速落下，不必等动画结束再切题。
-- **看懂推荐。** 按未舍入的 ΔQ 评级，≤ 0.25 为妙手，≥ 1.25 为恶手，其余为本手。「防守合理」独立标注。选项行常驻有效即铳率，AI 解析仅在风险差达到 2 个百分点时提示「预计即铳率」。
-- **比较 80 / 500 盘推演。** 左侧 152px 微光五维图对照速、形、势、守、番。右侧 2×2 暗玉微格显示局均收支与配对误差结论、和牌率与和均、放铳率与即铳率（悬停看均损）、听牌率与被自摸率。
+- **看懂推荐。** Satori 3.0 按 C 策略的原生损失分档，≤ 0.020 pt 为妙手，≥ 0.090 pt 为恶手，其余为本手。旧存档缺少相对 pt 时沿用 ΔQ 的 0.25 / 1.25 分界。
+- **先看取舍，按需推演。** 作答即显示六维微光图、攻防净差与相对价值、和率与和均、即铳率与均损、满贯以上占比及三条和牌路线。点击「500盘」才会在相同公开条件下配对推演首选与你的选择。选中首选时对照次选。
 - **看路线和结局。** 融合役种微标合并统计听牌与和牌路线，紧邻 100% 五色结局构成条。500 盘精算还显示同世界配对胜平负，展开「立直与顺位」抽屉可查立直、副露、顺位变化与流局听牌率。
 
 ### 2. 全局 · 1v3 人机对弈
@@ -76,7 +76,7 @@ cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo
 - **古玉金印。** 自家（0 号位）吃、碰、杠、立直均有印章。杠宝牌 3D 翻面，立直棒落下浮出 `-1000`，最新弃牌高亮，听牌或振听时有轻微呼吸提示。
 - **结算演出。** 荣和朱砂印、自摸墨玉印在结算前展示 800ms，高亮放铳牌、抢杠牌或自摸牌，多响同步落印，流局以银灰印宣告。满贯及以上显示鎏金横印，里宝牌逐张翻面，终局点亮首位。
 
-### 3. 牌谱与魂天道场·雀魂助手 v4.1
+### 3. 牌谱与魂天道场·雀魂助手 v4.2
 
 ![雀魂助手赛后复盘示例（旧版界面）](docs/review.jpg)
 
@@ -87,15 +87,16 @@ cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo
 
 - *命令行工具*：仓库另附 `python -m backend.replay.review_paipu`（终端逐局复盘）与 `python -m backend.analysis.sim_turn`（单巡 500 盘蒙特卡洛验算）。
 
-### 4. Satori 2.0 模型（本地引擎与五维归因）
+### 4. Satori 3.0 · 读懂每一打
 
-- **独立策略 Q 头与五维解释**：Satori 2.0 接收行动席可见牌面与合法动作掩码，给出每个合法动作的 Q 值及五维切牌归因——**速（速度，R² 0.925）、形（牌形，R² 0.902）、势（综合余项）、守（安全，R² 0.875）、番（打点，R² 0.853）**，配合独立即时放铳预测头 `p_deal_in_now`（AUROC **0.8584**）。
-- **实战基准**：对三家 Mortal-S42 进行 **1,024 场半庄** 对战评测，平均顺位 **2.5059**（与同桌对手持平），同一份权重支持 NVIDIA CUDA（含分桶 CUDA Graph 加速）与纯 CPU 运行。
+- **双后端**　Miai / Mikiri FTT 按行动席可见的牌谱逐步推理，默认采用 C 避四策略。支持 PyTorch BF16 CUDA 与官方 C++ DLL，显卡不可用时自动切换至 CPU。
+- **六维微光雷达**　道场按向听、进张与听口计算速、形，模型提供和、番、守、控。六轴固定 0–100 分。立直与宣言牌共同评价，可查看三家危险度、条件放铳均损与立直、默听、副露和牌路线。
+- **模型署名**　[Miai Mahjong by nanomena](https://riichi.miai.moe/) · Copyright (c) 2026 nanomena。原始权重遵循 [Miai Model License 1.0](models/satori-3.0/MODEL-LICENSE.txt)，Mikiri 保留 [MIT 声明](models/satori-3.0/MIKIRI-LICENSE.txt)。
 - 详细架构、权重校验（SHA-256）与能力边界见 [**MODEL_CARD.md**](MODEL_CARD.md)。
 
 > [!IMPORTANT]
 > **生态共建与衍生版本招募（MIT License）**
-> 本仓专注 **纯 Python 四人麻将 + 浏览器端** 轻量体验；欢迎社区开发者基于 MIT 协议独立开发以下衍生版本（完成后欢迎提 Issue 互链至首页推荐）：
+> 本仓专注 **本地四人麻将 + 浏览器端** 轻量体验；欢迎社区开发者基于 MIT 协议独立开发以下衍生版本（完成后欢迎提 Issue 互链至首页推荐）：
 > - **三麻衍生版**：独立适配三人麻将规则与三麻推理模型
 > - **客户端支持版**：独立适配雀魂 PC 桌面端（Steam / 官服客户端）抓谱或整合
 
@@ -103,6 +104,7 @@ cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo
 
 ## 版本更新记录
 
+- **v4.7.0**：统一吃碰与杠后巡目，区分同牌手切和摸切，复盘排除无争议荣和，兼容旧版何切存档。
 - **v4.6.2**：何切、全局、牌谱的右侧栏统一采用 44px 实底等宽网格底栏和 30px 按钮，牌谱统计摘要独立为底栏上方的 20px 轻眉。三页签统一二级工具栏的控件高度、间距和圆角，拉齐主体内边距，内容区独立滚动。状态条与标题统一暗玉色阶，切换页签时底栏不跳动。
 - **v4.6.1**：搜索和粘贴牌谱链接共用输入框，右侧 `☷` 集中排序及来源、顺位、房间、状态筛选。左侧菜单可查看收藏和自定义 `#标签`，点当前标签即可取消筛选。行内 `+标签` 可直接打标，菜单支持全局改名、合并和删除标签。批量导出与删除仅限筛选结果，删除前确认数量。悬停手牌预览向听数时同步显示进张枚数。
 - **v4.6**：

@@ -5,16 +5,13 @@ import random
 from riichienv import ActionType, Phase, RiichiEnv
 from riichienv.convert import tid_to_mjai
 
+from backend.ai.satori_actions import resolve_legal
+
 
 _TILES = tuple(map(tid_to_mjai, range(136)))
 _COPIES = {t: tuple(i for i, p in enumerate(_TILES) if p == t) for t in set(_TILES)}
 _CALLS = {"chi", "pon", "daiminkan"}
 _KANS = {"daiminkan", "ankan", "kakan"}
-_ACTIONS = {
-    "dahai": ActionType.DISCARD, "reach": ActionType.RIICHI,
-    "chi": ActionType.CHI, "pon": ActionType.PON, "daiminkan": ActionType.DAIMINKAN,
-    "ankan": ActionType.ANKAN, "kakan": ActionType.KAKAN,
-}
 
 
 def _wall(events, rng):
@@ -67,25 +64,6 @@ def _wall(events, rng):
         if tile is None:
             wall[i] = remaining.pop()
     return wall, wall[draw:rinshan + 1][::-1]
-
-
-def _action(obs, event, drawn):
-    kind = event["type"]
-    for action in obs.legal_actions():
-        if action.action_type != _ACTIONS[kind]:
-            continue
-        if kind == "dahai":
-            # Same-name copies can represent either tedashi or tsumogiri.
-            if _TILES[action.tile] != event["pai"] or (action.tile == drawn) is not event["tsumogiri"]:
-                continue
-        elif kind == "kakan":
-            if _TILES[action.tile] != event["pai"]:
-                continue
-        elif kind != "reach":
-            if sorted(_TILES[t] for t in action.consume_tiles) != sorted(event["consumed"]):
-                continue
-        return action
-    raise ValueError(f"No legal {kind} for seat {event['actor']}")
 
 
 def _passes(observations, except_seat=None):
@@ -184,7 +162,7 @@ def replay_public_world(events: list[dict], seat: int, rng: random.Random) -> Ri
                 continue
             actor = event["actor"]
             actions = _passes(obs, actor)
-            actions[actor] = _action(obs[actor], event, env.drawn_tile)
+            actions[actor] = resolve_legal(event, obs[actor])
             obs = env.step(actions)
         _verify(env, events, seat, remaining)
         return env

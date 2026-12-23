@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-魂天道场 · Satori 2.0 牌谱全自动复盘引擎 (review_paipu.py)
+魂天道场 · Satori 3.0 牌谱全自动复盘引擎 (review_paipu.py)
 
 支持格式：
   1. 雀魂牌谱 JSON (魂天道场油猴脚本导出)
@@ -25,32 +25,27 @@ import re
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
-from itertools import islice
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-import numpy as np
 
+from backend.ai.satori_state import TurnCounter
+from backend.ai.satori_scoring import EXCELLENT_MAX_PT, PT_TO_DELTA_Q
+from backend.ai.satori_actions import menu_label
 from backend.engine.board_utils import (
     aggregate_game_luck,
     compute_kyoku_luck,
     compute_macro_play_bonus,
     compute_play_score,
-    decision_leverage_weight,
+    menu_weight,
     LUCK_VERSION,
 )
-from backend.engine.seat_history import serialize_events_by_seat
 from backend.ai.satori_identity import MODEL_TAG
 from backend.ai.satori_engine import (
-    ACTION_SPACE,
+    resolve_actual,
     SatoriModel,
     grade_q,
     TILE_NAMES_37,
-    V4PlayerState,
-    action_idx_to_label,
-    action_idx_to_mjai,
-    mjai_to_label,
     mjai_to_deaka,
     tile136_to_mjai,
 )
@@ -785,7 +780,7 @@ def load_paipu_bytes(raw_bytes: bytes) -> dict:
 
 
 # =====================================================================
-# 3. Satori 2.0 Evaluation + Exact 魂天道场 Play Score & Luck Score
+# 3. Satori 3.0 Evaluation + Exact 魂天道场 Play Score & Luck Score
 # =====================================================================
 _MARKERS = ("dora", "reach_accepted", "none")
 
@@ -797,199 +792,115 @@ def _next_action(evs, i):
     return i
 
 
-def _reaction_idx(evs, i, pov, mask):
-    """Resolve a discard or added-kan window, excluding preempted calls."""
+def _reaction(evs, i, pov, rows):
+    """Exclude calls preempted by a higher priority reaction."""
     k = _next_action(evs, i)
-    if k >= len(evs):
-        return 45
-    nxt = evs[k]
-    nt = nxt["type"]
-    if nt == "hora":
+    event = evs[k]
+    can_win = any(a["idx"] == 43 for a in rows)
+    if event["type"] == "hora":
         while k < len(evs) and evs[k]["type"] == "hora":
             if evs[k].get("actor") == pov:
-                # Ordinary winning discards were excluded from the original score.
-                return 43 if evs[i]["type"] == "kakan" else None
+                return evs[k]
             k += 1
-        return 45 if mask[43] else None
-    if evs[i]["type"] == "kakan":
-        return 45
-    if nxt.get("actor") == pov:
-        if nt == "chi":
-            return chi_action_idx(nxt["pai"], nxt["consumed"])
-        if nt == "pon":
-            return 41
-        if nt == "daiminkan":
-            return 42
-    elif nt in ("pon", "daiminkan") and not mask[43]:
-        return None
-    return 45
+        if not can_win:
+            return None
+    elif event["type"] in ("pon", "chi", "daiminkan"):
+        if event.get("actor") == pov:
+            return event
+        if event["type"] != "chi" and not can_win:
+            return None
+    return {"type": "none"}
 
 
-@dataclass(frozen=True, slots=True)
-class _Decision:
-    obs: np.ndarray
-    mask: np.ndarray
-    actual: int
-    exported: int
-    turn: int
-    kind: str
-    ev_idx: int
-    round_idx: int
-    actual_label: str
-    labels: dict
-    kan: Optional[tuple]
+class _UnmatchedAction(ValueError):
+    def __init__(self, offset, cause):
+        super().__init__(f"无法匹配原生动作：{cause}")
+        self.offset = offset
 
 
-def _collect_round(rd, serialized, pov):
-    state = V4PlayerState(pov, quick_eval=False)
-    state.update(json.dumps({"type": "start_game", "id": pov}))
+def _score_decision(rd, i, pov, turn, decision):
+    rows = decision["actions"]
     evs = rd["events"]
-    turn = 0
-    skip_next_tsumo_turn = False
-    rows = []
-    for i, (ev, raw) in enumerate(zip(evs, serialized)):
-        et = ev["type"]
-        own = ev.get("actor") == pov
-        reaction = not own and et in ("dahai", "kakan")
-        if own and et in ("ankan", "kakan"):
-            skip_next_tsumo_turn = True
-        if not reaction and not (own and et in ("tsumo", "chi", "pon", "reach")):
-            state.update(raw)
-            continue
-        if own and et == "tsumo":
-            if not skip_next_tsumo_turn:
-                turn += 1
-            skip_next_tsumo_turn = False
-        elif own and et in ("chi", "pon"):
-            turn += 1
-
-        state.update_events([raw], encode_last=True)
-        mask = state.cached_mask
-        if mask is None or state.cached_obs is None or mask.sum() <= 1:
-            continue
-        # Look ahead before any marker clears the Bot's capture buffers.
-        exported = None
-        if reaction:
-            actual = _reaction_idx(evs, i, pov, mask)
-            if actual is None:
-                continue
-            kind, idx = "call", i + 1
-        else:
-            idx = _next_action(evs, i)
-            if idx >= len(evs) or evs[idx].get("actor") != pov:
-                continue
-            action = evs[idx]
-            kind = action["type"]
-            if kind == "reach":
-                actual = 37
-                j = _next_action(evs, idx)
-                if j < len(evs) and evs[j]["type"] == "dahai" and evs[j].get("actor") == pov:
-                    exported = 100 + mjai_to_idx37(evs[j]["pai"])
-            elif kind == "dahai":
-                actual = mjai_to_idx37(action["pai"])
-            elif kind in ("ankan", "kakan"):
-                actual, kind = 42, "kan"
-            else:
-                continue
-
-        if not (0 <= actual < ACTION_SPACE and mask[actual]):
-            alt = {4: 34, 13: 35, 22: 36, 34: 4, 35: 13, 36: 22}.get(actual)
-            if alt is None or not mask[alt]:
-                continue
-            actual = alt
-
-        # Only these labels need live Rust state. Keep secondary kan selection
-        # in the same batch as the normal decisions.
-        labels = {}
-        kan = None
-        for act in range(38, 44):
-            if mask[act]:
-                mj = action_idx_to_mjai(act, state, pov, None, mask)
-                labels[act] = mjai_to_label(mj, act)
-        if reaction and mask[43]:
-            labels[43] = "荣和"
-        km = state.cached_kan_mask
-        if mask[42] and km is not None and state.cached_kan_obs is not None and km.sum() > 1:
-            kan_labels = {
-                int(t): mjai_to_label(action_idx_to_mjai(42, state, pov, int(t), mask), 42)
-                for t in np.flatnonzero(km)
-            }
-            kan = (state.cached_kan_obs.copy(), km.copy(), kan_labels)
-        rows.append(_Decision(
-            state.cached_obs.copy(), mask.copy(), actual, exported if exported is not None else actual,
-            max(1, turn) if reaction else turn, kind, idx, rd["idx"],
-            action_idx_to_label(actual, state), labels, kan,
-        ))
-    return rows
-
-
-def _score_decision(row, q_all, kan_q):
-    actual_idx = row.actual
-    if q_all is None or len(q_all) < ACTION_SPACE:
+    trigger = evs[i]
+    own = trigger.get("actor") == pov
+    j = _next_action(evs, i)
+    if len(rows) <= 1 or j >= len(evs):
+        return None
+    following = None
+    if not own and trigger["type"] in ("dahai", "kakan", "ankan"):
+        move = _reaction(evs, i, pov, rows)
+        if move is None:
+            return None
+        kind, offset = "call", i + 1
+    elif own and trigger["type"] in ("tsumo", "chi", "pon"):
+        move = evs[j]
+        kind, offset = move["type"], j
+        if kind == "ryukyoku":
+            if not any(a["idx"] == 44 for a in rows):
+                return None
+        elif move.get("actor") != pov:
+            return None
+        if kind == "reach":
+            k = _next_action(evs, j)
+            if k >= len(evs):
+                return None
+            following = evs[k]
+    else:
+        # A post-reach discard belongs to the preceding joint action.
         return None
     try:
-        best_idx = max(range(ACTION_SPACE), key=q_all.__getitem__)
-    except TypeError:
-        return None
-    q_loss, grade = grade_q(q_all[best_idx], q_all[actual_idx])
-    if q_loss is None:
-        return None
-    weight = decision_leverage_weight(q_all, row.mask, int(row.mask.sum()))
-    if best_idx == 42 and kan_q is not None:
-        best_label = row.kan[2][max(row.kan[2], key=kan_q.__getitem__)]
-    else:
-        best_label = row.labels.get(best_idx) or action_idx_to_label(best_idx, None)
-    return {
-        "turn": row.turn,
-        "kind": row.kind,
-        "actual_idx": row.exported,
-        "best_idx": best_idx,
-        "actual_label": row.actual_label,
-        "best_label": best_label,
-        "q_loss": q_loss,
-        "weight": round(weight, 3),
-        "is_best": grade == "ok",
-        "is_bad": grade == "bad",
-        "ev_idx": row.ev_idx,
-        "round_idx": row.round_idx,
-    }
-
-
-def _review_features(game, seats, model, reports):
-    for rd in game["rounds"]:
-        serialized = serialize_events_by_seat(rd["events"])
-        if len(seats) == 1:
-            groups = [_collect_round(rd, serialized[seats[0]], seats[0])]
-        else:
-            futures = [model._encode_pool.submit(_collect_round, rd, serialized[s], s) for s in seats]
-            groups = [f.result() for f in futures]
-        for seat, group in zip(seats, groups):
-            decisions = []
-            reports[seat].append(decisions)
-            for row in group:
-                yield row, decisions, False
-                if row.kan is not None:
-                    yield row, decisions, True
+        choice = resolve_actual(move, rows, following)
+    except ValueError as exc:
+        raise _UnmatchedAction(offset, exc) from exc
+    if trigger["type"] == "dahai" and move["type"] == "hora" and choice is rows[0]:
+        passed = next((a for a in rows if a["idx"] == 45), None)
+        if passed is not None:
+            pt = passed.get("relative_pt")
+            gap = -pt if pt is not None else (choice["q"] - passed["q"]) / PT_TO_DELTA_Q
+            if gap > EXCELLENT_MAX_PT:
+                return None
+    best = rows[0]
+    loss, grade = grade_q(best["q"], choice["q"], choice.get("relative_pt"))
+    if loss is None:
+        raise ValueError("复盘需要完整的结果头和校准分数")
+    return dict(turn=max(1, turn), kind=kind, actual_idx=choice["idx"], best_idx=best["idx"],
+                action_id=choice["action_id"], actual_id=choice["action_id"],
+                best_id=best["action_id"], actual_label=menu_label(choice, rows), best_label=menu_label(best, rows),
+                q_loss=loss, weight=menu_weight(rows), is_best=grade == "ok", is_bad=grade == "bad",
+                ev_idx=offset, round_idx=rd["idx"], relative_pt=choice.get("relative_pt"),
+                p_deal_in_now=choice.get("p_deal_in_now"), conditional_loss=choice.get("conditional_loss"),
+                opponents=choice.get("opponents", []))
 
 
 def _evaluate_seats(game, seats, model):
-    reports = {s: [] for s in seats}
-    features = _review_features(game, seats, model, reports)
-    pending_q = None
-    while batch := list(islice(features, SatoriModel.MAX_BATCH_SIZE)):
-        obs, masks = zip(*(row.kan[:2] if kan else (row.obs, row.mask)
-                           for row, _, kan in batch))
-        scores = model.forward_obs_batch(np.stack(obs), np.stack(masks)).tolist()
-        for (row, decisions, kan), q in zip(batch, scores, strict=True):
-            # The secondary kan row immediately follows its decision, possibly in the next batch.
-            if not kan and row.kan is not None:
-                pending_q = q
+    seats = tuple(seats)
+    events, locations = [], []
+    reports = {p: [[] for _ in game["rounds"]] for p in seats}
+    unscored = {p: [] for p in seats}
+    for r, rd in enumerate(game["rounds"]):
+        counters = [TurnCounter() for _ in range(4)]
+        for i, event in enumerate(rd["events"]):
+            actor, kind = event.get("actor"), event["type"]
+            if actor is not None:
+                counters[actor].advance(kind)
+            locations.append((r, i, tuple(c.turn for c in counters)))
+            events.append(event)
+    reviewed = model.review_hanchan(events, seats=seats, need_outcome=True)
+    for pov in seats:
+        for decision in reviewed.pop(pov):
+            r, i, turns = locations[decision["metadata"]["event"]]
+            try:
+                scored = _score_decision(game["rounds"][r], i, pov, turns[pov], decision)
+            except _UnmatchedAction as exc:
+                unscored[pov].append(dict(round_idx=game["rounds"][r]["idx"], ev_idx=exc.offset,
+                                          turn=max(1, turns[pov]), reason=str(exc)))
                 continue
-            decision = _score_decision(row, pending_q, q) if kan else _score_decision(row, q, None)
-            pending_q = None
-            if decision is not None:
-                decisions.append(decision)
-    return [_summarize_game(game, s, reports[s]) for s in seats]
+            if scored is not None:
+                reports[pov][r].append(scored)
+    results = [_summarize_game(game, s, reports[s]) for s in seats]
+    for s, result in zip(seats, results):
+        result["unscored"] = unscored[s]
+    return results
 
 
 def evaluate_game(game: dict, seat: Optional[int] = None, model: Optional[SatoriModel] = None) -> dict:
@@ -1116,6 +1027,7 @@ def evaluate_all_seats(raw_or_game, model: Optional[SatoriModel] = None) -> dict
             "luck_summary": rep["luck_summary"],
             "match_rate": rep["match_rate"],
             "decisions": rep["decisions"],
+            "unscored": rep["unscored"],
             "best_count": rep["best_count"],
             "bad_moves": rep["bad_moves"],
             "wins": rep["wins"],
@@ -1136,7 +1048,7 @@ def evaluate_all_seats(raw_or_game, model: Optional[SatoriModel] = None) -> dict
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="雀魂 / 天凤牌谱 Satori 2.0 全自动复盘工具")
+    parser = argparse.ArgumentParser(description="雀魂 / 天凤牌谱 Satori 3.0 全自动复盘工具")
     parser.add_argument("input", type=Path, help="牌谱文件路径（支持雀魂 JSON / 天凤 JSON / 天凤 .mjlog/.xml）")
     parser.add_argument("--seat", type=int, default=None, help="可选覆盖座位号 0-3（默认自动识别本家）")
     args = parser.parse_args()

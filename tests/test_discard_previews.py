@@ -70,8 +70,8 @@ class DiscardPreviewTests(unittest.TestCase):
         bank = object.__new__(puzzle_gen.PuzzleBank)
         bank.model = SimpleNamespace(tag="test")
         bank._store_job_meta = lambda *_: None
-        bank._expand_riichi_candidates = lambda candidates, *_: candidates
-        candidates = [dict(idx=i, q=-i, mjai=dict(type=t, pai=p))
+        candidates = [dict(idx=i, action_idx=i, action_id=i, label=t, q=-i, relative_pt=None,
+                           mjai=dict(type=t, pai=p), native_mjai=dict(type=t, pai=p))
                       for i, (t, p) in enumerate(actions)]
         with patch.object(puzzle_gen, "lesson_choices", return_value=candidates[:count or 4]), \
              patch.object(puzzle_gen, "extract_hidden_hands", return_value={}), \
@@ -88,7 +88,8 @@ class DiscardPreviewTests(unittest.TestCase):
             actions = [("dahai", p) for p in (red, "N", "1p", "2p", "3p")] + [("reach", "4m")]
             for count in (0, 2, 4):
                 obj = self.finalize(count, actions)
-                self.assertEqual(set(obj["discard_previews"]), {p for _, p in actions[:count or 5]})
+                self.assertEqual(set(obj["discard_previews"]), {p for _, p in actions})
+                self.assertEqual(obj["all_legal"][-1]["radar_v"], 3)
                 self.assertIn("ukeire", obj["all_legal"][-1])
                 self.assertNotIn("trigger_cue", obj)
 

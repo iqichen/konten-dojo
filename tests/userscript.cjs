@@ -6,8 +6,8 @@ const script = fs.readFileSync(require.resolve("../integrations/konten-dojo.user
 const noop = () => {};
 const rep = {uuid:"demo", head:{accountId:9, players:[{accountId:9,seat:2}],roomName:"玉之间·半庄"}};
 const seat = {seat:2, name:"玩家<2>", rank:1, overall_play:85, overall_luck:60, bad_moves:1, match_rate:91,
-  rounds:[{idx:1,label:"东一局",bad_moves:[{turn:3,ev_idx:12,actual_idx:126,best_idx:135,q_loss:0.57}]}]};
-const review = {model_tag:"Satori 2.0", seats:[seat,...[0,1,3].map((seat,i)=>({seat,rank:i+2,name:`玩家${seat}`,bad_moves:0}))],
+  rounds:[{idx:1,label:"东一局",bad_moves:[{turn:3,ev_idx:12,actual_idx:126,actual_id:524,best_idx:135,best_id:265,q_loss:0.57}]}]};
+const review = {model_tag:"satori-3.0", seats:[seat,...[0,1,3].map((seat,i)=>({seat,rank:i+2,name:`玩家${seat}`,bad_moves:0}))],
   paipu_id:"cached", archived_id:"存档 /+?"};
 const job = {url:"http://127.0.0.1:8765/?import_job=demo"};
 
@@ -106,11 +106,11 @@ test("stale actions are harmless and replay labels preserve zero points",()=>{
   assert.equal(label(null),"4位");
 });
 
-test("4.1 mounts a compact panel with Pages update URL, inline settings tray and local update banner",async()=>{
+test("4.2 mounts a compact panel with Pages update URL, inline settings tray and local update banner",async()=>{
   const api = browser();
-  assert.equal(api.VERSION,"4.1");
+  assert.equal(api.VERSION,"4.2");
   assert.match(script,/@name\s+魂天道场 · 雀魂复盘\s*$/m);
-  assert.match(script,/@version\s+4\.1\s*$/m);
+  assert.match(script,/@version\s+4\.2\s*$/m);
   assert.match(script,/@updateURL\s+https:\/\/iqichen\.github\.io\/konten-dojo\/konten-dojo\.user\.js\s*$/m);
   assert.match(script,/@downloadURL\s+https:\/\/iqichen\.github\.io\/konten-dojo\/konten-dojo\.user\.js\s*$/m);
   assert.equal(fs.readFileSync(require.resolve("../scripts/konten-dojo.user.js"),"utf8"),script);
@@ -136,6 +136,8 @@ test("4.1 mounts a compact panel with Pages update URL, inline settings tray and
   assert.match(api.nodes["#meta"].innerHTML,/抓谱就绪/);
   assert.equal(api.nodes["#status"].textContent,"等待抓谱");
   assert.match(api.renderActionPill(45,"跳过"),/>过</);
+  assert.match(api.renderActionPill(13,"切五筒（手切）"),/>5筒（手切）</);
+  assert.match(api.renderActionPill(113,"立直·切五筒（摸切）"),/>立直切5筒（摸切）</);
   // Local update banner appears only when backend advertises a newer version (semver-aware).
   assert.equal(api.nodes["#upd"].hidden,true);
   const updApi = browser({reply:{...review,userscript_version:"4.10"}});
@@ -162,7 +164,7 @@ test("overview, seat switch, detail actions, selected review URL and collapse",a
   nodes["#pill"].onclick({});
   assert.equal(nodes["#status"].textContent,"本地在线");
   assert.equal(api.host.dataset.loading,"false");
-  assert.match(nodes["#meta"].innerHTML,/select[^]*1位 · 85分 · 玉半[^]*Satori 2.0/);
+  assert.match(nodes["#meta"].innerHTML,/select[^]*1位 · 85分 · 玉半[^]*satori-3.0/);
   assert.match(nodes.main.innerHTML,/操作分[^]*运气分[^]*妙手率[^]*恶手[^]*玩家&lt;2&gt;[^]*本家[^]*91%/);
   assert.equal(nodes.main.innerHTML.match(/data-seat=/g).length,4);
   assert.match(nodes.footer.innerHTML,/错题集\(1\)[^]*导出JSON[^]*在道场打开/);
@@ -176,6 +178,8 @@ test("overview, seat switch, detail actions, selected review URL and collapse",a
   assert.equal(path,"/api/majsoul_import_job");
   assert.equal(payload.mode,"play");
   assert.equal(payload.items[0].ev_idx,12);
+  assert.equal(payload.items[0].actual_id,524);
+  assert.equal(payload.items[0].best_id,265);
   click({seat:"0"});
   assert.match(nodes.main.innerHTML,/本场没有恶手/);
   click({act:"open"});
@@ -308,7 +312,7 @@ test("only expired cached imports retry once with the original UTF-8 replay",asy
       assert.equal(full.mode,mode);
       assert.equal(full.pov_seat,2);
       assert.equal(full.paipu_id,null);
-      assert.equal(full.model_tag,"Satori 2.0");
+      assert.equal(full.model_tag,"satori-3.0");
       assert.deepEqual(JSON.parse(Buffer.from(full.content_b64,"base64")),rep);
     }
   }
@@ -337,7 +341,7 @@ test("no network retry, honest offline state, blocked popups and model mismatch"
   assert.equal(blocked.toast.className,"show");
   const stale = browser({reply:{...review,model_tag:"Satori 1.0"}});
   await stale.requestDojoAllSeats(rep);
-  assert.match(stale.state.aiScores.get(rep.uuid).error,/Satori 2\.0/);
+  assert.match(stale.state.aiScores.get(rep.uuid).error,/satori-3\.0/);
 });
 
 test("queued WebSocket frames retain socket identity, consume once and expire",()=>{
@@ -384,7 +388,7 @@ test("incomplete protobuf events never reach Satori and complete records retain 
   assert.equal(url,"/api/review_all_seats");
   const game = JSON.parse(Buffer.from(payload.content_b64,"base64"));
   assert.equal(game.uuid,"game");
-  assert.equal(game.exporterVersion,"4.1");
+  assert.equal(game.exporterVersion,"4.2");
   assert.deepEqual(game.actions.map(a=>a.type),types);
   assert.equal(game.actions[0].data.paishan,"wall");
   assert.equal(game.rounds[0].index,1);

@@ -1,8 +1,4 @@
-"""Choose teaching examples from an existing pool using the visible board only.
-
-No replay, environment, outcome or rollout enters the selector.  The weights
-below rank *questions* and never change an action's score or its grade.
-"""
+"""Visible-board cues and room identifiers shared by selection and replay."""
 
 from collections import Counter
 
@@ -14,6 +10,18 @@ from backend.analysis.public_context import compare_public_context, open_meld_co
 LEVELS = ("silver", "gold", "jade", "throne")
 LEVEL_ALIASES = {"guided": "silver", "standard": "gold", "challenge": "jade"}
 SAMPLE_SIZE = 8
+TOPIC_NAMES = {
+    "all": "综合演练", "efficiency": "牌理手筋", "speed_value": "速攻打点",
+    "call": "副露抉择", "riichi": "立直决断", "push_fold": "押引攻防",
+    "defense": "弃和避铳", "placement": "终局顺位",
+}
+ROOM_TOPICS = {level: tuple(TOPIC_NAMES) for level in LEVELS}
+TOPIC_ALIASES = {
+    "basic_eff": "efficiency", "shape_value": "speed_value", "safe_fold": "defense",
+    "all_last": "placement", "counter_intuitive": "all", "counterintuitive": "all",
+    "genbutsu": "defense", "no_genbutsu": "defense", "calls": "call", "oras": "placement",
+    "early": "efficiency", "mid": "all", "late": "defense",
+}
 _WINDS = dict(zip("东南西北", "ESWN"))
 
 
@@ -34,50 +42,86 @@ def _yaku_choice(board, hand, a, b, visible):
     return None
 
 
+def _open_threat(board, seat, melds, turn):
+    count = open_meld_count(melds)
+    if turn < 6 or count < 2:
+        return False
+    winds = board.get("seat_winds") or [""] * 4
+    if count >= 3 or board.get("oya") == seat or winds[seat] in ("东", "E"):
+        return True
+    tiles = [p for m in melds if m["type"] != "ankan" for p in m.get("tiles", [])]
+    round_wind = (board.get("round_label") or "")[:1]
+    honors = {"P", "F", "C", _WINDS.get(round_wind, round_wind), _WINDS.get(winds[seat], winds[seat])}
+    suits = {p[1] for p in tiles if len(p) > 1}
+    return len(suits) == 1 or any(
+        p in honors or p.endswith("r") or mjai_to_deaka(p) in board.get("dora_tiles", [])
+        for p in tiles
+    )
+
+
 def threat_safety(board):
     """One genbutsu set per visible opponent threat, in relative seat order."""
     declared = board.get("riichi_declared") or [False] * 4
     melds = board.get("melds") or [[], [], [], []]
     rivers = board.get("discards") or [[], [], [], []]
+    turn = board.get('turn', len(rivers[0]) + 1)
     safe = []
     for seat in range(1, 4):
         if declared[seat]:
             safe.append(set(safe_tiles(board, seat)))
-        elif open_meld_count(melds[seat]) >= 2:
+        elif _open_threat(board, seat, melds[seat], turn):
             # No riichi acceptance time, so only that player's river counts.
             safe.append({mjai_to_deaka(d["pai"]) for d in rivers[seat]})
     return safe
 
 
-def push_fold_alternative(board, candidates, safe):
-    """Find the first discard trading speed for safety against the best move."""
-    def coverage(move):
-        if move["type"] == "dahai" and move.get("pai") in board["human_hand"]:
-            return sum(mjai_to_deaka(move["pai"]) in tiles for tiles in safe)
+def push_fold_alternative(board, candidates, safe, rules=None):
+    """Require a safer cut that gives up live progress or a valuable tile."""
+    if not safe or len(candidates) < 2:
         return None
-
-    first = candidates[0]["mjai"]
-    baseline = coverage(first)
-    if baseline is None or not safe:
-        return None
+    cache = {} if rules is None else rules
     visible = None
-    for candidate in candidates[1:4]:
-        move = candidate["mjai"]
-        other = coverage(move)
-        if other is None or other == baseline:
+
+    def shape(pai):
+        nonlocal visible
+        if pai not in cache:
+            if visible is None:
+                visible = count_visible_tiles(board)
+            cache[pai] = compute_discard_ukeire(board, pai, visible=visible)
+        return cache[pai]
+
+    def coverage(row):
+        move = row["mjai"]
+        if move["type"] in ("dahai", "reach", "reach_dahai") and move.get("pai") in board["human_hand"]:
+            return {i for i, tiles in enumerate(safe) if mjai_to_deaka(move["pai"]) in tiles}
+        return set()
+
+    def value(pai):
+        return int(pai.endswith("r")) + board.get("dora_tiles", []).count(mjai_to_deaka(pai))
+
+    first = candidates[0]
+    baseline = coverage(first)
+    for candidate in candidates[1:]:
+        other = coverage(candidate)
+        if not (baseline < other or other < baseline):
             continue
-        if visible is None:
-            visible = count_visible_tiles(board)
-            best = compute_discard_ukeire(board, first["pai"], visible=visible)
-        alt = compute_discard_ukeire(board, move["pai"], visible=visible)
-        fast, slow = (best, alt) if baseline < other else (alt, best)
-        if (-fast["shanten"], fast["ukeire"]) > (-slow["shanten"], slow["ukeire"]):
+        push, fold = (first, candidate) if baseline < other else (candidate, first)
+        a, b = push["mjai"].get("pai"), fold["mjai"].get("pai")
+        if a not in board["human_hand"] or b not in board["human_hand"]:
+            continue
+        fast, slow = shape(a), shape(b)
+        if not 0 <= fast["shanten"] <= 2 or fast["ukeire"] <= 0:
+            continue
+        if (fast["shanten"] < slow["shanten"] or
+                (fast["shanten"] == slow["shanten"] and
+                 (fast["ukeire"] > slow["ukeire"] or value(a) < value(b)))):
             return candidate
     return None
 
 
 def lesson_choices(stage, num_choices, board, candidates):
     """Keep the best move and include the decision named by the topic."""
+    stage = TOPIC_ALIASES.get(stage, stage)
     offered = candidates[:num_choices or 4]
     if not num_choices or len(offered) < 2:
         return offered
@@ -85,7 +129,7 @@ def lesson_choices(stage, num_choices, board, candidates):
     types = {c["mjai"]["type"] for c in offered}
     if stage == "push_fold" and num_choices == 2:
         alternative = push_fold_alternative(board, candidates, threat_safety(board))
-    elif stage == "safe_fold":
+    elif stage == "defense":
         threats = threat_safety(board)
         if threats:
             common = set.intersection(*threats)
@@ -160,54 +204,23 @@ def _contrast(board, first, second, shapes=None):
     return 1, 1, "比较两种切法各自保留的搭子"
 
 
-def lesson_rank(level, stage, num_choices, board, candidates):
-    """Soft preference within the existing legal window, before riichi expansion."""
-    offered = lesson_choices(stage, num_choices, board, candidates)
-    gap = offered[0]["q"] - offered[1]["q"]
-    moves = [c["mjai"] for c in offered]
-    hand = board.get("human_hand", [])
-    visible = count_visible_tiles(board)
-    shapes = {m["pai"]: compute_discard_ukeire(board, m["pai"], include_tiles=True, visible=visible)
-              for m in moves if m["type"] in ("dahai", "reach") and m.get("pai") in hand}
-    clarity, trade, _ = _contrast(board, *moves[:2], shapes)
-    best = shapes.get(moves[0].get("pai")) if moves[0]["type"] == "dahai" else None
-    aligned = counter = shape_choice = False
-    sacrifice = 0
-    if best and len(shapes) > 1:
-        # Compare ukeire only at equal shanten. A step backwards often buys
-        # many more improving tiles, but is still a sacrifice of speed.
-        broken = any(s["shanten"] < best["shanten"] for s in shapes.values())
-        sacrifice = max(s["ukeire"] - best["ukeire"] for s in shapes.values()
-                        if s["shanten"] == best["shanten"])
-        aligned = not broken and sacrifice == 0
-        counter = broken or sacrifice >= 3
-        if stage == "shape_value":
-            counts = Counter(map(mjai_to_deaka, hand))
-            for move in moves[1:]:
-                alt = shapes.get(move.get("pai"))
-                if not alt:
-                    continue
-                a, b = moves[0]["pai"], move["pai"]
-                dora = compare_public_context(board, a, b)["dora"]
-                shape_choice = (dora["ai_lost"] != dora["user_lost"]
-                                or bool(_yaku_choice(board, counts, mjai_to_deaka(a), mjai_to_deaka(b), visible))
-                                or (alt["shanten"] == best["shanten"] and alt["tiles"] != best["tiles"]))
-                if shape_choice:
-                    break
-    if level == "silver":
-        return (aligned and clarity >= 2 and gap >= .45, aligned, clarity, gap >= .45, gap)
-    if level == "gold":
-        return (shape_choice, trade, clarity)
-    if level == "jade":
-        return (trade, clarity, counter)
-    return (counter or trade >= 4, counter, best is not None, trade, sacrifice)
-
-
 def practice_goal(stage, board, ranked):
     """Use the actual displayed pair after expansion, never name the best tile."""
-    if stage == "all_last":
-        return "看看点差，想想这局需要多少打点"
-    if stage in ("defense", "safe_fold", "push_fold"):
+    stage = TOPIC_ALIASES.get(stage, stage)
+    if stage == "defense":
+        return "先找各家共同现物，再比较危险度和放铳代价"
+    if stage == "speed_value":
+        return "比较和牌率与预期打点，留意宝牌和役种路线"
+    if stage == "efficiency":
+        return "比较向听数、有效进张和听口质量"
+    if stage == "placement":
+        return "算上本场和供托，看看多少点能改变顺位"
+    if stage == "riichi":
+        return "比较即立、默听与拆听改良的收益"
+    if stage == "call":
+        return "鸣牌能提速多少？还剩哪些役和打点？"
+    if stage == "push_fold":
         return "对照牌河，权衡推进手牌和避铳"
-    pair = [{"type": opt["mjai_type"], "pai": opt.get("pai")} for opt in ranked[:2]]
+    other = next((o for o in ranked if o.get("is_contrast")), ranked[1])
+    pair = [{"type": opt["mjai_type"], "pai": opt.get("pai")} for opt in (ranked[0], other)]
     return _contrast(board, *pair)[2]

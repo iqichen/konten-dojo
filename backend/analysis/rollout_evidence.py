@@ -37,7 +37,8 @@ def compare_rollouts(
     if baseline.get("model_tag") != selected.get("model_tag"):
         return result("unavailable", "两手的模拟模型不一致，无法比较收支。")
     label = baseline.get("model_tag") or "模型"
-    if baseline.get("action_idx") is not None and baseline["action_idx"] == selected.get("action_idx"):
+    key = "action_id" if all(r.get("action_id") is not None for r in (baseline, selected)) else "action_idx"
+    if baseline.get(key) is not None and baseline[key] == selected.get(key):
         return result("same", f"所选与 {label} 首选相同，无需比较收支。")
 
     entries = (baseline, selected)

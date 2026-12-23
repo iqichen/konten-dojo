@@ -15,14 +15,14 @@ def lesson(name, draws=None):
 
 
 class DecisionTipTests(unittest.TestCase):
-    def test_shape_requires_close_ukeire_and_residual_takes_precedence(self):
+    def test_shape_requires_close_ukeire_and_complete_axes(self):
         c = dict(ai_pai="E", user_pai="3m", ai_shanten=1, user_shanten=1, ai_ukeire=15, user_ukeire=17)
-        base = dict(speed=0, shape=0, value=0, risk=0, residual=0)
-        pair = [{"components": dict(base, shape=.4)}, {"components": base}]
+        base = dict(speed=50, shape=50, value=50, safety=50, win=50, control=50)
+        pair = [{"teaching_axes": dict(base, shape=70)}, {"teaching_axes": base}]
         self.assertIn("牌形", model_note(c, "手牌路线", [], pair))
         self.assertFalse(model_note(c | dict(user_ukeire=18), "手牌路线", [], pair))
-        pair[0]["components"]["residual"] = .7
-        self.assertIn("「势」", model_note(c, "手牌路线", [], pair))
+        pair[0]["teaching_axes"]["shape"] = None
+        self.assertFalse(model_note(c, "手牌路线", [], pair))
         self.assertFalse(model_note(c, "听口取舍", [], pair))
 
     def test_risk_complements_genbutsu_and_respects_missing_estimates(self):
@@ -178,8 +178,8 @@ class DecisionTipTests(unittest.TestCase):
         self.assertEqual(opponent_threats(b), ([], [3]))
 
         ev = [
-            dict(p_deal_in_now=0.005, components=dict(speed=1.78, shape=0.24, value=-0.14, risk=2.89, residual=0.37)),
-            dict(p_deal_in_now=0.100, components=dict(speed=2.06, shape=2.52, value=-0.13, risk=-1.10, residual=0.27)),
+            dict(p_deal_in_now=0.005, teaching_axes=dict(speed=55, shape=40, win=50, value=30, control=45, safety=90)),
+            dict(p_deal_in_now=0.100, teaching_axes=dict(speed=55, shape=40, win=50, value=30, control=45, safety=20)),
         ]
         exp = explain_discard(b, "5p", "4m", evidence=ev)["explanation"]
         self.assertEqual(exp["topic"], "押退判断")
@@ -209,8 +209,8 @@ class DecisionTipTests(unittest.TestCase):
 
         # Contradiction guard: risk component high but AI p_deal_in_now is higher -> do NOT trigger defense tip
         ev_bad = [
-            dict(p_deal_in_now=0.10, components=dict(speed=1.0, shape=0.0, value=0.0, risk=3.0, residual=0.0)),
-            dict(p_deal_in_now=0.02, components=dict(speed=1.0, shape=0.0, value=0.0, risk=-1.0, residual=0.0)),
+            dict(p_deal_in_now=0.10, teaching_axes=dict(speed=55, shape=40, win=50, value=30, control=45, safety=20)),
+            dict(p_deal_in_now=0.02, teaching_axes=dict(speed=55, shape=40, win=50, value=30, control=45, safety=90)),
         ]
         exp_bad = explain_discard(b, "5p", "4m", evidence=ev_bad)["explanation"]
         self.assertNotEqual(exp_bad["topic"], "押退判断")

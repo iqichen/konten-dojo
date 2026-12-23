@@ -12,7 +12,7 @@ from backend.engine.board_utils import (
     compute_macro_play_bonus,
     compute_play_score,
     compute_ron_tiles,
-    decision_leverage_weight,
+    menu_weight,
     discard_maps,
     dora_from_marker,
     extract_hidden_hands,
@@ -30,14 +30,11 @@ from backend.ai.satori_engine import (
     SatoriModel,
     grade_q,
     TILE_NAMES_37,
-    V4PlayerState,
-    action_idx_to_label,
-    match_idx_to_legal,
+    PlayerState,
     mjai_to_deaka,
-    riichienv_action_to_satori_idx,
     tile136_to_mjai,
 )
-from backend.puzzle.puzzle_gen import get_puzzle_bank
+from backend.ai.satori_actions import menu_label, selected_row, play_action
 from backend.replay.review_paipu import round_label
 from backend import APP_VERSION
 from backend.engine.round_metadata import draw_label, winner_metadata
@@ -48,7 +45,7 @@ class InvalidGameAction(ValueError):
 
 
 def compute_q_rating(q_loss_sum: float, weight_sum: float) -> int:
-    """Unified 0..100 Satori 2.0 Q-loss rating shared with review_paipu."""
+    """Unified 0..100 Satori 3.0 Q-loss rating shared with review_paipu."""
     return compute_play_score(q_loss_sum, weight_sum)
 
 
@@ -120,7 +117,10 @@ class GameSession:
         self.obs_map = self.env.reset(**self.init_state) if self.init_state else self.env.reset()
         self._step_id = 0
         self._synced_step = [-1, -1, -1, -1]
-        self.states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
+        for state in getattr(self, "states", ()):
+            state.close()
+        self.states = [PlayerState(i, self.model) for i in range(4)]
+        self._bot_reach = {}
         self.mjai_cursor = 0
         self.kyoku_start_idx = 0
         self._pending_round_end_idx: Optional[int] = None
@@ -163,36 +163,20 @@ class GameSession:
             "reach_choice": None,
         }
 
-    def _record_eval(self, seat: int, res: dict, chosen_idx: int, *, decision_q=None, score_only=False):
-        if res.get("num_legal", 0) <= 1:
+    def _record_eval(self, seat, res, choice):
+        if res["num_legal"] <= 1:
             return
-        q_all = res.get("q_all", ())
-        mask = res["mask"]
-        best_q = res.get("best_q")
-        limit = min(len(mask), len(q_all))
-        if not (0 <= chosen_idx < limit and mask[chosen_idx]):
-            alternate = {4: 34, 13: 35, 22: 36, 34: 4, 35: 13, 36: 22}.get(chosen_idx)
-            if alternate is None or alternate >= limit or not mask[alternate]:
-                return
-            chosen_idx = alternate
-        q_loss, grade = grade_q(best_q, q_all[chosen_idx])
+        q_loss, grade = grade_q(res["best_q"], choice["q"], choice.get("relative_pt"))
         if q_loss is None:
             return
         capped_loss = min(q_loss, 2.2)
-        w = decision_leverage_weight(q_all, mask, res.get("num_legal", 0))
-        # Grade riichi with its chosen discard, keeping the two score weights separate.
-        if decision_q is not None:
-            q_loss, grade = grade_q(best_q, decision_q)
-            if q_loss is None:
-                return
+        w = menu_weight(res["actions"])
         ev = self._round_eval
         ev["q_loss_sum"][seat] += capped_loss * w
         ev["weight_sum"][seat] += w
         if seat == self.human_seat:
             self._human_match_eval["q_loss_sum"] += capped_loss * w
             self._human_match_eval["weight_sum"] += w
-        if score_only:
-            return
         ev["decisions"][seat] += 1
         if grade == "ok":
             ev["top1_hits"][seat] += 1
@@ -213,8 +197,8 @@ class GameSession:
                 if prev is None or q_loss > prev["q_loss"]:
                     ev["human_worst"] = {
                         "turn": turn_num,
-                        "you": action_idx_to_label(chosen_idx, self.states[h]),
-                        "satori": action_idx_to_label(res["greedy_idx"], self.states[h]),
+                        "you": menu_label(choice, res["actions"]), "action_id": choice["action_id"],
+                        "satori": menu_label(res["actions"][0], res["actions"]),
                         "q_loss": round(q_loss, 2),
                     }
 
@@ -286,6 +270,20 @@ class GameSession:
                 if act_idx < 0 or act_idx >= len(la):
                     raise InvalidGameAction(f"回放步骤 {idx_s} 动作序号越界")
                 actions[p] = la[act_idx]
+            if not undo and idx_s == total - 1:
+                # A saved live game may stop between reach and its declaration tile.
+                # Restore the original joint menu while the pre-reach view still exists.
+                for p, act in actions.items():
+                    if act.action_type != riichienv.ActionType.RIICHI:
+                        continue
+                    if p == self.human_seat:
+                        self._review_human_choice(self.obs_map[p].legal_actions(), act)
+                    else:
+                        result = self.model.evaluate_state(self.states[p], p)
+                        # Historical steps store only the reach button. Resume
+                        # using the highest ranked legal joint declaration.
+                        self._bot_reach[p] = next(a["native_mjai"] for a in result["actions"]
+                                                  if a["mjai_type"] == "reach")
             self._step_env(actions)
             self._sync_all_present(fast_only=(idx_s < total - 1))
             historical = undo or idx_s < total - 1
@@ -349,8 +347,11 @@ class GameSession:
         if self._synced_step[p] == self._step_id:
             return
         evs = list(obs.new_events())
-        do_enc = (not fast_only) and len(obs.legal_actions()) > 1
-        self.states[p].update_events(evs, encode_last=do_enc)
+        declaring = p == self.human_seat and self._round_eval["reach_choice"] is not None
+        do_enc = not fast_only and not declaring and len(obs.legal_actions()) > 1
+        self.states[p].update_events(evs, need_outcome=do_enc and p not in self._bot_reach,
+                                     sequence=self._step_id)
+        self.states[p].sync_rules(self.env)
         self._synced_step[p] = self._step_id
 
     def _sync_all_present(self, fast_only: bool = False):
@@ -457,6 +458,7 @@ class GameSession:
             self._pending_feedback_history = history
             self._round_eval = self._make_empty_round_eval()
             self.pending_round_summary = {
+                "model_tag": self.model.tag,
                 "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局 {snap['honba']}本场",
                 "is_ryukyoku": len(hora_evs) == 0,
                 "draw_label": draw_label(ryu_ev) if ryu_ev else "",
@@ -509,6 +511,18 @@ class GameSession:
             return True
         return self._is_human_auto_riichi_tsumogiri()
 
+    def _bot_action(self, p, obs):
+        if p in self._bot_reach or len(obs.legal_actions()) == 1:
+            return play_action(obs, None, self._bot_reach, p)
+        result = self.model.evaluate_state(self.states[p], p, self.difficulties[p])
+        if not result:
+            raise InvalidGameAction("当前决策缺少模型动作")
+        choice = result["chosen"]
+        action = play_action(obs, choice, self._bot_reach, p)
+        self._record_eval(p, result, choice)
+        return action
+
+
     def _step_one_bot_unlocked(self):
         """Advance exactly ONE visible move (discard/call/win/draw), skipping invisible PASS/reach-only ticks."""
         h = self.human_seat
@@ -523,16 +537,7 @@ class GameSession:
             for p, obs in self.obs_map.items():
                 if p == h:
                     continue
-                legal_p = obs.legal_actions()
-                if len(legal_p) == 1:
-                    actions[p] = legal_p[0]
-                    continue
-                res = self.model.evaluate_state(self.states[p], p, self.difficulties[p])
-                self._record_eval(p, res, res["chosen_idx"])
-                actions[p] = match_idx_to_legal(
-                    legal_p, res["chosen_idx"], kan_tile_idx=res.get("kan_tile_idx"),
-                    obs=obs, state=self.states[p], actor=p,
-                )
+                actions[p] = self._bot_action(p, obs)
             self._step_env(actions)
             self._sync_all_present()
             new_evs = self.env.mjai_log[log_before:]
@@ -559,45 +564,46 @@ class GameSession:
         ev["reach_choice"] = None
         if not pending and len(legal) <= 1:
             return
-        idx = riichienv_action_to_satori_idx(chosen)
-        end = self.mjai_cursor - self.kyoku_start_idx
-        turn = max(1, int(self.states[h].at_turn))
-        res = self.model.evaluate_state(self.states[h], h, "konten") if len(legal) > 1 else None
+        obs = self.obs_map[h]
         if pending:
-            history, turn, before, options, original = pending
+            history, turn, end, original = pending
         else:
-            before, original = legal, res
-            options = res["candidates"]
+            end = self.mjai_cursor - self.kyoku_start_idx
+            turn = max(1, self.states[h].at_turn)
+            original = self.model.evaluate_state(self.states[h], h)
             history = public_history(self.env.mjai_log[self.kyoku_start_idx:self.mjai_cursor], h)
-            if any(c["idx"] == 37 for c in options):
-                options = get_puzzle_bank()._expand_riichi_candidates(options, self.env, history, h)
-            if idx == 37:
-                # RiichiEnv requests the declaration tile in a separate action.
-                ev["reach_choice"] = (history, turn, before, options, original)
+            if chosen.action_type == riichienv.ActionType.RIICHI:
+                ev["reach_choice"] = (history, turn, end, original)
                 return
-        try:
-            ev["feedback"] = live_feedback(history, h, turn, before, chosen, options,
-                                           declared=bool(pending),
-                                           observation=None if pending else self.obs_map.get(h))
-            note = ev["feedback"]
-            if note:
-                ev["feedback_history"] = history
-                if note["grade"] != "ok":
-                    note["puzzle_id"] = "live:" + uuid.uuid4().hex
-        except Exception:
-            logging.exception("Could not explain the last decision")
-        if pending:
-            decision_q = next((c.get("q") for c in options if c["idx"] == 100 + idx), None)
-            self._record_eval(h, original, 37, decision_q=decision_q)
-            if res:
-                self._record_eval(h, res, idx, score_only=True)
-        else:
-            self._record_eval(h, original, idx)
-            moment = record_choice(end, turn, legal, chosen, res)
-            if moment:
-                ev["moments"].append(moment)
+        options = original["actions"]
+        mine = selected_row(obs, chosen, options, declared=bool(pending))
+        self._record_eval(h, original, mine)
+        moment = record_choice(end, turn, mine, original)
+        if moment:
+            ev["moments"].append(moment)
+        note = live_feedback(history, h, turn, legal, chosen, options, declared=bool(pending),
+                             observation=obs, actual_id=mine["action_id"])
+        if note:
+            ev["feedback"] = note
+            ev["feedback_history"] = history
+            if note["grade"] != "ok":
+                note["puzzle_id"] = "live:" + uuid.uuid4().hex
 
-    def apply_human_action(self, action_idx: int):
+    def _action_ids(self, act):
+        h = self.human_seat
+        pending = self._round_eval["reach_choice"]
+        decision = pending[-1] if pending else self.states[h].last_decision
+        if not decision:
+            return []
+        rows = decision["actions"]
+        if act.action_type == riichienv.ActionType.RIICHI:
+            return [r["action_id"] for r in rows if 100 <= r["slot"] <= 136]
+        try:
+            return [selected_row(self.obs_map[h], act, rows, declared=bool(pending))["action_id"]]
+        except ValueError:
+            return []
+
+    def apply_human_action(self, action_idx: int, action_id=None):
         with self.lock:
             h = self.human_seat
             if self.pending_round_summary is not None:
@@ -613,8 +619,11 @@ class GameSession:
             if action_idx < 0 or action_idx >= len(legal_h):
                 raise InvalidGameAction("非法动作序号")
 
-            self._push_undo_snapshot()
             chosen_act = legal_h[action_idx]
+            if action_id is not None:
+                if action_id not in self._action_ids(chosen_act):
+                    raise InvalidGameAction("原生动作与当前合法动作不匹配")
+            self._push_undo_snapshot()
             try:
                 self._review_human_choice(legal_h, chosen_act)
             except Exception:
@@ -624,16 +633,7 @@ class GameSession:
             for p, obs in self.obs_map.items():
                 if p == h:
                     continue
-                legal_p = obs.legal_actions()
-                if len(legal_p) == 1:
-                    actions[p] = legal_p[0]
-                    continue
-                res = self.model.evaluate_state(self.states[p], p, self.difficulties[p])
-                self._record_eval(p, res, res["chosen_idx"])
-                actions[p] = match_idx_to_legal(
-                    legal_p, res["chosen_idx"], kan_tile_idx=res.get("kan_tile_idx"),
-                    obs=obs, state=self.states[p], actor=p,
-                )
+                actions[p] = self._bot_action(p, obs)
 
             self._step_env(actions)
             self._sync_all_present()
@@ -658,7 +658,7 @@ class GameSession:
             self._undo_stack.clear()
             return self._get_ui_state_unlocked()
 
-    def live_public_inputs(self, puzzle_id, n, other_idx):
+    def live_public_inputs(self, puzzle_id, n, other_idx, other_id=None):
         with self.lock:
             if self.pending_round_summary is not None:
                 note = self.pending_round_summary.get("final_decision")
@@ -667,11 +667,12 @@ class GameSession:
                 note = self._round_eval["feedback"]
                 history = self._round_eval["feedback_history"]
             roles = ("pick", "other") if note and note.get("agreed") else ("other", "pick")
-            preview = self.pending_round_summary is not None and n == 80 and other_idx is None
+            preview = self.pending_round_summary is not None and n == 80 and other_idx is None and other_id is None
             if (not note or history is None or not puzzle_id or note.get("puzzle_id") != puzzle_id
-                    or not (preview or (n == 500 and other_idx == note[roles[1]]["action_idx"]))):
+                    or not (preview or (n == 500 and (other_id == note[roles[1]]["action_id"] if other_id is not None
+                                                else other_idx == note[roles[1]]["action_idx"])))):
                 raise ValueError("上手复盘已失效或模拟选项不匹配")
-            keys = ("action_idx", "mjai_type", "pai", "consumed")
+            keys = ("action_idx", "action_id", "mjai_type", "pai", "consumed", "native_mjai")
             actions = [{k: note[role][k] for k in keys} for role in roles]
             return history, self.human_seat, actions
 
@@ -702,9 +703,14 @@ class GameSession:
             seen_legal = set()
             for idx, act in enumerate(self.obs_map[h].legal_actions()):
                 item = action_to_ui(idx, act)
+                if item["kind"] == "discard":
+                    item["tsumogiri"] = act.tile == self.obs_map[h].drawn_tile
+                ids = self._action_ids(act)
+                item["action_ids"] = ids
+                item["action_id"] = ids[0] if len(ids) == 1 else None
                 if item["consume"]:
                     item["consume"] = sorted(item["consume"], key=sort_tile_key)
-                dedup_key = (item["kind"], item["tile"], tuple(item["consume"]))
+                dedup_key = (item["kind"], item["tile"], tuple(item["consume"]), tuple(ids))
                 if dedup_key in seen_legal:
                     continue
                 seen_legal.add(dedup_key)
@@ -712,7 +718,7 @@ class GameSession:
 
         shanten, waits = compute_hand_shanten_waits(list(self.env.hands[h]), self.states[h])
 
-        # 1) Live unified Satori 2.0 Q-loss rating & stats for right sidebar
+        # 1) Live unified Satori 3.0 Q-loss rating & stats for right sidebar
         d_h = self._round_eval["decisions"][h]
         cur_play_score = compute_q_rating(self._round_eval["q_loss_sum"][h], self._round_eval["weight_sum"][h]) if d_h > 0 else None
         hme = self._human_match_eval

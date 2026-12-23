@@ -3,5 +3,6 @@ from auto_update import ensure_satori_weights
 from backend.__main__ import main
 
 if __name__ == "__main__":
-    ensure_satori_weights()
+    if not ensure_satori_weights():
+        raise SystemExit(1)
     main()

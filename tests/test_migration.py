@@ -11,50 +11,47 @@ from backend.replay import paipu_store
 
 
 class MigrationTests(unittest.TestCase):
+    def test_updater_uses_current_calibration_pin(self):
+        self.assertEqual(auto_update.bundle.BUNDLE_SHA256, "8638c2fcec37f0ec411faebbac2068e2b9981a89cab4362454b94e25f2b92db0")
+
     def test_ensure_satori_weights_mirror_fallback_and_sha256(self):
-        payload = b"fake-satori-weights-bytes"
-        expected_sha = hashlib.sha256(payload).hexdigest()
+        files = {"engine.py": b"# trusted", "libmikiri_c.dll": b"dll",
+                 "riichi-4p-2613.safetensors": b"weights", "MODEL-LICENSE.txt": b"license"}
+        manifest = "".join(f"{hashlib.sha256(data).hexdigest()}  {key}\n"
+                           for key, data in files.items()).encode()
+        files["SHA256SUMS"] = manifest
         attempts = []
 
-        def fake_download(url: str, dest: Path, label: str):
-            attempts.append((url, label))
-            if label == "model.pt" and "gh-proxy.com" in url:
-                raise OSError("mirror timeout")
-            data = payload if label == "model.pt" else b'{"ok":true}'
-            dest.write_bytes(data)
+        def download(url, dest, label):
+            attempts.append(url)
+            bad = "gh-proxy.com" in url and label == "engine.py"
+            dest.write_bytes(b"untrusted" if bad else files[label])
 
-        with tempfile.TemporaryDirectory() as tmp:
-            mdir = Path(tmp) / "satori-2.0"
-            ok = auto_update.ensure_satori_weights(mdir, expected_sha256=expected_sha, downloader=fake_download)
-            self.assertTrue(ok)
-            self.assertEqual((mdir / "model.pt").read_bytes(), payload)
-            self.assertTrue((mdir / "manifest.json").is_file())
-            self.assertTrue((mdir / "config.json").is_file())
-            # Mirror tried first, then GitHub direct for model.pt
-            self.assertIn("gh-proxy.com", attempts[0][0])
-            self.assertIn("github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt", attempts[1][0])
-
-            # Second call is a complete no-op when hashes match
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                auto_update.bundle, "BUNDLE_SHA256", hashlib.sha256(manifest).hexdigest()):
+            folder = Path(tmp) / "satori-3.0"
+            self.assertTrue(auto_update.ensure_satori_weights(folder, download))
+            self.assertTrue(attempts[0].endswith("/SHA256SUMS"))
+            self.assertIn("gh-proxy.com", attempts[1])
+            self.assertEqual(attempts[2], auto_update.RELEASE_BASE + "/engine.py")
+            for name, data in files.items():
+                self.assertEqual((folder / name).read_bytes(), data)
             attempts.clear()
-            ok2 = auto_update.ensure_satori_weights(mdir, expected_sha256=expected_sha, downloader=fake_download)
-            self.assertTrue(ok2)
-            self.assertEqual(attempts, [])
-
-            # Corrupt model.pt triggers re-download
-            (mdir / "model.pt").write_bytes(b"corrupted")
-            ok3 = auto_update.ensure_satori_weights(mdir, expected_sha256=expected_sha, downloader=fake_download)
-            self.assertTrue(ok3)
-            self.assertEqual((mdir / "model.pt").read_bytes(), payload)
+            self.assertTrue(auto_update.ensure_satori_weights(folder, download))
+            self.assertFalse(attempts)
+            (folder / "libmikiri_c.dll").write_bytes(b"corrupt")
+            self.assertTrue(auto_update.ensure_satori_weights(folder, download))
+            self.assertEqual(attempts, [auto_update.RELEASE_MIRROR + "/libmikiri_c.dll"])
 
     def test_ensure_satori_weights_rejects_bad_sha256(self):
-        def bad_download(url: str, dest: Path, label: str):
+        def invalid(url, dest, label):
+            self.assertEqual(label, "SHA256SUMS")
             dest.write_bytes(b"wrong-content")
 
         with tempfile.TemporaryDirectory() as tmp:
-            mdir = Path(tmp) / "satori-2.0"
-            ok = auto_update.ensure_satori_weights(mdir, expected_sha256="0" * 64, downloader=bad_download)
-            self.assertFalse(ok)
-            self.assertFalse((mdir / "model.pt").exists())
+            folder = Path(tmp) / "satori-3.0"
+            self.assertFalse(auto_update.ensure_satori_weights(folder, invalid))
+            self.assertFalse(any(folder.iterdir()))
 
     def test_legacy_replays_lossless_migration(self):
         with tempfile.TemporaryDirectory() as tmp:

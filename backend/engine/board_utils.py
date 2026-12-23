@@ -1,10 +1,12 @@
 import math
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 import riichienv
 from backend.analysis.intent_analyzer import compute_discard_ukeire
 
-from backend.ai.satori_engine import TILE_NAMES_37, V4PlayerState, mjai_to_deaka, tile136_to_mjai
+from backend.ai.satori_engine import TILE_NAMES_37, mjai_to_deaka, tile136_to_mjai
+from backend.ai.satori_state import TurnCounter, seat_rules
 
 WIND_CN = ["东", "南", "西", "北"]
 BAKAZE_MAP = {"E": "东", "S": "南", "W": "西", "N": "北"}
@@ -15,11 +17,11 @@ def find_last_kyoku_start(mjai_log: List[dict]) -> int:
     for i in range(len(mjai_log) - 1, -1, -1):
         if mjai_log[i].get("type") == "start_kyoku":
             return i
-    return 0
+    raise ValueError("缺少本局起手事件")
 
 
 def compute_hand_shanten_waits(hand_136: List[int], state: Any) -> Tuple[int, List[str]]:
-    """Compute exact shanten and wait tile names for a seat's closed hand + V4PlayerState."""
+    """Compute exact shanten and wait tile names for a seat's closed hand + rule snapshot."""
     sh = int(riichienv.calculate_shanten(hand_136))
     waits = (
         [TILE_NAMES_37[i] for i, w in enumerate(state.waits) if w]
@@ -67,7 +69,7 @@ def find_legal_idx(obs, chosen_act) -> int:
     for i, la in enumerate(obs.legal_actions()):
         if (la.action_type, la.tile, tuple(la.consume_tiles)) == key:
             return i
-    return 0
+    raise ValueError("所选动作不在当前合法菜单内")
 
 
 def extract_hidden_hands(env: riichienv.RiichiEnv, pov_seat: int) -> Dict[str, List[str]]:
@@ -117,6 +119,21 @@ def compute_ron_tiles(env_snap: riichienv.RiichiEnv, pov_seat: int) -> List[str]
         return []
 
 
+def rule_snapshot(env, seat):
+    """Read rules directly when only a final replay position needs evaluation."""
+    waits, furiten = seat_rules(env, seat)
+    counter = TurnCounter()
+    log = env.mjai_log
+    for event in log[find_last_kyoku_start(log):]:
+        if event.get("actor") == seat:
+            counter.advance(event["type"])
+    return SimpleNamespace(waits=waits, at_furiten=furiten, at_turn=counter.turn)
+
+
+def menu_weight(rows):
+    return decision_leverage_weight([row["q"] for row in rows], [True] * len(rows), len(rows))
+
+
 def replay_env_to_steps(
     seed: int,
     game_mode: str,
@@ -124,24 +141,10 @@ def replay_env_to_steps(
     encode_seat: Optional[int] = None,
     init_state: Optional[dict] = None,
 ) -> Tuple[riichienv.RiichiEnv, dict, List[Any], int]:
-    """Deterministically recreate a RiichiEnv + 4 synced V4PlayerStates at the exact step."""
+    """Deterministically recreate a RiichiEnv + rule snapshots at the exact step."""
     mode = game_mode if game_mode in ("4p-red-half", "4p-red-east") else "4p-red-half"
     env = riichienv.RiichiEnv(game_mode=mode, seed=int(seed))
     obs_map = env.reset(**init_state) if init_state else env.reset()
-    states = [V4PlayerState(i, quick_eval=False) for i in range(4)]
-    step_id = 0
-    synced = [-1, -1, -1, -1]
-    total_steps = len(steps)
-
-    def sync_all(is_final: bool = False):
-        for p, obs in obs_map.items():
-            if synced[p] != step_id:
-                evs = list(obs.new_events())
-                do_enc = is_final and encode_seat is not None and p == encode_seat and len(obs.legal_actions()) > 1
-                states[p].update_events(evs, encode_last=do_enc)
-                synced[p] = step_id
-
-    sync_all(is_final=(total_steps == 0))
     for idx_s, sr in enumerate(steps):
         if env.done():
             break
@@ -155,8 +158,7 @@ def replay_env_to_steps(
                 raise ValueError(f"回放步骤 {idx_s} 动作序号 {act_idx} 越界")
             actions[p] = la[act_idx]
         obs_map = env.step(actions)
-        step_id += 1
-        sync_all(is_final=(idx_s == total_steps - 1))
+    states = [rule_snapshot(env, p) if encode_seat in (None, p) else None for p in range(4)]
 
     return env, obs_map, states, find_last_kyoku_start(env.mjai_log)
 

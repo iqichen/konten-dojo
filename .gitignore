@@ -5,8 +5,10 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Local Satori checkpoint
+# Local Satori checkpoint & native runtime binaries
 models/*/*.pt
+models/*/*.safetensors
+models/*/*.dll
 
 # Local paipu, scorecards & temporary files
 data/

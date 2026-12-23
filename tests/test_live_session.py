@@ -1,4 +1,4 @@
-"""Exercise the live GameSession with real Satori 2.0 evaluations and synthetic deals."""
+"""Exercise the live GameSession with real Satori 3.0 evaluations and synthetic deals."""
 
 import os
 import random
@@ -15,6 +15,7 @@ from riichienv.convert import tid_to_mjai
 
 _TENPAI = "1m 2m 3m 4m 5m 6m 7p 8p 9p 3s 4s W W"
 _WAIT_E = "1m 2m 3m 4m 5m 6m 7m 8m 9m 1s 1s 1s E"
+_CHANTA_E = "1m 2m 3m 1s 2s 3s 1p 2p 3p 7m 8m 9m E"
 _PON_E = "1m 3m 5m 8m 2p 4p 6p 2s 3s 4s 8s E E"
 
 
@@ -45,33 +46,22 @@ def _choose(session, state, kind, tile=None):
 
 
 class DecisionGradeTests(unittest.TestCase):
-    def test_review_batches_preserve_seats_empty_rounds_and_split_kan(self):
-        from concurrent.futures import ThreadPoolExecutor
+    def test_review_batches_preserve_seats_and_empty_rounds(self):
         from backend.replay import review_paipu as review
+        from unittest.mock import Mock
 
-        sizes = []
-
-        def collect(rd, serialized, seat):
-            if rd["idx"] == 1:
-                return []
-            kan = ([11], [True], {}) if seat == 1 else None
-            return [SimpleNamespace(obs=[seat], mask=[True], kan=kan)]
-
-        def forward(obs, masks):
-            sizes.append(len(obs))
-            self.assertEqual(obs.shape, masks.shape)
-            return obs
-
-        game = {"rounds": [dict(idx=i, events=[]) for i in range(2)]}
-        with (ThreadPoolExecutor(2) as pool,
-              patch.object(review.SatoriModel, "MAX_BATCH_SIZE", 2),
-              patch.object(review, "_collect_round", collect),
-              patch.object(review, "_score_decision", lambda row, q, kan: (q, kan)),
-              patch.object(review, "_summarize_game", lambda game, seat, rounds: rounds)):
-            model = SimpleNamespace(_encode_pool=pool, forward_obs_batch=forward)
+        events = [dict(type="tsumo", actor=seat) for seat in range(4)]
+        game = {"rounds": [dict(idx=0, events=events[:2]), dict(idx=1, events=[]),
+                           dict(idx=2, events=events[2:])]}
+        model = Mock()
+        model.review_hanchan.return_value = {s: [dict(metadata=dict(event=s))] for s in range(4)}
+        with (patch.object(review, "_score_decision", lambda rd, i, s, turn, d: (rd["idx"], i, s)),
+              patch.object(review, "_summarize_game", lambda game, seat, rounds: dict(rounds=rounds))):
             result = review._evaluate_seats(game, range(4), model)
-        self.assertEqual(sizes, [2, 2, 1])
-        self.assertEqual(result, [[[([s], [11] if s == 1 else None)], []] for s in range(4)])
+        model.review_hanchan.assert_called_once_with(events, seats=(0,1,2,3), need_outcome=True)
+        for s in range(4):
+            self.assertEqual(result[s]["rounds"][1], [])
+            self.assertEqual(result[s]["rounds"][s//2*2], [(s//2*2, s%2, s)])
 
     def test_live_public_inputs_only_allow_current_pair(self):
         from threading import Lock
@@ -82,13 +72,15 @@ class DecisionGradeTests(unittest.TestCase):
         session.human_seat = 2
         session.pending_round_summary = None
         history = [{"type": "start_kyoku"}]
-        first = dict(action_idx=0, mjai_type="dahai", pai="1m", consumed=[])
-        picked = dict(action_idx=1, mjai_type="dahai", pai="2m", consumed=[])
+        first = dict(action_idx=0, action_id=0, native_mjai={}, mjai_type="dahai", pai="1m", consumed=[])
+        picked = dict(action_idx=1, action_id=20, native_mjai={}, mjai_type="dahai", pai="2m", consumed=[])
         note = dict(puzzle_id="live:test", other=first, pick=picked)
         session._round_eval = dict(feedback=note, feedback_history=history)
         self.assertEqual(session.live_public_inputs("live:test", 500, 1),
                          (history, 2, [first, picked]))
-        for args in (("live:test", 80, 1), ("live:test", 500, 0), ("live:old", 500, 1)):
+        self.assertEqual(session.live_public_inputs("live:test", 500, None, 20),
+                         (history, 2, [first, picked]))
+        for args in (("live:test", 500, None, 0), ("live:test", 80, 1), ("live:test", 500, 0), ("live:old", 500, 1)):
             with self.assertRaises(ValueError):
                 session.live_public_inputs(*args)
         session._round_eval = session._make_empty_round_eval()
@@ -100,8 +92,8 @@ class DecisionGradeTests(unittest.TestCase):
         from backend.engine.session import GameSession
 
         history = [{"type": "start_kyoku"}]
-        first = dict(action_idx=0, mjai_type="dahai", pai="1m", consumed=[])
-        pick = dict(action_idx=1, mjai_type="dahai", pai="2m", consumed=[])
+        first = dict(action_idx=0, action_id=0, native_mjai={}, mjai_type="dahai", pai="1m", consumed=[])
+        pick = dict(action_idx=1, action_id=20, native_mjai={}, mjai_type="dahai", pai="2m", consumed=[])
         note = dict(turn=6, puzzle_id="live:test", other=first, pick=pick)
         snap = dict(hands=[[] for _ in range(4)], melds=[[] for _ in range(4)],
                     scores=[25000]*4, last_tile="2m", bakaze_cn="东", kyoku=1, honba=0,
@@ -112,6 +104,7 @@ class DecisionGradeTests(unittest.TestCase):
                 session = GameSession.__new__(GameSession)
                 session.lock = Lock()
                 session.human_seat = 0
+                session.model = SimpleNamespace(tag="satori-3.0")
                 session.names = ["A", "B", "C", "D"]
                 session.human_stats = dict(deal_ins=0)
                 session.kyoku_start_idx = 0
@@ -159,7 +152,7 @@ class DecisionGradeTests(unittest.TestCase):
 
     @patch("backend.teaching.live_coach._cut")
     def test_puzzle_live_and_replay_agree_even_when_defending(self, _explain):
-        from backend.ai.satori_engine import ACTION_SPACE
+        from tests.lesson_fixtures import native_cut
         from backend.analysis.public_context import compare_defense
         from backend.engine.session import GameSession
         from backend.puzzle.puzzle_gen import PuzzleBank
@@ -174,9 +167,8 @@ class DecisionGradeTests(unittest.TestCase):
                    dict(type="reach_accepted", actor=1)]
         legal = [SimpleNamespace(action_type=riichienv.ActionType.DISCARD, tile=t, consume_tiles=[])
                  for t in (0, 4)]
-        mask = np.arange(ACTION_SPACE) < 2
-        row = SimpleNamespace(actual=1, exported=1, mask=mask, labels={}, actual_label="切二万",
-                              turn=1, kind="dahai", ev_idx=3, round_idx=0)
+        rd = dict(idx=0, events=[dict(type="tsumo", actor=0, pai="1m"),
+                                 dict(type="dahai", actor=0, pai="2m", tsumogiri=False)])
         bank = PuzzleBank.__new__(PuzzleBank)
         session = GameSession.__new__(GameSession)
         session.human_seat = 0
@@ -187,13 +179,13 @@ class DecisionGradeTests(unittest.TestCase):
         for loss, expected in [(0, "ok"), (.20, "ok"), (.25, "ok"), (.2501, "mid"),
                                (1.00, "mid"), (1.2499, "mid"), (1.25, "bad")]:
             with self.subTest(loss=loss):
-                qs = [0, -loss] + [-float("inf")] * (ACTION_SPACE - 2)
-                candidates = [dict(idx=i, mjai=dict(type="dahai", pai=p), q=qs[i])
-                              for i, p in enumerate(("1m", "2m"))]
+                qs = [0, -loss]
+                candidates = [native_cut("1m"), native_cut("2m", -loss)]
+                result = dict(best_q=0., actions=candidates, num_legal=2)
                 options = bank._build_options(candidates, {}, 0, {"1m": {}, "2m": {}}, [])
-                feedback = live_feedback(history, 0, 1, legal, legal[1], candidates)
-                session._record_eval(0, dict(q_all=qs, best_q=0, greedy_idx=0, mask=mask, num_legal=2), 1)
-                review = _score_decision(row, qs, None)
+                feedback = live_feedback(history, 0, 1, legal, legal[1], candidates, actual_id=20)
+                session._record_eval(0, result, candidates[1])
+                review = _score_decision(rd, 0, 0, 1, result)
                 self.assertTrue(feedback["defensive_ok"])
                 self.assertEqual(feedback["grade"], expected)
                 for role, index in (("other", 0), ("pick", 1)):
@@ -202,7 +194,7 @@ class DecisionGradeTests(unittest.TestCase):
                     self.assertEqual(move["q"], qs[index])
                     self.assertEqual(move["grade"], expected if index else "ok")
                     self.assertEqual(move["defensive_ok"], bool(index))
-                    self.assertTrue({"disp_prob", "components", "attribution_available",
+                    self.assertTrue({"disp_prob", "teaching_axes", "action_id", "opponents",
                                      "p_deal_in_now", "shanten", "ukeire"} <= move.keys())
                 self.assertEqual(session._human_match_eval["recent"][-1], expected)
                 self.assertEqual(options[1]["is_best"], expected == "ok")
@@ -211,7 +203,7 @@ class DecisionGradeTests(unittest.TestCase):
                 self.assertEqual(review["is_bad"], expected == "bad")
 
 
-@unittest.skipUnless(os.getenv("DOJO_MODEL_TEST"), "set DOJO_MODEL_TEST=1 to run Satori 2.0 sessions")
+@unittest.skipUnless(os.getenv("DOJO_MODEL_TEST"), "set DOJO_MODEL_TEST=1 to run Satori 3.0 sessions")
 class LiveSessionTests(unittest.TestCase):
     def assert_decisions(self, state, count, recent):
         live = state["live_eval"]
@@ -270,6 +262,8 @@ class LiveSessionTests(unittest.TestCase):
                 state = _choose(session, pending, "discard", draw)
                 note = state["last_decision"]
                 self.assertEqual((note["pick"]["mjai_type"], note["pick"]["pai"]), ("reach", draw))
+                self.assertEqual(note["pick"]["radar_v"], 3)
+                self.assertIsNotNone(note["pick"]["p_deal_in_now"])
                 self.assert_decisions(state, 1, [note["grade"]])
 
                 restored = session.undo_last_human_action()
@@ -282,11 +276,15 @@ class LiveSessionTests(unittest.TestCase):
                 self.assert_decisions(changed, 1, [changed["last_decision"]["grade"]])
 
     def test_next_round_clears_feedback_but_keeps_match_totals(self):
-        session = _session({1: _WAIT_E}, "E")
+        # This test needs a real settlement. The close straight/pass case is tested separately.
+        session = _session({1: _PON_E, 2: _CHANTA_E}, "E")
         state = _choose(session, session.get_ui_state(), "discard", "E")
         grade = state["last_decision"]["grade"]
+        self.assertIn(riichienv.ActionType.RON, {a.action_type for a in session.obs_map[2].legal_actions()})
+        self.assertEqual(session.model.evaluate_state(session.states[2], 2)["chosen"]["idx"], 43)
         settled = session.step_one_bot()
-        self.assertTrue(settled["pending_round_summary"]["winners"])
+        self.assertIsNotNone(settled["pending_round_summary"])
+        self.assertIn((2, 0), [(w["actor"], w["target"]) for w in settled["pending_round_summary"]["winners"]])
         self.assertIsNone(settled["last_decision"])
         final = settled["pending_round_summary"]["final_decision"]
         self.assertEqual(final["pick"], state["last_decision"]["pick"])
@@ -300,8 +298,7 @@ class LiveSessionTests(unittest.TestCase):
     def test_simultaneous_bot_ron_keeps_human_pass_in_summary(self):
         # Use the stronger chanta/sanshoku hand for a real simultaneous ron.
         # The single straight below can produce a close ron/pass decision.
-        ready = "1m 2m 3m 1s 2s 3s 1p 2p 3p 7m 8m 9m E"
-        session = _session({1: _PON_E, 2: ready}, "E", human=1)
+        session = _session({1: _PON_E, 2: _CHANTA_E}, "E", human=1)
         dealer = session.obs_map[0].legal_actions()
         draw = next(i for i, a in enumerate(dealer) if a.tile == session.env.drawn_tile)
         state = session.replay_from_steps([{"0": draw}])

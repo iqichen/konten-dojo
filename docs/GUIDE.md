@@ -1,6 +1,6 @@
-# <img src="logo.svg" width="26" alt="" /> 魂天道场 v4.6.2 · Windows 新手安装教程
+# <img src="logo.svg" width="26" alt="" /> 魂天道场 v4.7.0 · Windows 新手安装教程
 
-哪怕之前从来没碰过 Python 和命令行也没关系，跟着下面 3 步复制粘贴就能搞定！装完后，你可以用 **本地 AI 道场** 随时练牌，再用 **魂天道场·雀魂助手 v4.1** 复盘自己的雀魂对局。如果哪一步卡住了，不用慌，直接翻到下面的「常见问题」对号入座就行。
+哪怕之前从来没碰过 Python 和命令行也没关系，跟着下面 3 步复制粘贴就能搞定！装完后，你可以用 **本地 AI 道场** 随时练牌，再用 **魂天道场·雀魂助手 v4.2** 复盘自己的雀魂对局。如果哪一步卡住了，不用慌，直接翻到下面的「常见问题」对号入座就行。
 
 [跟着 B 站视频安装（后半段）](https://www.bilibili.com/video/BV1L1Cuz1EJL/) · [返回项目首页](../README.md)
 
@@ -21,22 +21,22 @@
 **CPU 通用版**（大多数电脑、或者不确定自己显卡的，直接选这条）
 
 ```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install https://gh-proxy.com/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
+cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
 ```
 
 **NVIDIA 独显加速版**（有 N 卡选这条，模拟推演快很多）
 
 ```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128 && .\.venv\Scripts\python.exe -m pip install https://gh-proxy.com/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
+cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128 && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
 ```
 
 等窗口里重新出现光标、上面也没有红字报错，这一步就搞定了。如果中途卡住了别急着删文件夹，翻到下面「逐条安装」跟着看卡在哪一行就行。
 
-接着回到刚才的文件夹，点进新多出来的 `konten-dojo`，双击 **`启动魂天道场.bat`**。首次启动会自动下载并校验 Satori 2.0 模型权重，稍微等一会儿；黑框里出现「就绪」后，浏览器会自动打开 [魂天道场](http://127.0.0.1:8765)。
+接着回到刚才的文件夹，点进新多出来的 `konten-dojo`，双击 **`启动魂天道场.bat`**。首次启动会自动下载并校验 Satori 3.0 模型权重，稍微等一会儿；黑框里出现「就绪」后，浏览器会自动打开 [魂天道场](http://127.0.0.1:8765)。
 
 > **小提醒：练牌和复盘期间，弹出来的黑框先别关**（可以最小化放一边），本地 AI 就在里面跑着呢。以后想打开道场，直接双击同一个启动文件就行。
 
-## 第三步　装上「魂天道场·雀魂助手 v4.1」
+## 第三步　装上「魂天道场·雀魂助手 v4.2」
 
 最后一步，把雀魂网页版和本地道场连起来：
 
@@ -46,7 +46,7 @@ cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo
 ## 装好了，先怎么玩起来？
 
 1. **先刷一道「何切」找找手感**：可以从「银之间」的四选一开始。拿不准的时候，把鼠标轻轻停在手牌上，底栏就会实时告诉你切掉后几向听、还有几枚进张、会不会退向；听牌时还能直接看听牌张、剩余枚数和振听。新题里闪一下的是触发牌，作答时还会落下轻快的古玉金印。
-2. **点开看看「为什么」**：答完后点一下你刚才纠结的候选牌，左边是 152px 微光五维图，右边 2×2 暗玉微格对比局均收支（带误差结论）、和牌率与和均、放铳率与即铳率、听牌率与被自摸率；下面还有役种微标和 100% 五色结局条。想看得更细，点一下 **500盘** 还能看同牌山平行世界里的胜平负。
+2. **点开看看「为什么」**：答完后点一下你刚才纠结的候选牌，左边是 152px 微光六维图，右边 2×2 暗玉微格对比局均收支（带误差结论）、和牌率与和均、放铳率与即铳率、听牌率与被自摸率；下面还有役种微标和 100% 五色结局条。想看得更细，点一下 **500盘** 还能看同牌山平行世界里的胜平负。
 3. **去「全局」和三家 AI 打一把**：三家段位都能单独调，出牌时照样可以悬停看进张和听牌，吃碰杠、立直、杠宝牌和荣和/自摸都有全套古玉金印动效。一局打完结算弹窗只会盖住牌桌，右侧还贴心留着你最后一手的复盘卡，可以直接原地模拟或悔棋重打。
 4. **复盘一局自己的雀魂实战**：在雀魂网页版打开任意一局已经打完的四麻回放（助手只做赛后复盘哦），点自己的名字就能看到哪几巡有恶手，点「在道场打开」就能一键收进「牌谱」页。顶部会汇总近期均顺、妙手、操作和运气，列表里顺位看金红、实力看绿橘、运气看青紫，一眼分清是打得好还是牌运顺。
 
@@ -72,7 +72,6 @@ cd konten-dojo
 py -3.12 -m venv .venv
 # 只有 NVIDIA 独显版需要跑下一行，CPU 版直接跳过
 .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
-.\.venv\Scripts\python.exe -m pip install https://gh-proxy.com/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
@@ -83,15 +82,13 @@ py -3.12 -m venv .venv
 <details>
 <summary>模型权重下载慢或校验失败，怎么手动补齐？</summary>
 
-先把道场关掉，在 `konten-dojo` 根目录打开 PowerShell，按顺序跑下面三行就行（`manifest.json` 和 `config.json` 已经自带了，这里只补权重文件）：
+关闭道场，在项目根目录用 PowerShell 补齐完整模型包。
 
 ```powershell
-New-Item -ItemType Directory -Force models/satori-2.0 | Out-Null
-Invoke-WebRequest -Uri https://github.com/iqichen/konten-dojo/releases/download/satori-2.0/model.pt -OutFile models/satori-2.0/model.pt
-Get-FileHash -Algorithm SHA256 models/satori-2.0/model.pt
+.\.venv\Scripts\python.exe auto_update.py --weights-only
 ```
 
-核对最后输出的 SHA256 是不是 `2FAAA3607A9F55076D4CE5CCD0F3173A9BE59B365FFB06EC4C2853B42F630875`。一致的话重新双击 `启动魂天道场.bat` 就好，不一致就重新下一次。
+更新器先核对 `SHA256SUMS` 的固定摘要，再逐文件修复。离线安装请将完整的 3.0 发布包放入 `models/satori-3.0/`，保留两份许可证。
 
 </details>
 

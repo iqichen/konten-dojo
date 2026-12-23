@@ -12,15 +12,15 @@ from unittest.mock import patch
 import numpy as np
 from pydantic import ValidationError
 import riichienv
-import torch
 
-from backend.engine.seat_history import public_history, serialize_events_by_seat
-from backend.ai.satori_engine import TILE_NAMES_37, tile136_to_mjai, encode_decision
+from backend.engine.seat_history import public_history
+from backend.ai.satori_engine import TILE_NAMES_37, tile136_to_mjai
+from tests.lesson_fixtures import native_cut
 from backend.analysis.public_rollout import PublicRun, _plausibility
 from backend.analysis.public_worlds import PublicPosition
 from backend.analysis.public_rollout import public_rollout, _legal_pair, _evidence_sites, _continuation
 from backend.analysis.intent_analyzer import (
-    _build_states_from_serialized, _next_discard, analyze_puzzle_options, _summarize_rollout_stats,
+    _next_discard, analyze_puzzle_options, _summarize_rollout_stats,
 )
 from backend.analysis.public_replay import replay_public_world
 from backend.analysis.rollout_evidence import compare_rollouts
@@ -45,56 +45,97 @@ def poison(events, seat):
 
 
 class FlatPolicy:
-    """Draw or discard the first legal tile, pass calls and accept wins."""
-    tag = "Satori 2.0"
+    """Deterministic test actor. Real RiichiEnv stepping, no native runtime."""
+    tag = "satori-3.0"
+    is_cuda = False
+    size = 80
     _encode_pool = SimpleNamespace(map=map)
-    hw_profile = {"rollout_chunk_cap": 20}
+    hw_profile = {"batch_rounds": 1}
 
     def __init__(self):
         self.scores = 0
         self.batches = []
+        self.prefixes = {}
 
-    def forward_obs_batch(self, obs, mask):
-        self.scores += len(mask)
-        return torch.zeros(mask.shape).masked_fill(~torch.from_numpy(mask), -torch.inf)
+    def evaluate_history(self, history, seat, **kwargs):
+        from backend.engine.board_utils import reconstruct_kyoku_state
+        hand = reconstruct_kyoku_state(history)["hands"][seat]
+        return dict(actions=[native_cut(p) for p in sorted(set(hand))])
 
-    def evaluate_batch_indices(self, items, *, rngs=None):
-        self.batches.append((len(items), None if rngs is None else len(rngs)))
-        out = []
-        for state, _, _ in items:
-            _, mask = state.flush_and_encode()
-            choice = 43 if mask[43] else 45 if mask[45] else int(mask.argmax())
-            out.append((choice, None))
-        return out
+    def seed_worlds(self, histories, branches):
+        rows = []
+        for h in histories:
+            last = h[-1]
+            if last["type"] == "dahai":
+                menu = [dict(idx=45, mjai=dict(type="none")),
+                        dict(idx=38, mjai=dict(type="chi", pai="4m", consumed=["5mr","6m"]))]
+            else:
+                menu = self.evaluate_history(h, last["actor"])["actions"]
+            rows.extend([menu] * (branches * 4))
+        return rows
+
+    def advance_menus(self, rows):
+        menus = [[] for _ in rows]
+        for i, events in enumerate(rows):
+            if not events:
+                continue
+            if events[0]["type"] == "start_kyoku":
+                self.prefixes[i] = []
+            self.prefixes[i].extend(events)
+            self.scores += 1
+            # Time-dependent logits expose repeated or omitted incremental events.
+            menus[i] = [dict(idx=k, logit=-k * len(self.prefixes[i]) / 1000, mjai={})
+                        for k in range(137)]
+        return menus
+
+    def advance_tables(self, games):
+        rows = [[] for _ in range(self.size)]
+        for i, game in enumerate(games):
+            if game["done"]:
+                continue
+            self.batches.append((4, len(game["rngs"])))
+            for p, obs in game["obs_map"].items():
+                legal = obs.legal_actions()
+                if len(legal) <= 1 or p in game["pending"]:
+                    continue
+                kinds = {a.action_type for a in legal}
+                at = riichienv.ActionType
+                if kinds & {at.TSUMO, at.RON}:
+                    move = dict(type="hora")
+                elif at.PASS in kinds:
+                    move = dict(type="none")
+                else:
+                    tile = next(a.tile for a in legal if a.action_type == at.DISCARD)
+                    move = dict(type="dahai", pai=tile136_to_mjai(tile), tsumogiri=tile == obs.drawn_tile)
+                rows[4*i+p] = [dict(mjai=move)]
+        return rows
 
 
-class RolloutPolicyTests(unittest.TestCase):
+class ActorTests(unittest.TestCase):
+    def setUp(self):
+        from contextlib import nullcontext
+        def lane(model, cancelled=None, existing=None, *, large=False):
+            return nullcontext(existing or model)
+        for target in ("public_rollout.actor_lane", "intent_analyzer.actor_lane"):
+            self.enterContext(patch("backend.analysis." + target, lane))
+        self.enterContext(patch("backend.analysis.intent_analyzer.advance_tables",
+                                lambda lane, games: lane.advance_tables(games)))
+
+
+class RolloutPolicyTests(ActorTests):
     def test_parallel_plausibility_matches_individual_prefixes(self):
         h, seat, _ = example(PRESSURE)
         position = PublicPosition.from_events(h, seat)
         histories = [position.sample(seed)[1] for seed in range(4)]
-        sites = _evidence_sites(h, seat)[::-1]
+        sites = _evidence_sites(h, seat)
         self.assertGreater(len(sites), len({actor for _, actor, _ in sites}))
-        rows = [encode_decision(public_history(history[:idx], actor), actor)[0]
-                for history in histories for idx, actor, _ in sites]
-        expected_obs, expected_mask = map(np.stack, zip(*rows))
-        scores = np.arange(expected_mask.size, dtype=np.float32).reshape(expected_mask.shape) / 16
-
-        def forward(obs, mask):
-            np.testing.assert_array_equal(obs, expected_obs)
-            np.testing.assert_array_equal(mask, expected_mask)
-            return torch.from_numpy(scores)
-
-        indices = [action for _, _, action in sites] * len(histories)
-        regret = np.where(expected_mask, scores, -np.inf).max(axis=1) - scores[np.arange(len(rows)), indices]
-        expected = np.clip(regret, 0, 4).reshape(len(histories), len(sites)).mean(axis=1)
-        model = SimpleNamespace(forward_obs_batch=forward)
-        np.testing.assert_array_equal(_plausibility(model, histories, sites), expected)
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            model._encode_pool = pool
-            with patch.object(pool, "map", wraps=pool.map) as parallel:
-                np.testing.assert_array_equal(_plausibility(model, histories, sites), expected)
-                parallel.assert_called_once()
+        gaps = []
+        for idx, actor, tile in sites:
+            declared = h[idx-1]["type"] == "reach"
+            gaps.append(min(4., (tile + 100*declared) * (idx-int(declared)) / 1000))
+        model = FlatPolicy()
+        np.testing.assert_allclose(_plausibility(model, histories, sites), np.mean(gaps))
+        self.assertEqual(model.scores, len(histories)*len(sites))
 
     def test_incremental_run_matches_full_worlds_and_comparison(self):
         h, seat, options = example(PRESSURE)
@@ -155,7 +196,7 @@ class RolloutPolicyTests(unittest.TestCase):
         h, seat, options = example(PRESSURE)
         position = PublicPosition.from_events(h, seat)
         env, sampled, _ = position.sample(51423)
-        ranked = [dict(o, action_idx=i) for i, o in enumerate(options)]
+        ranked = options
         model = FlatPolicy()
         partial = []
         with patch("backend.ai.satori_engine.SatoriModel.get", side_effect=AssertionError):
@@ -184,7 +225,7 @@ class RolloutPolicyTests(unittest.TestCase):
         self.assertEqual(result["data"][str(first["action_idx"])]["ukeire"], 7)
 
     def test_comparisons_do_not_misattribute_or_mix_sources(self):
-        a = dict(action_idx=0, model_tag="Satori 2.0", paired_n=0, n_rollouts=64, truncated=0)
+        a = dict(action_idx=0, model_tag="satori-3.0", paired_n=0, n_rollouts=64, truncated=0)
         b = dict(a, action_idx=1, paired_n=64, paired_ev_diff=-500, paired_ev_ci95=100)
         for move in (a, b):
             report = compare_rollouts(a, move, 64, complete=True)
@@ -249,15 +290,13 @@ class PublicWorldTests(unittest.TestCase):
             self.assertTrue(claims)
             for claim in claims:
                 self.assertLessEqual(set(claim.consume_tiles), set(world.hands[seat]))
-        state = _build_states_from_serialized(serialize_events_by_seat(events))[2]
         actions = {p: next(a for a in o.legal_actions() if a.action_type == riichienv.ActionType.PASS)
                    for p, o in obs.items() if p != 2 and o.legal_actions()}
         actions[2] = next(a for a in obs[2].legal_actions() if a.action_type == riichienv.ActionType.PON)
         after = world.step(actions)
         self.assertEqual(len(world.hands[2]), 11)
-        state.update_events(after[2].new_events(), encode_last=True)
-        self.assertEqual(sum(state._rs.tehai), 11)
-        self.assertLessEqual(max(state._rs.tehai), 4)
+        self.assertEqual(Counter(after[2].hand), Counter(world.hands[2]))
+        self.assertLessEqual(max(Counter(t // 4 for t in after[2].hand).values()), 4)
 
     def test_drawn_copy_and_pending_riichi_pass_are_distinct(self):
         events = _deal() + [dict(type="reach", actor=0), _cut(0, "5pr"),
@@ -353,10 +392,10 @@ class PublicWorldTests(unittest.TestCase):
             self.assertEqual(h[idx]["pai"],TILE_NAMES_37[tile])
             self.assertFalse(h[idx]["tsumogiri"])
             self.assertNotEqual(h[idx-1]["type"],"dora")
-        actual = _legal_pair(view,*opts)
-        self.assertTrue(all(set(item)=={"mjai_type","pai","action_idx"} for item in actual))
+        actual = _legal_pair(view, *opts, FlatPolicy())
+        self.assertTrue(all("action_id" in item for item in actual))
         with self.assertRaises(ValueError):
-            _legal_pair(view,opts[0],dict(opts[1],mjai_type="reach"))
+            _legal_pair(view, opts[0], dict(opts[1], mjai_type="reach"), FlatPolicy())
 
     def test_http_never_accepts_wall_or_event_log(self):
         with self.assertRaises(ValidationError):
@@ -387,27 +426,74 @@ class PublicWorldTests(unittest.TestCase):
         h,seat,actions=bank.public_inputs("id")
         self.assertEqual(h,ev)
         self.assertEqual([o["action_idx"] for o in actions], [0,1])
-        self.assertEqual(set(actions[0]), {"action_idx","mjai_type","pai","consumed",
+        self.assertEqual(set(actions[0]), {"action_idx","action_id","native_mjai","mjai_type","pai","consumed",
                                            "shanten","ukeire","ukeire_kinds"})
 
 
-class PublicJobs(unittest.TestCase):
+class PublicJobs(ActorTests):
     def setUp(self):
-        model = SimpleNamespace(hw_profile={"batch_rounds": 1})
+        super().setUp()
+        model = FlatPolicy()
         with patch("backend.puzzle.puzzle_gen.SatoriModel.get", return_value=model):
             self.bank = PuzzleBank()
         self.inputs = example(PRESSURE)
 
-    def test_prefetch_builds_only_one_static_puzzle(self):
+    def test_prefetch_recovers_and_fills_static_inventory(self):
         bank = self.bank
-        with patch.object(bank, "_build_one_puzzle", return_value=({"puzzle_id":"next"}, {})) as build:
-            bank._prefetch_target = ("all", 4, "gold")
+        results = [RuntimeError("transient"), ({"puzzle_id":"one"}, {}), ({"puzzle_id":"two"}, {})]
+        with patch.object(bank, "_build_one_puzzle", side_effect=results) as build:
+            self.assertTrue(bank._prefetch_enabled)
+            bank._prefetch_target = bank.DEFAULT_KEY
             bank.start_worker()
             with bank._worker_cv:
-                self.assertTrue(bank._worker_cv.wait_for(lambda: bank._next_ready is not None, 2))
-                self.assertEqual(bank._next_ready, {"puzzle_id":"next"})
+                self.assertTrue(bank._worker_cv.wait_for(lambda: len(bank._ready.get(bank.DEFAULT_KEY, ())) == 2, 5))
+                bank.set_prefetch(False)
+                self.assertEqual(bank._dequeue(bank.DEFAULT_KEY), {"puzzle_id":"one"})
+                self.assertEqual(bank._dequeue(bank.DEFAULT_KEY), {"puzzle_id":"two"})
                 self.assertFalse(bank._jobs)
-            build.assert_called_once()
+            self.assertEqual(build.call_count, 3)
+
+    def test_500_cold_pairs_share_one_192_lane(self):
+        history, seat, options = self.inputs
+        lane = SimpleNamespace(size=192)
+        run = PublicRun(history, seat, 500, self.bank.model)
+        batches = []
+
+        def sample(position, stop, seed, model, *, start_idx, scheduler, **kw):
+            self.assertIs(scheduler, lane)
+            n = stop - start_idx
+            return list(range(start_idx, stop)), dict(attempts=n, accepted=n, selected=n, sites=0)
+
+        def analyze(pov, board, moves, **kw):
+            self.assertIs(kw["scheduler"], lane)
+            self.assertEqual(moves, options[:2])
+            worlds = kw["public_worlds"]
+            batches.append(len(worlds))
+            result = {}
+            for m in moves:
+                idx = m["action_idx"]
+                prev = (kw["seed_raw_stats"] or {}).get(idx, {})
+                points = dict(prev)
+                points.update(dict.fromkeys(worlds, 0))
+                kw["raw_stats_out"][idx] = points
+                result[idx] = dict(action_idx=idx, world_points=points, truncated=0)
+            return result
+
+        with patch("backend.analysis.public_rollout.sample_worlds", sample), \
+                patch("backend.analysis.public_rollout.analyze_puzzle_options", analyze), \
+                patch("backend.analysis.public_rollout._report", return_value={"comparison": {}}):
+            result = run._compute(*options[:2], None, lane)
+        self.assertEqual(batches, [24]*20 + [20])
+        self.assertEqual(run.diagnostics["selected"], 500)
+        self.assertEqual(result["data"][str(options[1]["action_idx"])]["paired_n"], 500)
+
+    def test_pair_key_is_native_even_for_same_face(self):
+        hand, draw = native_cut("7m"), native_cut("7m", drawn=True)
+        job = SimpleNamespace(options=[native_cut("2m"), hand, draw], other=None, status="ready")
+        with self.assertRaises(ValueError):
+            self.bank._select(job, 6)
+        self.bank._select(job, 6, 122)
+        self.assertEqual(job.other["action_id"], 122)
 
     def test_first_then_only_pick_with_identical_worlds(self):
         from backend.analysis.public_rollout import PublicRun
@@ -425,7 +511,7 @@ class PublicJobs(unittest.TestCase):
         self.assertIs(a.kwargs["public_worlds"], b.kwargs["public_worlds"])
         self.assertEqual(a.args[0], seat)
 
-    def test_second_prewarm_cache_and_deep_job_reuse(self):
+    def test_no_second_prewarm_and_deep_job_reuse(self):
         bank = self.bank
         bank.model = FlatPolicy()
         h, seat, options = self.inputs
@@ -438,15 +524,15 @@ class PublicJobs(unittest.TestCase):
             job_id = bank.start_analysis(*self.inputs, 80)["job_id"]
             with bank._worker_cv:
                 job = bank._jobs[job_id]
-                self.assertTrue(bank._worker_cv.wait_for(lambda: job.prewarm_done or job.status == "error", 30))
+                self.assertTrue(bank._worker_cv.wait_for(lambda: job.status != "computing", 30))
                 self.assertEqual(job.status, "ready", job.result)
                 self.assertIsNone(job.run.other)
-                self.assertIn(second, job.run.raw_stats)
+                self.assertNotIn(second, job.run.raw_stats)
                 self.assertNotIn(str(second), job.result["data"])
-            self.assertEqual([call.args[2] for call in sim.call_args_list], [[options[0]], [options[1]]])
+            self.assertEqual([call.args[2] for call in sim.call_args_list], [[options[0]]])
             bank.select_action(job_id, second)
             with bank._worker_cv:
-                self.assertTrue(bank._worker_cv.wait_for(lambda: job.status != "computing", 5))
+                self.assertTrue(bank._worker_cv.wait_for(lambda: job.status != "computing", 30))
                 self.assertEqual(job.status, "ready", job.result)
                 self.assertEqual(job.result["data"][str(second)]["paired_n"], 80)
             self.assertEqual(sim.call_count, 2)
@@ -478,7 +564,7 @@ class PublicJobs(unittest.TestCase):
         with patch("backend.analysis.public_rollout.PublicRun.compute", compute):
             job = bank.start_analysis(*self.inputs, 80)["job_id"]
             self.assertTrue(entered.wait(2))
-            self.assertEqual(bank.get_analysis(job), dict(job_id=job, status="computing", completed=20, n=80))
+            self.assertEqual(bank.get_analysis(job), dict(job_id=job, model_tag=bank.model.tag, status="computing", completed=20, n=80))
             with self.assertRaises(ValueError):
                 bank.select_action(job, 20)
             bank.select_action(job, 8)

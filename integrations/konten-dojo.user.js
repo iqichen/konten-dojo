@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      4.1
+// @version      4.2
 // @updateURL    https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @downloadURL  https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
-// @description  雀魂历史牌谱复盘。连接本地魂天道场 4.6.2，使用 Satori 2.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
+// @description  雀魂历史牌谱复盘。连接本地魂天道场 4.7.0，使用 satori-3.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
 // @author       iqichen / konten-dojo
 // @match        https://game.maj-soul.com/*
 // @match        https://game.maj-soul.net/*
@@ -24,8 +24,8 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '4.1';
-  const SATORI_MODEL_TAG = 'Satori 2.0';
+  const VERSION = '4.2';
+  const SATORI_MODEL_TAG = 'satori-3.0';
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 120;
   const MAX_CACHED_REPLAYS = 20;
@@ -1068,6 +1068,15 @@
     if (entryId) openTab(`${DOJO_URL}/?review=${encodeURIComponent(entryId)}&seat=${seat}`);
   }
 
+  function replayActionLabel(move, side) {
+    const label = move[side + "_label"] || move[side] || "";
+    const a = move.actual_id ?? move.action_id, b = move.best_id;
+    // Older 3.0 reports have native IDs but no origin suffix. Bit 1 is the draw flag.
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a >= 680 || b >= 680 ||
+        a % 20 >= 8 || b % 20 >= 8 || (a ^ 2) !== b || /（[手摸]切）$/.test(label)) return label;
+    return label + ((side === "actual" ? a : b) & 2 ? "（摸切）" : "（手切）");
+  }
+
   function movesFor(player) {
     const rounds = Array.isArray(player?.rounds) && player.rounds.length
       ? player.rounds : [{ bad_moves: player?.bad_moves }];
@@ -1077,8 +1086,10 @@
       label: r.label ?? b.label,
       turn: b.turn,
       actual_idx: b.actual_idx ?? null,
-      actual: b.actual_label || b.actual || '',
-      best: b.best_label || b.best || '',
+      actual_id: b.actual_id ?? b.action_id ?? null,
+      best_id: b.best_id ?? null,
+      actual: replayActionLabel(b, "actual"),
+      best: replayActionLabel(b, "best"),
       best_idx: b.best_idx,
       q_loss: b.q_loss,
     })));
@@ -1103,15 +1114,16 @@
   }
 
   function renderActionPill(idx, label) {
+    const origin = String(label || '').match(/（[手摸]切）$/)?.[0] || '';
     const tip = label ? ` title="${escHtml(label)}"` : '';
     const chip = (kind, text) => `<span class="tile ${kind}"${tip}>${escHtml(text)}</span>`;
     if (idx == null) return chip('unknown', label || '—');
     if (idx >= 0 && idx <= 36) {
       const suit = idx < 9 ? 'm' : idx < 18 ? 'p' : idx < 27 ? 's' : idx < 34 ? 'z' : 'aka';
-      return chip(suit, TILE_LABELS_37[idx]);
+      return chip(suit, TILE_LABELS_37[idx] + origin);
     }
     // Replay exports encode the declaration discard as 100 + the 37-tile index.
-    if (idx >= 100 && idx <= 136) return chip('reach', '立直切' + TILE_LABELS_37[idx - 100]);
+    if (idx >= 100 && idx <= 136) return chip('reach', '立直切' + TILE_LABELS_37[idx - 100] + origin);
     if (idx === 37) return chip('reach', '立直');
     if (idx >= 38 && idx <= 42) return chip('call', formatCallPillText(idx <= 40 ? '吃' : idx === 41 ? '碰' : '杠', label));
     if (idx === 43) return chip('win', '和');

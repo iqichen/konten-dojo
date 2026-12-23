@@ -9,7 +9,7 @@ set "REPO_MIRROR=https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
 
 echo ==================================================
 echo   魂天道场 · 老版本修复与一键更新工具
-echo   会补齐代码与 Satori 2.0 权重，保留你的牌谱与环境
+echo   会补齐代码与 Satori 3.0 权重，保留你的牌谱与环境
 echo ==================================================
 echo.
 
@@ -26,13 +26,13 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 if not exist ".git" (
-    echo [1/4] 检测到未绑定 Git 仓库，正在初始化并连接国内镜像...
+    echo [1/5] 检测到未绑定 Git 仓库，正在初始化并连接国内镜像...
     git init
     if errorlevel 1 goto failed
     git remote add origin "%REPO_MIRROR%"
     if errorlevel 1 goto failed
 ) else (
-    echo [1/4] 检测到现有 Git 仓库，正在检查更新源...
+    echo [1/5] 检测到现有 Git 仓库，正在检查更新源...
     set "ORIGIN_URL="
     for /f "delims=" %%i in ('git remote get-url origin 2^>nul') do set "ORIGIN_URL=%%i"
     if "!ORIGIN_URL!"=="" (
@@ -50,7 +50,7 @@ if not exist ".git" (
 )
 
 echo.
-echo [2/4] 正在拉取最新代码...
+echo [2/5] 正在拉取最新代码...
 git fetch origin main
 if errorlevel 1 (
     echo       默认源拉取失败，正在尝试国内镜像...
@@ -68,7 +68,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo [3/4] 正在同步并补齐程序文件（不删除 .venv / data / replays / models）...
+echo [3/5] 正在同步并补齐程序文件（不删除 .venv / data / replays / models）...
 git checkout -f -B main origin/main
 if errorlevel 1 (
     echo [错误] 同步程序文件失败，请关闭正在运行的魂天道场窗口后重试。
@@ -81,11 +81,19 @@ if not exist "backend\__main__.py" (
 )
 
 echo.
-echo [4/4] 正在校验并自动下载 Satori 2.0 模型权重...
+echo [4/5] 正在同步 Python 依赖...
+".venv\Scripts\python.exe" auto_update.py --sync-deps
+if errorlevel 1 (
+    echo [错误] Python 依赖同步失败，请检查网络和 .venv 环境后重新运行修复脚本。
+    goto failed
+)
+
+echo.
+echo [5/5] 正在校验并自动下载 Satori 3.0 完整模型包...
 ".venv\Scripts\python.exe" auto_update.py --weights-only
-if not exist "models\satori-2.0\model.pt" (
+if errorlevel 1 (
     echo.
-    echo [提示] 代码已修复完成，但 Satori 2.0 权重尚未下载成功。
+    echo [提示] 代码已修复完成，但 Satori 3.0 模型包尚未通过校验。
     echo        请检查网络后再次双击 启动魂天道场.bat，脚本会自动补齐权重。
     goto failed
 )

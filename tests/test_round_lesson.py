@@ -12,7 +12,8 @@ from tests.lesson_fixtures import example
 
 def discard(name, agreed=True):
     events, seat, options = example(name)
-    cuts = [dict(mjai_type="dahai", pai=o["pai"]) for o in options]
+    from tests.lesson_fixtures import native_cut
+    cuts = [native_cut(o["pai"]) for o in options]
     if not agreed:
         cuts.reverse()
     return events, seat, Moment(len(events), 4, *cuts, agreed, 0.0 if agreed else 1.2)
@@ -22,7 +23,7 @@ class RoundLessonTests(unittest.TestCase):
     def test_same_visible_position_even_if_result_and_hidden_tiles_change(self):
         events, seat, m = discard("paired-eight")
         note = round_lesson(events, seat, [m])
-        self.assertEqual(set(note), {"tile", "text", "turn"})
+        self.assertTrue({"tile", "text", "turn", "teaching_axes", "action_id"} <= set(note))
         self.assertEqual((note["tile"], note["turn"]), ("8m", 4))
         self.assertIn("七八九万", note["text"])
         self.assertIn("宝牌南", note["text"])
@@ -57,8 +58,8 @@ class RoundLessonTests(unittest.TestCase):
                        scores=[25000]*4, dora_marker="9p", tehais=[["?"]*13]*3+[hand]),
                   dict(type="tsumo", actor=0, pai="?"),
                   dict(type="dahai", actor=0, pai="P", tsumogiri=True)]
-        pon = dict(mjai_type="pon", pai="P", consumed=["P"]*2)
-        passed = dict(mjai_type="none")
+        pon = dict(action_id=631, action_idx=41, mjai_type="pon", pai="P", consumed=["P"]*2)
+        passed = dict(action_id=680, action_idx=45, mjai_type="none")
         for pick, other, label in ((pon, passed, "你选碰"), (passed, pon, "你选跳过")):
             note = round_lesson(events, 3, [Moment(3, 1, pick, other, True, 0.)])
             self.assertEqual((note["tile"], note["source"], note["action"]), ("P", "下家", label))
@@ -67,14 +68,13 @@ class RoundLessonTests(unittest.TestCase):
 
     def test_no_forced_lesson_or_substitution_of_red_five(self):
         self.assertIsNone(round_lesson([], 0, []))
-        legal = [SimpleNamespace(tile=i, action_type=riichienv.ActionType.DISCARD) for i in (16, 17)]
-        res = dict(mask=[True]*46, q_all=[0.]*46, best_q=0., greedy_idx=4, num_legal=2,
-                   candidates=[dict(idx=4), dict(idx=34)])
-        m = record_choice(2, 1, legal, legal[0], res)
+        from tests.lesson_fixtures import native_cut
+        red, black = native_cut("5mr", -.4), native_cut("5m")
+        res = dict(actions=[black, red], best_action_id=black["action_id"])
+        m = record_choice(2, 1, red, res)
         self.assertEqual((m.pick["pai"], m.other["pai"]), ("5mr", "5m"))
-        self.assertIsNone(record_choice(2, 1, legal[:1], legal[0], res))
-        res["mask"][34] = False
-        self.assertIsNone(record_choice(2, 1, legal, legal[0], res))
+        self.assertIsNone(record_choice(2, 1, red, dict(res, actions=[red])))
+        self.assertIsNone(record_choice(2, 1, black, dict(res, actions=[black, native_cut("5m", drawn=True)])))
 
 
 if os.getenv("DOJO_MODEL_TEST"):

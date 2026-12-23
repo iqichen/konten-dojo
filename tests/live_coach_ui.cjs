@@ -8,7 +8,7 @@ const origin = testOrigin;
 
 const hand = "2m 2m 5m 6m 8m 4p 5pr 9s E N N P C 1s".split(" ");
 const start = {
-  model_tag: "Satori 2.0",
+  model_tag: "satori-3.0",
   game_mode: "4p-red-half", difficulties: ["saint", "saint", "saint"],
   names: ["自家", "下家", "对家", "上家"], seat_winds: ["东","南","西","北"],
   round_label: "东1局", honba: 0, kyotaku: 0, oya: 0, live_left: 69,
@@ -22,7 +22,10 @@ const start = {
 };
 const move = (pai, label, score, mjai_type = "dahai") =>
   ({pai, label, score, mjai_type, consumed: [], action_idx:score === 100 ? 1 : 2,
-    q:Math.log(score / 100) * .85, p_deal_in_now:.012});
+    action_id:({none:680,pon:611})[mjai_type] ?? ({"1s":362,"2m":20,"9s":520})[pai],
+    radar_v:3, teaching_axes:{speed:55,shape:45,win:62,value:60,safety:70,control:50},
+    conditional_loss:4900, opponents:["shimocha","toimen","kamicha"].map(relative=>({relative,deal_in_prob:.004})),
+    q:Math.log(score / 100) * .85, p_deal_in_now:mjai_type==="dahai" ? .012 : null});
 const bad = {
   puzzle_id:"live:bad", turn: 1, grade: "bad", defensive_ok: true, agreed: false, topic: "手牌路线", dora: ["2m"],
   pick: move("2m", "切二万", 0.25), other: move("1s", "切一索", 100),
@@ -94,9 +97,13 @@ async function run(browser) {
       if (path === "/favicon.ico") return route.fulfill({status:204});
       if (path === "/api/state") return route.fulfill({json:start});
     }
+    if (url.origin === origin && path === "/api/puzzle/prefetch" && req.method() === "POST") {
+      assert.match(url.search, /^\?enabled=(true|false)$/);
+      return route.fulfill({json:{ok:true}});
+    }
     if (url.origin === origin && path === "/api/puzzle" && req.method() === "POST") {
       const board = await page.evaluate(data => _boardFromImportedJson(data), sample);
-      return route.fulfill({json:{board, model_tag:sample.model, mode:"single", stage:sample.stage_key,
+      return route.fulfill({json:{board, model_tag:start.model_tag, mode:"single", stage:sample.stage_key,
         options:sample.satori_options, ranked:sample.satori_options, turn:sample.round.turn}});
     }
     if (url.origin === origin && req.method() === "POST" && replies[0]?.path === path) {
@@ -139,7 +146,7 @@ async function run(browser) {
     assert(!text.includes("本巡尚未选择"));
     assert.equal(await coach.locator("[data-hand-tiles]").count(), 0);
     assert.equal(await coach.locator(".pz-score-row").count(), ok ? 1 : 2);
-    assert.equal(await coach.locator(".pz-score-head b").innerText(), "Satori 2.0 推荐度");
+    assert.equal(await coach.locator(".pz-score-head b").innerText(), "satori-3.0 推荐度");
     assert(await coach.locator(".pz-diff-card").evaluate(el =>
       getComputedStyle(el).borderLeftWidth === "0px" && el.querySelector(".pz-scores").clientWidth === el.clientWidth));
     assert.equal(await coach.locator(".pz-comparison").count(), ok ? 0 : 1);

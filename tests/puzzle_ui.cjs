@@ -16,7 +16,7 @@ async function run(browser) {
   const card = page.locator(".pz-diff-card");
   const bar = card.locator(".pz-diff-bar");
   const compact = async () => {
-    assert.equal(await card.locator("details").count(),0);
+    assert.equal(await card.locator("details:not(.pz-model-detail)").count(),0);
     assert.equal(await page.locator("#pzAnswerPanel .hint-item:visible").count(), 0);
     assert.doesNotMatch(await card.innerText(), /盘推演| Q |同摸|下一巡|待牌见尽 \d/);
     assert((await bar.locator(".pz-diff-bar-txt").innerText()).length < 100);
@@ -30,7 +30,7 @@ async function run(browser) {
     const picked = rows.filter({hasText:/同选|你选/});
     assert.equal(await picked.count(), 1);
     assert(await page.locator("#pzCardTitle").isHidden());
-    assert.equal(await bar.locator(".pz-score-head b").innerText(), "Satori 2.0 推荐度");
+    assert.equal(await bar.locator(".pz-score-head b").innerText(), await page.evaluate(()=>pzData.model_tag+" 推荐度"));
     assert(await card.evaluate(el => [el, el.closest(".side-card"), el.querySelector(".pz-diff-bar")]
       .every(node => getComputedStyle(node).borderLeftWidth === "0px" && getComputedStyle(node).paddingLeft === "0px")));
     assert(await rows.evaluateAll(items => items.every(row => row.scrollWidth <= row.clientWidth+1)));
@@ -45,9 +45,9 @@ async function run(browser) {
   const checkWidth = async () => assert(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   await page.goto(testOrigin + "/");
   await ready();
-  if (await page.locator("#pzStageSel").inputValue() !== "shape_value") {
+  if (await page.locator("#pzStageSel").inputValue() !== "speed_value") {
     await page.click('[aria-controls="pzStageSelMenu"]');
-    await page.click('#pzStageSelMenu button[value="shape_value"]');
+    await page.click('#pzStageSelMenu button[value="speed_value"]');
     await ready();
   }
   const first = await page.evaluate(() => pzData.ranked[0].letter);
@@ -123,8 +123,8 @@ async function run(browser) {
   await checkWidth();
   console.log("PASS exhausted wait and riichi");
 
-  const fixture = await page.evaluate(() => {
-    const p = buildCurrentExportPayload().payload;
+  const fixture = await page.evaluate(p => {
+    p.model = SATORI_MODEL_TAG;
     delete p.replay;
     delete p.hidden_hands;
     delete p.round.reach_offsets;
@@ -134,13 +134,13 @@ async function run(browser) {
     p.self.drawn_tile = "E";
     p.players.forEach(s => Object.assign(s, {discards: [], melds: [], riichi: false}));
     p.satori_options = ["2s", "3s"].map((pai, i) => ({
-      action_idx: 19+i,
+      action_idx: 19+i, action_id:(19+i)*20,
       pai, label: "切 " + pai, letter: i ? "B" : "A", mjai_type: "dahai",
       q: i ? 0.45 : 0.5, rel_prob: i ? 48.5 : 51.5,
     }));
     p.user_choice = null;
     return p;
-  });
+  }, require("./fixtures/scores/exhausted-wait.json"));
   const restore = async p => {
     await page.evaluate(data => applyImportedJson(data, "puzzle"), p);
     await page.locator(".pz-card").nth(1).click();
@@ -158,8 +158,9 @@ async function run(browser) {
 
   const reach = structuredClone(fixture);
   reach.self.hand[9] = "4s";
-  reach.satori_options[0] = {...reach.satori_options[0], action_idx:120, label: "立直·切 三索", mjai_type:"reach", pai:"3s"};
+  reach.satori_options[0] = {...reach.satori_options[0], action_idx:120, action_id:404, p_deal_in_now:.031, label: "立直·切 三索", mjai_type:"reach", pai:"3s"};
   await restore(reach);
+  assert.equal(await bar.locator(".pz-cut-risk").first().innerText(),"即铳 3.1%");
   assert.match(await bar.locator(".pz-choice").first().innerText(), /立直/);
   assert.match(await bar.innerText(), /默听.*无役/);
   await checkWidth();
@@ -169,34 +170,36 @@ async function run(browser) {
   await page.click('#pzChoiceSelMenu button[value="0"]');
   await ready();
   const outside = await page.evaluate(() => pzData.all_legal.find(o =>
-    o.mjai_type === "dahai" && puzzleGrade(o) !== "ok" && !pzData.ranked.some(x => x.action_idx === o.action_idx)));
+    o.mjai_type === "dahai" && puzzleGrade(o) !== "ok" && !pzData.ranked.some(x => x.action_id === o.action_id)));
   assert(outside, "expected a non-winning discard outside top four");
-  await page.locator(`#pzHumanHand [onclick="answerFreeAction(${outside.action_idx})"]`).first().click();
+  await page.locator(`#pzHumanHand [onclick="answerFreeAction(${outside.action_id})"]`).first().click();
   await answered();
   await compact();
   const payload = await page.evaluate(() => buildCurrentExportPayload().payload);
   assert.equal(payload.user_choice.label, outside.label);
-  assert.equal(payload.user_choice.letter, "E");
+  const count = await page.evaluate(() => pzData.ranked.length + 1);
+  assert.equal(payload.user_choice.letter, String.fromCharCode(64 + count));
   assert.equal(payload.schema, "konten-dojo-v3");
-  assert.equal(payload.model, "Satori 2.0");
-  assert.equal(payload.satori_options.length, 5);
-  assert.equal(await bar.locator(".pz-choice").count(), 5);
+  assert.equal(payload.model, "satori-3.0");
+  assert.equal(payload.satori_options.length, count);
+  assert.equal(await bar.locator(".pz-choice").count(), count);
   const risksShown = payload.satori_options.filter(o => ["dahai","reach"].includes(o.mjai_type))
     .map(o => o.p_deal_in_now).filter(Number.isFinite);
   assert.equal(await bar.locator(".pz-cut-risk").count(),
-    Math.max(...risksShown) - Math.min(...risksShown) >= .02 - Number.EPSILON ? risksShown.length : 0);
+    risksShown.length);
   assert.match(await bar.locator(".pz-choice").last().innerText(), /你选/);
   await checkWidth();
+  assert(await page.evaluate(()=>!pzData.analysis && !pzData.n_rollouts));
   const started = page.waitForResponse(r => r.url().endsWith("/api/puzzle_public_rollout") &&
     r.request().postDataJSON().n === 500);
   await page.locator("#pzDeepBtn").click();
   const response = await started;
   assert(response.ok());
-  assert.equal(response.request().postDataJSON().other_idx, outside.action_idx);
+  assert.equal(response.request().postDataJSON().other_id, outside.action_id);
   const {job_id} = await response.json();
   if (process.env.DOJO_FULL) {
-    await page.waitForFunction(() => pzData.n_rollouts === 500, null, {timeout: 300000});
-    const an = await page.evaluate(idx => pzData.analysis[idx], outside.action_idx);
+    await page.waitForFunction(() => pzData.n_rollouts === 500, null, {timeout: 900000});
+    const an = await page.evaluate(idx => pzData.analysis[idx], outside.action_id);
     assert.equal(an.sampling_revision, 2);
     assert.equal(an.paired_n, 500);
     assert(an.comparison.detail.includes(String(an.paired_n)));

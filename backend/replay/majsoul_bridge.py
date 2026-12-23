@@ -13,7 +13,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import riichienv
 from riichienv import ActionType
 
-from backend.ai.satori_engine import tile136_to_mjai as tid_to_mjai
+from backend.ai.satori_actions import resolve_legal
+from backend.engine.board_utils import find_legal_idx
 from backend.replay.review_paipu import load_paipu_bytes
 
 
@@ -60,49 +61,11 @@ def _is_reaction_phase(obs_map: dict) -> bool:
 
 
 def _find_action_idx_for_ev(obs, ev: dict) -> Optional[Tuple[int, Any]]:
-    et = ev["type"]
-    legal = obs.legal_actions()
-    if et == "reach":
-        for idx, a in enumerate(legal):
-            if a.action_type == ActionType.RIICHI:
-                return idx, a
+    try:
+        action = resolve_legal(ev, obs)
+    except ValueError:
         return None
-    if et == "dahai":
-        pai = ev["pai"]
-        for idx, a in enumerate(legal):
-            if a.action_type == ActionType.DISCARD and tid_to_mjai(a.tile) == pai:
-                return idx, a
-        return None
-    if et == "chi":
-        cons = sorted(ev["consumed"])
-        for idx, a in enumerate(legal):
-            if a.action_type == ActionType.CHI and sorted(tid_to_mjai(t) for t in a.consume_tiles) == cons:
-                return idx, a
-        return None
-    if et == "pon":
-        cons = sorted(ev["consumed"])
-        for idx, a in enumerate(legal):
-            if a.action_type == ActionType.PON and sorted(tid_to_mjai(t) for t in a.consume_tiles) == cons:
-                return idx, a
-        return None
-    if et == "daiminkan":
-        for idx, a in enumerate(legal):
-            if a.action_type == ActionType.DAIMINKAN:
-                return idx, a
-        return None
-    if et == "ankan":
-        cons = sorted(ev["consumed"])
-        for idx, a in enumerate(legal):
-            if a.action_type == ActionType.ANKAN and sorted(tid_to_mjai(t) for t in a.consume_tiles) == cons:
-                return idx, a
-        return None
-    if et == "kakan":
-        pai = ev["pai"]
-        for idx, a in enumerate(legal):
-            if a.action_type == ActionType.KAKAN and tid_to_mjai(a.tile) == pai:
-                return idx, a
-        return None
-    return None
+    return find_legal_idx(obs, action), action
 
 
 def _mjai_to_tid(pai: str, used: set) -> int:

@@ -1,6 +1,7 @@
 """Decision-time integration checks. These hands and rivers are synthetic."""
 
 from copy import deepcopy
+from tests.lesson_fixtures import native_cut
 import json
 from pathlib import Path
 import unittest
@@ -39,10 +40,9 @@ class ExplanationTests(unittest.TestCase):
                     self.assertNotIn("预计即铳率", exp["tip"]["lead"] + exp["tip"]["follow"])
                 legal = [SimpleNamespace(action_type=ActionType.DISCARD, tile=t, consume_tiles=[])
                          for t in hand_to_136(tiles)]
-                candidates = [dict(o, idx=o["action_idx"], mjai=dict(type="dahai", pai=o["pai"]))
-                              for o in options]
-                for pick in legal:
-                    note = live_feedback(events, seat, 4, legal, pick, candidates)
+                candidates = [native_cut(o["pai"], o["q"]) for o in options]
+                for pick, row in zip(legal, candidates):
+                    note = live_feedback(events, seat, 4, legal, pick, candidates, actual_id=row["action_id"])
                     self.assertEqual(note["theme"], exp["theme"])
                     self.assertEqual(note["points"], exp["points"])
                     self.assertLessEqual(len(exp["points"]), 2)
@@ -62,12 +62,10 @@ class ExplanationTests(unittest.TestCase):
         view = board() | dict(dora_tiles=["P"])
         legal = [SimpleNamespace(action_type=ActionType.DISCARD, tile=t, consume_tiles=[])
                  for t in (92, 80)]  # 6s, 3s
-        candidates = [dict(idx=23, q=1., mjai=dict(type="dahai", pai="6s")),
-                      dict(idx=20, q=.9, mjai=dict(type="dahai", pai="3s")),
-                      dict(idx=123, q=.8, mjai=dict(type="reach", pai="6s"))]
+        candidates = [native_cut("6s"), native_cut("3s", -.1), native_cut("6s", -.2, reach=True)]
         with patch("backend.teaching.live_coach.reconstruct_kyoku_state", return_value=view), \
              patch("backend.teaching.live_coach.rotate_kyoku_state", return_value=view):
-            note = live_feedback([], 0, 1, legal, legal[0], candidates)
+            note = live_feedback([], 0, 1, legal, legal[0], candidates, actual_id=460)
         self.assertEqual(note["topic"], "立直抉择")
         self.assertEqual(note["other"]["mjai_type"], "reach")
         self.assertEqual(note["other"]["pai"], "6s")

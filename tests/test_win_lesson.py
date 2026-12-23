@@ -47,12 +47,16 @@ class LessonTests(unittest.TestCase):
         from backend.teaching.live_coach import live_feedback
         o = board()
         legal = [SimpleNamespace(action_type=k, tile=None, consume_tiles=[]) for k in (A.RON, A.PASS)]
-        win = dict(idx=43, mjai=dict(type="hora"), q=0.)
-        skip = dict(idx=45, mjai=dict(type="none"), q=.2)
+        o.legal_actions = lambda: legal
+        win = dict(idx=43, action_idx=43, slot=43, action_id=390, mjai=dict(type="hora"),
+                   native_mjai=dict(type="hora"), q=0.)
+        skip = dict(idx=45, action_idx=45, slot=45, action_id=680, mjai=dict(type="none"),
+                    native_mjai=dict(type="none"), q=.2)
         history = [dict(type="start_kyoku", tehais=[["?"]*13 for _ in range(4)], scores=o.scores),
                    dict(type="dahai", actor=0, pai="2s", tsumogiri=False)]
         def feedback(choice, candidates, obs=o):
-            return live_feedback(history, 1, 12, legal, legal[choice], candidates, observation=obs)
+            return live_feedback(history, 1, 12, legal, legal[choice], candidates, observation=obs,
+                                 actual_id=(win, skip)[choice]["action_id"])
         for choice in (0,1):
             result = feedback(choice, [skip, win])
             self.assertEqual(result["agreed"], bool(choice))

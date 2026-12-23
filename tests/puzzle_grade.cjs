@@ -101,7 +101,7 @@ test("no hidden information, rollout state or future events are read", () => {
   assert.deepEqual(assess(state, other), before);
 });
 
-test("Satori 2.0 starts its own history and leaves the previous key untouched", () => {
+test("satori-3.0 starts its own history and leaves the previous key untouched", () => {
   const old = "konten_dojo_pz_stats_v1";
   const keys = {[old]: JSON.stringify({total:30, correct:17, history:[{modeN:4, qLoss:0.4}]})};
   const localStorage = {getItem:key => keys[key], setItem:(key,value) => { keys[key] = value; }};
@@ -111,7 +111,7 @@ test("Satori 2.0 starts its own history and leaves the previous key untouched", 
 });
 
 test("recent grades migrate and persist only the last ten answers", () => {
-  const model_tag = "Satori 2.0";
+  const model_tag = "satori-3.0";
   let stored = JSON.stringify({model_tag,total: 1, correct: 0, history: [{model_tag,modeN: 4, qLoss: 0.2,grade:"mid"}]});
   const localStorage = {getItem: () => stored, setItem: (_, value) => { stored = value; }};
   const near = cut("2s", -0.1);
@@ -120,7 +120,7 @@ test("recent grades migrate and persist only the last ten answers", () => {
   const session = loadUi({localStorage, lesson}, "puzzle.js");
   vm.runInContext("pzData = lesson; renderPuzzleStats = () => {};", session);
   for (const option of options.slice(1)) session.recordPuzzleAnswer(option);
-  assert.deepEqual(JSON.parse(stored).history.map(r => r.grade), ["mid","ok","bad","bad"]);
+  assert.deepEqual(JSON.parse(stored).history.map(r => r.grade), ["mid","ok","mid","bad"]);
   for (let i = 0; i < 8; i++) session.recordPuzzleAnswer(best);
   const saved = JSON.parse(stored);
   assert.equal(saved.model_tag, model_tag);
@@ -129,7 +129,7 @@ test("recent grades migrate and persist only the last ten answers", () => {
   const reloaded = loadUi({localStorage, document:{getElementById: () => pill}}, "puzzle.js");
   reloaded.renderPuzzleStats();
   assert.deepEqual([...pill.innerHTML.matchAll(/class="pz-pip (\w+)"/g)].map(m => m[1]),
-    ["bad", "bad", ...Array(8).fill("ok")]);
+    ["mid", "bad", ...Array(8).fill("ok")]);
   assert.doesNotMatch(pill.innerHTML, /▾|button/);
 });
 
@@ -150,4 +150,24 @@ test("missing scores and incomplete public records cannot earn a defensive tag",
     {...pressure(), riichi_declared: [true, false, false, false]}]) {
     assert.equal(choice(board).defensive_ok, false);
   }
+});
+
+test("C uses native policy loss before Q rounding, archives retain legacy boundaries", () => {
+  for (const [pt, grade] of [[0,"ok"],[-.02,"ok"],[-.020001,"mid"],[-.089999,"mid"],[-.09,"bad"]]) {
+    assert.equal(ui.gradeQ(0,-2,pt).grade,grade);
+    assert.equal(choice({}, {...other,relative_pt:pt}).grade,grade);
+  }
+  assert.equal(ui.gradeQ(0,-.25,null).grade,"ok");
+  assert.equal(ui.gradeQ(0,-1.25).grade,"bad");
+});
+
+test("3.0 restores native pt thresholds from Q only when pt is absent", () => {
+  for (const [loss, expected] of [[.31,"ok"], [.4,"mid"], [1.3,"mid"], [1.61,"bad"]]) {
+    const move = cut("5m", -loss);
+    const target = {ranked:[best,move], model_tag:"satori-3.0"};
+    assert.equal(assess(target,move).grade,expected);
+    assert.equal(assess(target,{...move,relative_pt:-.010}).grade,"ok");
+  }
+  assert.equal(ui.gradeQ(0,-.31,null,"satori-2.0").grade,"mid");
+  assert.equal(ui.gradeQ(0,-1.3,null).grade,"bad");
 });

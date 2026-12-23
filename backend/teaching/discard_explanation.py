@@ -119,5 +119,10 @@ def explain_discard(board: dict, ai_pai: str, user_pai: str, *,
         "riichi": ("立直成立需供出 1000 点，增加立直役，通常只能摸切。默听保留换听与退守的选择。"
                    if ai_reach != user_reach else ""),
     }
+    if evidence and len(evidence) == 2 and all(isinstance(o, dict) for o in evidence):
+        c["explanation"]["evidence"] = [
+            {k: row[k] for k in ("action_id", "action_idx", "radar_v", "teaching_axes", "p_deal_in_now",
+                                  "relative_pt", "pai", "conditional_loss", "opponents", "attack", "ledger_vs_best") if k in row}
+            for row in evidence]
     c["explanation"].update(compose(view, c, ai_reach, user_reach, evidence))
     return c

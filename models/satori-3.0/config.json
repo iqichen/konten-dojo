@@ -1,0 +1,9 @@
+{
+  "calibration": "calibration.json",
+  "calibration_bot": "C",
+  "default_bot": "C",
+  "device": "auto",
+  "entrypoint": "satori3_engine.py",
+  "model": "riichi-4p-2613.safetensors",
+  "version": "3.0"
+}

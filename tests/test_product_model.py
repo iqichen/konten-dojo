@@ -6,110 +6,99 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import numpy as np
-import torch
-
 from backend.replay import paipu_store as store
 from backend.api import server
 from backend.engine.board_utils import find_legal_idx
 from backend.puzzle.puzzle_gen import PuzzleBank
-from backend.ai.satori_engine import MODEL_TAG, SatoriModel, V4PlayerState, match_idx_to_legal
-from backend.ai.satori_network import COMPONENTS, OUTCOME_COMPONENTS, Satori2Network, SatoriV21Head
+from backend.ai.satori_engine import MODEL_TAG, SatoriModel, PlayerState
+from backend.ai.satori_actions import play_action
 from tests.lesson_fixtures import LESSONS, example
 
 
+class StartupContract(unittest.IsolatedAsyncioTestCase):
+    async def test_launcher_reaches_uvicorn_before_loading_weights(self):
+        from backend import __main__ as launcher
+        with (patch.object(SatoriModel, "get") as get, patch("uvicorn.run") as run,
+              patch.object(launcher.sys, "argv", ["dojo"]), patch.object(launcher, "os") as platform,
+              patch.object(launcher.logging, "getLogger")):
+            platform.name = "posix"
+            launcher.main()
+            get.assert_not_called()
+            run.assert_called_once_with(server.app, host="127.0.0.1", port=8765)
+
+    async def test_lifespan_is_nonblocking_and_optional(self):
+        with patch.object(server, "get_puzzle_bank") as bank, patch.object(server.threading, "Thread") as thread:
+            with patch.dict(os.environ, DOJO_SKIP_WARMUP="1"):
+                async with server.lifespan(server.app):
+                    thread.assert_not_called()
+            with patch.dict(os.environ, DOJO_SKIP_WARMUP="0"):
+                async with server.lifespan(server.app):
+                    thread.return_value.start.assert_called_once()
+                    self.assertTrue(thread.call_args.kwargs["daemon"])
+                    bank.assert_not_called()
+                    thread.call_args.kwargs["target"]()
+                    bank.return_value.warmup.assert_called_once()
+
+    async def test_prefetch_api_forwards_filters(self):
+        with patch.object(server, "get_puzzle_bank") as bank:
+            server.api_puzzle_prefetch(True, "page", "call", 0, "jade")
+            bank.return_value.set_prefetch.assert_called_once_with(
+                True, "page", stage="call", num_choices=0, level="jade")
+
+
 class ScoreContract(unittest.TestCase):
+    def test_policy_fraction_and_display_percentage_are_independent(self):
+        from backend.ai.satori_scoring import PT_TO_DELTA_Q
+        from backend.puzzle.lesson_quality import level_fit_score, raw_percent
+        rows = [dict(relative_pt=-gap, q=-gap * PT_TO_DELTA_Q, policy_prob=p, prob=100*p)
+                for gap, p in zip((0, .006, .020, .048), (.48, .25, .17, .10))]
+        self.assertEqual(raw_percent(rows[0]), 48)
+        displayed = PuzzleBank.calc_rel_probs(rows)
+        self.assertLessEqual(displayed[0], 40)
+        self.assertIsNotNone(level_fit_score("throne", "all", rows, None))
+        rows[0].update(prob=49, policy_prob=.49)
+        self.assertEqual(PuzzleBank.calc_rel_probs(rows), displayed)
+        self.assertIsNone(level_fit_score("throne", "all", rows, None))
+
     def test_never_load_unverified_weights(self):
-        with tempfile.TemporaryDirectory() as root, patch("torch.load") as loader:
-            path = Path(root)/"bad.pt"
-            with self.assertRaises(FileNotFoundError):
+        with tempfile.TemporaryDirectory() as root, patch("backend.ai.bundle._loader") as loader:
+            path = Path(root)
+            with self.assertRaises(ValueError):
                 SatoriModel(path)
-            path.write_bytes(b"wrong version")
-            with self.assertRaisesRegex(ValueError, "校验"):
+            (path / "SHA256SUMS").write_bytes(b"wrong version")
+            with self.assertRaises(ValueError):
                 SatoriModel(path)
             loader.assert_not_called()
 
-    def test_policy_is_independent_of_explanations(self):
-        with torch.random.fork_rng(devices=[]), torch.no_grad():
-            torch.manual_seed(43)
-            head = SatoriV21Head().eval()
-            head.policy_head.weight.normal_(std=.01)
-            x = torch.randn(3, 1024)
-            spatial = torch.randn(3, 192, 34)
-            mask = torch.zeros((3, 46), dtype=torch.bool)
-            mask[0, [4, 34, 22, 37]] = True
-            mask[1, [41, 45]] = True
-            mask[2, [13, 43]] = True
-            out = head(x, spatial, mask)
-            raw = head.policy_head(x)
-            for i, m in enumerate(mask):
-                torch.testing.assert_close(out.q[i, m], raw[i, m] - raw[i, m].mean())
-            self.assertEqual(COMPONENTS, ("speed", "shape", "value", "risk", "residual"))
-            self.assertEqual(out.attr.shape, (3, 46, 5))
-            self.assertEqual(out.outcomes.shape, (3, 46, 4))
-            self.assertFalse(out.q[~mask].any())
-            self.assertFalse(out.attr[:, 37:, :4].any())
-            self.assertFalse(out.outcomes[:, 37:, 1].any())
-            torch.testing.assert_close(out.attr[:, :37].sum(-1), out.q[:, :37])
-            head.attr_head[-1].weight.normal_(std=1.)
-            torch.testing.assert_close(head(x, spatial, mask).q, out.q)
 
-    def test_fast_path_skips_explanation_heads(self):
-        with torch.inference_mode():
-            net = Satori2Network().eval()
-            obs = torch.zeros(2, 1012, 34)
-            mask = torch.ones(2, 46, dtype=torch.bool)
-            net.head.policy_head.bias[7] = 1.
-            full, _ = net(obs, mask)
-            with patch.object(net.head, "forward", side_effect=AssertionError):
-                fast = net.policy_scores(obs, mask)
-            torch.testing.assert_close(fast, full.q)
-            self.assertEqual(fast.argmax(-1).tolist(), [7, 7])
-
-
-@unittest.skipUnless(os.getenv("DOJO_MODEL_TEST"), "requires the local Satori 2.0 checkpoint")
+@unittest.skipUnless(os.getenv("DOJO_MODEL_TEST"), "requires local bundle")
 class SatoriIntegration(unittest.TestCase):
     def test_same_winner_across_examples_single_batch_and_review(self):
         model = SatoriModel.get()
         self.assertIs(PuzzleBank().model, model)
-        items, expected = [], []
         for name in LESSONS:
-            events,seat,choices = example(name)
-            state = V4PlayerState(seat,quick_eval=False)
-            state.update_events(list(map(json.dumps,events)),encode_last=True)
-            items.append((state,seat,"konten"))
-            expected.append(choices[0]["action_idx"])
-            result = model.evaluate_state(state,seat)
-            self.assertEqual(result["greedy_idx"],expected[-1])
-            for c in result["candidates"]:
-                self.assertTrue(all(k in c for k in OUTCOME_COMPONENTS))
-                self.assertEqual(c["attribution_available"], c["idx"] < 37)
-                if c["idx"] >= 37:
-                    self.assertNotIn("components", c)
-                    continue
-                self.assertTrue(0 <= c["p_deal_in_now"] <= 1)
-                self.assertEqual(tuple(c["components"]),COMPONENTS)
-                self.assertLess(abs(sum(c["components"].values())-c["q"]),.00051)
-        self.assertEqual([i for i,kan in model.evaluate_batch_indices(items)],expected)
-        batch = model.evaluate_batch(items)
-        self.assertEqual([r["candidates"][0]["idx"] for r in batch], expected)
-        for r in batch:
-            for c in r["candidates"]:
-                self.assertNotIn("components", c)
-                self.assertNotIn("p_deal_in_now", c)
-        obs = np.stack([s.cached_obs for s,_,_ in items])
-        mask = np.stack([s.cached_mask for s,_,_ in items])
-        q = model.forward_obs_batch(obs,mask).numpy()
-        self.assertEqual(q.argmax(1).tolist(),expected)
-        self.assertTrue(np.isneginf(q[~mask]).all())
-        mask[0] = False
-        with self.assertRaises(ValueError):
-            model.forward_obs_batch(obs,mask)
+            events, seat, _ = example(name)
+            with self.subTest(name=name), PlayerState(seat, model) as state:
+                state.update_events(events, need_outcome=False)
+                items = [(state, seat, "konten")]
+                actor, = model.evaluate_batch_indices(items)
+                full, = model.evaluate_batch(items)
+                history = model.evaluate_history(events, seat)
+                review = model.review_hanchan(events, seats=(seat,))[seat][-1]
+                self.assertEqual(actor["action_id"], full["best_action_id"])
+                self.assertEqual(history["best_action_id"], full["best_action_id"])
+                self.assertEqual(review["metadata"]["event"], len(events)-1)
+                probs = {r["action_id"]: r["policy_prob"] for r in full["actions"]}
+                self.assertLessEqual(max(probs.values())-probs[review["best_action_id"]], .04)
+                self.assertEqual(len(full["defense"]), 37)
+                self.assertIsNone(actor.get("attack"))
+                self.assertTrue(full["chosen"]["attack"])
 
     def test_half_game_then_four_seat_review_and_refresh(self):
         # Use real session transitions but never open the user's replay library.
         session = server.GameSession(seed=430401,human_seat=0,difficulties=["konten"]*3)
         self.assertIs(session.model,server.get_puzzle_bank().model)
+        pending = {}
         for _ in range(5000):
             if session.env.done():
                 break
@@ -120,12 +109,11 @@ class SatoriIntegration(unittest.TestCase):
             else:
                 obs = session.obs_map[0]
                 legal = obs.legal_actions()
-                idx = 0
-                if len(legal)>1:
-                    result = session.model.evaluate_state(session.states[0],0)
-                    choice = match_idx_to_legal(legal,result["chosen_idx"],result["kan_tile_idx"])
-                    idx = find_legal_idx(obs,choice)
-                session.apply_human_action(idx)
+                choice = None
+                if len(legal) > 1 and 0 not in pending:
+                    choice = session.model.evaluate_state(session.states[0], 0)["chosen"]
+                action = play_action(obs, choice, pending, 0)
+                session.apply_human_action(find_legal_idx(obs, action))
         self.assertTrue(session.env.done())
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

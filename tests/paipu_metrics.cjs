@@ -16,7 +16,7 @@ assert.match(css, /\.pl-row-card\[data-rank="1"\]\s*\{[^}]*--accent:\s*#f5c26b/)
 assert.match(css, /\.pl-row-card\[data-rank="4"\]\s*\{[^}]*--accent:\s*#e06c75/);
 assert.doesNotMatch(css, /\.pl-row-card\[data-play-tone/);
 
-for (const file of ["explanation", "paipu_lib"]) {
+for (const file of ["puzzle_grade", "explanation", "paipu_lib"]) {
   vm.runInContext(fs.readFileSync(__dirname + "/../frontend/js/" + file + ".js", "utf8"), context);
 }
 
@@ -103,7 +103,8 @@ const target = {live:true, puzzle_id:"live:test", ranked, summary_label:"第6巡
 context.puzzleActionName = move => move.label;
 for (const pick of ranked) {
   const html = context.publicEvidence(target, pick);
-  assert.match(html, /80盘<.*500盘</s);
+  assert.match(html, /500盘</);
+  assert.doesNotMatch(html, /80盘</);
   assert.doesNotMatch(context.publicEvidence({...target, analysis_status:"computing"}, pick), /80盘</);
 }
 
@@ -134,7 +135,8 @@ assert.match(htmlRoutes,/<div>和牌率<\/div><strong title="首选 切南 26\.4
 assert.match(css,/\.pz-public-box\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 assert.match(css,/\.dock-body,\s*\.dock-body :is\([^)]*#playCoach\)\s*\{[^}]*scrollbar-width:\s*none/);
 const drawer = {};
-context.toggleRolloutDrawer({getAttribute:()=>"false",setAttribute(){},dataset:{key:'[false,"routes"]'},
+const drawerKey = htmlRoutes.match(/data-key="([^"]+)" aria-expanded="false"/)[1].replaceAll("&quot;", '"');
+context.toggleRolloutDrawer({getAttribute:()=>"false",setAttribute(){},dataset:{key:drawerKey},
   closest:()=>({querySelector:()=>drawer})});
 assert.equal(drawer.hidden,false);
 assert.match(render(),/aria-expanded="true"/);
@@ -149,6 +151,6 @@ puzzle.analysis_status = "computing";
 assert.doesNotMatch(render(),/结局与路线/);
 
 const singleResult = context.publicEvidence({...puzzle,live:true,summary_label:"本局末次决策",
-  analysis_status:"ready",analysis:{1:stats}},firstMove);
+  ranked:[firstMove],analysis_status:"ready",analysis:{1:stats}},firstMove);
 assert.equal(singleResult.match(/class="pz-outcomes"/g).length,1);
 assert.doesNotMatch(singleResult,/胜31|切北| vs /);

@@ -7,6 +7,8 @@ const grades = {
   ok: "妙手", mid: "本手", bad: "恶手",
 };
 
+const syntheticLesson = require("./synthetic_lesson.js");
+
 async function run(browser) {
   const page = await browser.newPage({viewport: {width: 1280, height: 720}});
   const errors = [];
@@ -20,7 +22,7 @@ async function run(browser) {
   await page.goto(testOrigin + "/");
   await page.waitForFunction(() => pzData && !pzLoading);
   async function open(name) {
-    await page.evaluate(data => applyImportedJson(data, "puzzle"), require("./fixtures/scores/"+name+".json"));
+    await page.evaluate(data => applyImportedJson(data, "puzzle"), syntheticLesson(name));
   }
 
   async function checkLayout() {
@@ -73,7 +75,7 @@ async function run(browser) {
     }
     assert(await title.isHidden());
     assert.equal(await panel.locator(".mine .pz-score-grade").innerText(), grades[expected]);
-    assert.equal(await panel.locator(".pz-score-head b").innerText(), "Satori 2.0 推荐度");
+    assert.equal(await panel.locator(".pz-score-head b").innerText(), "satori-3.0 推荐度");
     assert.doesNotMatch(await panel.innerText(), /ΔQ|与首选一致/);
     assert.equal(await options.count(), ranked.length);
     assert.equal(await panel.locator(".pz-choice.mine").count(), 1);
@@ -81,7 +83,7 @@ async function run(browser) {
     for (const [i, item] of ranked.entries()) {
       const row = options.nth(i);
       const loss = Math.max(0, ranked[0].q - item.q);
-      const grade = loss <= 0.25 ? "ok" : loss >= 1.25 ? "bad" : "mid";
+      const grade = loss <= .020 * 17.76328491467708 ? "ok" : loss >= .090 * 17.76328491467708 ? "bad" : "mid";
       const classes = await row.evaluate(el => Array.from(el.classList));
       assert(classes.includes(grade), item.letter + " has the wrong grade style");
       assert.equal(classes.includes("mine"), item.letter === letter);
@@ -90,7 +92,7 @@ async function run(browser) {
     }
     const columns = () => panel.locator(".pz-comparison").evaluate(el =>
       el.childElementCount ? getComputedStyle(el).gridTemplateColumns.split(" ").length : 0);
-    const hasRadar = await page.evaluate(() => pzData.ranked.every(o => o.components));
+    const hasRadar = await page.evaluate(() => pzData.ranked.every(o => o.teaching_axes));
     assert.equal(await columns(),hasRadar ? 2 : 0);
     await checkLayout();
     await page.setViewportSize({width: 980, height: 720});
@@ -126,7 +128,7 @@ async function run(browser) {
     const sample = buildCurrentExportPayload().payload;
     sample.user_choice = null;
     sample.satori_options = sample.satori_options.slice(0, 2).map((o, i) => ({
-      action_idx: o.action_idx,
+      action_idx: o.action_idx, action_id:o.action_id,
       label: o.label, pai: o.pai, mjai_type: o.mjai_type, letter: i ? "B" : "A",
       q: i ? 0.45 : 0.5, rel_prob: i ? 48.5 : 51.5,
     }));
@@ -136,7 +138,7 @@ async function run(browser) {
   assert.deepEqual(await options.locator(".pz-score-grade").allTextContents(), ["妙手", "妙手"]);
   assert.equal(await panel.locator(".pz-choice.mine.ok").count(), 1);
   const exported = await page.evaluate(() => buildCurrentExportPayload().payload);
-  assert.equal(exported.model, "Satori 2.0");
+  assert.equal(exported.model, "satori-3.0");
   assert(exported.user_choice.is_best && exported.satori_options.every(o=>o.is_best));
   console.log("PASS second choice marked correct in a near-tie");
 

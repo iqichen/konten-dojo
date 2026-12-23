@@ -147,6 +147,8 @@ def _compact_seats(seats: list) -> List[dict]:
                     bads_flat.append({
                         "round_idx": b.get("round_idx", rd.get("idx", 0)),
                         "ev_idx": b["ev_idx"],
+                        "actual_id": b.get("actual_id", b.get("action_id")), "best_id": b.get("best_id"),
+                        **{k: b[k] for k in ("p_deal_in_now", "conditional_loss", "opponents") if k in b},
                         "actual_idx": b.get("actual_idx"),
                         "label": rd.get("label", ""),
                         "turn": b.get("turn", 0),
@@ -371,7 +373,7 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
             "category": cat,
             "starred": False,
             "tags": [],
-            "model_tag": payload.get("model"),
+            "model_tag": payload.get("model_tag") or payload.get("model"),
             "filename": fname,
             "rel_path": rel_path,
             "created_at": int(time.time()),
@@ -397,7 +399,8 @@ def _visible_entry(entry: dict) -> dict:
         return entry
     fields = ("id", "starred", "tags", "ms_uuid", "category", "source", "created_at", "time_str", "title",
               "room", "pov_seat", "pov_name", "rank", "score")
-    return {key: entry[key] for key in fields if key in entry}
+    return dict({key: entry[key] for key in fields if key in entry},
+                model_tag=entry.get("model_tag"), read_only=True)
 
 
 def list_entries(category: str = "all") -> List[dict]:
@@ -428,6 +431,8 @@ def load_entry_payload(entry_id):
     meta, raw = load_entry_bytes(entry_id)
     payload = (dict(format="tenhou-xml", content_b64=base64.b64encode(raw).decode("ascii"))
                if raw.lstrip().startswith(b"<") else json.loads(raw))
+    if meta.get("model_tag") != MODEL_TAG:
+        meta = dict(meta, read_only=True)
     return meta, payload
 
 

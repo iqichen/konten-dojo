@@ -606,6 +606,15 @@ function paipuLuckTone(tag, score) {
   return "luck-mid";
 }
 
+function replayActionLabel(move, side) {
+  const label = move[side + "_label"] || move[side] || "";
+  const a = move.actual_id ?? move.action_id, b = move.best_id;
+  // Older 3.0 reports have native IDs but no origin suffix. Bit 1 is the draw flag.
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a >= 680 || b >= 680 ||
+      a % 20 >= 8 || b % 20 >= 8 || (a ^ 2) !== b || /（[手摸]切）$/.test(label)) return label;
+  return label + ((side === "actual" ? a : b) & 2 ? "（摸切）" : "（手切）");
+}
+
 function paipuRate(s) {
   return s.decisions === 0 || !Number.isFinite(s.match_rate) ? null : s.match_rate;
 }
@@ -750,7 +759,7 @@ function renderPaipuLibrary() {
             <div class="pl-row-main">
               ${columns}
               <span class="pl-item-btns">${star}
-                <button class="pl-mini-btn main-action" title="Satori 重评" onclick="reviewSavedPaipu('${e.id}')" ${pending ? "disabled" : ""}>
+                <button class="pl-mini-btn main-action" title="用 satori-3.0 重新复盘" onclick="reviewSavedPaipu('${e.id}')" ${pending ? "disabled" : ""}>
                   ${pending ? "复盘中…" : "重评"}</button>
               </span>
             </div>
@@ -776,7 +785,7 @@ function renderPaipuLibrary() {
           ? bads.map((b, bi) => `
               <div class="pl-bad-row">
                 <b class="pl-bad-txt" title="${evidenceText(b.label)} ${b.turn}巡">${evidenceText(b.label)} ${b.turn}巡</b>
-                <span class="pl-bad-txt" title="实打 ${evidenceText(b.actual)} → Satori ${evidenceText(b.best)}">${evidenceText(b.actual)}→${evidenceText(b.best)}</span>
+                <span class="pl-bad-txt" title="实打 ${evidenceText(replayActionLabel(b,"actual"))} → Satori ${evidenceText(replayActionLabel(b,"best"))}">${evidenceText(replayActionLabel(b,"actual"))}→${evidenceText(replayActionLabel(b,"best"))}</span>
                 <span class="pl-loss" title="-ΔQ">-${Number(b.q_loss).toFixed(1)}</span>
                 <button class="pl-mini-btn main-action" onclick="openSavedMajsoulEntry('${e.id}','puzzle',${sObj.seat},${bi})">何切</button>
                 <button class="pl-mini-btn" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">转全局</button>
@@ -805,7 +814,7 @@ function renderPaipuLibrary() {
     const isPz = e.category === "puzzle";
     const shortT = _shortKyokuTitle(e.title || e.filename);
     const subTxt = String(e.subtitle || "").trim();
-    const fullTip = `${e.title || e.filename}${subTxt ? " · " + subTxt : ""} · ${e.time_str || ""}`;
+    const fullTip = `${e.read_only ? "旧存档 · 有回放时重新评分 · " : ""}${e.title || e.filename}${subTxt ? " · " + subTxt : ""} · ${e.time_str || ""}`;
     return `<div class="pl-item pl-item-row">
       ${card}
         <div class="pl-row-main">
@@ -814,7 +823,7 @@ function renderPaipuLibrary() {
           <b class="pl-row-info" title="${evidenceText(fullTip)}">${evidenceText(shortT)}</b>
           <span class="pl-item-btns">${star}
             ${isPz
-              ? `<button class="pl-mini-btn main-action" onclick="openSavedDojoEntry('${e.id}','puzzle')">重做</button>
+              ? `<button class="pl-mini-btn main-action" onclick="openSavedDojoEntry('${e.id}','puzzle')">${e.read_only ? "查看" : "重做"}</button>
                  <button class="pl-mini-btn" onclick="openSavedDojoEntry('${e.id}','play')">转全局</button>`
               : `<button class="pl-mini-btn" onclick="openSavedDojoEntry('${e.id}','play')">续局</button>
                  <button class="pl-mini-btn main-action" onclick="openSavedDojoEntry('${e.id}','puzzle')">何切</button>`}

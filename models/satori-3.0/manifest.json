@@ -1,0 +1,35 @@
+{
+  "attribution": "Miai Mahjong by nanomena",
+  "benchmark": {
+    "file": "bc_report.json",
+    "smoke": false,
+    "starts": 64
+  },
+  "calibration": "calibration.json",
+  "calibration_bot": "C",
+  "default_bot": "C",
+  "device": "auto",
+  "distillation": false,
+  "entrypoint": "satori3_engine.py",
+  "model": "riichi-4p-2613.safetensors",
+  "model_license": "Miai Model License 1.0",
+  "sha256": {
+    "MIKIRI-LICENSE.txt": "146dec692dfc2633370efc9c7412d3c319e4085c40cd67a6fbbe8428e5b7a3f3",
+    "MODEL-LICENSE.txt": "b11e4bdff0567412fb02aa0825bf3b4ffed9e3bde3f2703544c394a20b8e2f3b",
+    "MODEL_CARD.md": "e37116fcc4573213c5e951dbd28b04b6e6f728b2557041a9bde9f3916904c36b",
+    "_assets.py": "d78fb49b3d7f91c1ef3fa04dd6854b51d6074ec73bd9feb77570e2eead001339",
+    "bc_report.json": "aa2a7b4bde17f7b827b802003c213e7ad0da718de7d7bb5c41a21d943c5f82bc",
+    "calibration.json": "c373ef0b2d0cfbe38fb06a385080f182a2b37d5c7d05eaa06cf1bf30f2fb854a",
+    "config.json": "3839af1ff9f494925646af659993f7c51f46c4b33213a0eb97d92377bb56cdfa",
+    "engine.py": "765c0d567a71f635579c2bb272419d8bec3897711ca5368333fad508133d86ff",
+    "ftt.py": "bfc27ea0815546c57e58f4e398a9f79e15aa0df007f7fe6711cbc128bd6369f9",
+    "libmikiri_c.dll": "9070eb24838936567f5259c4b2fdcf4464a5761bcc9316ee94533a4716b2762c",
+    "mikiri.json": "7ddfeddcaea83c9843156706a66daade9a5738d6dc29e87ae626b3480c0a3871",
+    "mikiri_runtime.py": "dee27a1eadedda967d0d2c8c085b30cdd274e48dd37e21fa7494edcb8d62923c",
+    "protocol.py": "8162f70aa0c9393cc0e2e5b9310e7731d4f3e6f338d02877aeb3adf678b82c41",
+    "riichi-4p-2613.safetensors": "18fcb4e40aab77cb4d652614c27719f87ad446c97b5a6a218fa3cb1c30ef6a69",
+    "satori3_engine.py": "19504a90aed7d3083a4605dfe36c70a3efe8709df5ba2aec7908746f85ba75b5"
+  },
+  "version": "3.0",
+  "weights_modified": false
+}

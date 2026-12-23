@@ -8,6 +8,8 @@ from riichienv import ActionType, RiichiEnv
 from riichienv.convert import tid_to_mjai
 
 from backend.analysis.public_replay import replay_public_world
+from backend.ai.satori_actions import resolve_actual
+from tests.lesson_fixtures import native_cut
 
 
 def _deal(oya=0, fixed=()):
@@ -64,6 +66,8 @@ class PublicReplayTests(unittest.TestCase):
             events = _deal(fixed=[(52, 0)]) + [_cut(0, "1m", drawn), _draw(1, "5p")]
             env = _replay(events)
             self.assertIs(env.mjai_log[-2]["tsumogiri"], drawn)
+            rows = [native_cut("1m"), native_cut("1m", drawn=True)]
+            self.assertEqual(resolve_actual(env.mjai_log[-2], rows)["action_id"], 2 if drawn else 0)
             self.assertEqual(len(env.wall) - 14, 68)
 
     def test_first_turn_riichi_and_passing_ron(self):

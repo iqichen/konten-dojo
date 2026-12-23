@@ -1,35 +1,54 @@
 let pzStage = "all";
 let pzLevel = "gold";
 const PZ_TOPICS = {
-  silver: {basic_eff:"基础牌效", safe_fold:"现物避铳"},
-  gold: {shape_value:"好形打点", call:"鸣牌判断", riichi:"立直抉择"},
-  jade: {push_fold:"攻守押引", defense:"无现避铳"},
-  throne: {counter_intuitive:"逆直觉切", all_last:"南四决胜"},
+  all:"综合演练", efficiency:"牌理手筋", speed_value:"速攻打点", call:"副露抉择",
+  riichi:"立直决断", push_fold:"押引攻防", defense:"弃和避铳", placement:"终局顺位",
 };
+const PZ_ALIASES = {
+  basic_eff:"efficiency", shape_value:"speed_value", safe_fold:"defense", all_last:"placement",
+  counter_intuitive:"all", counterintuitive:"all", genbutsu:"defense", no_genbutsu:"defense",
+  calls:"call", oras:"placement", early:"efficiency", mid:"all", late:"defense",
+};
+const PZ_FILTER_KEY = "konten_dojo_pz_filters_v1";
+let pzPreferredChoices = 4;
+let pzNumChoices = 4;
 
-function syncPuzzleRoom(level, stage) {
-  pzLevel = Object.hasOwn(PZ_TOPICS, level) ? level : "gold";
-  const topics = {all:"本场综合", ...PZ_TOPICS[pzLevel]};
-  pzStage = Object.hasOwn(topics, stage) ? stage : "all";
+function normalizePuzzleStage(stage) {
+  if (Object.hasOwn(PZ_ALIASES, stage)) return PZ_ALIASES[stage];
+  return Object.hasOwn(PZ_TOPICS, stage) ? stage : "all";
+}
+
+function syncPuzzleRoom(level, stage, preferred = pzPreferredChoices) {
+  pzLevel = ["silver","gold","jade","throne"].includes(level) ? level : "gold";
+  pzStage = normalizePuzzleStage(stage);
+  pzPreferredChoices = [0,2,4].includes(preferred) ? preferred : 4;
+  pzNumChoices = pzStage === "call" && pzPreferredChoices === 4 ? 2 : pzPreferredChoices;
   document.getElementById("pzLevelSel").value = pzLevel;
   const sel = document.getElementById("pzStageSel");
-  sel.replaceChildren(...Object.entries(topics).map(([key, text]) => new Option(text, key)));
+  sel.replaceChildren(...Object.entries(PZ_TOPICS).map(([key, text]) => new Option(text, key)));
   sel.value = pzStage;
+  document.getElementById("pzChoiceSel").value = String(pzNumChoices);
+  try {
+    localStorage.setItem(PZ_FILTER_KEY, JSON.stringify({
+      level:pzLevel, stage:pzStage, num_choices:pzPreferredChoices,
+    }));
+  } catch {}
 }
 
-function initPuzzleRoom(level, stage) {
+function initPuzzleRoom(level, stage, count) {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(PZ_FILTER_KEY)) || {};
+    level ||= saved.level || localStorage.getItem("level");
+    stage ||= saved.stage || localStorage.getItem("stage");
+    count ??= saved.num_choices ?? saved.count ?? localStorage.getItem("num_choices");
+  } catch {}
   const aliases = {guided:"silver", standard:"gold", challenge:"jade"};
   if (Object.hasOwn(aliases, level)) level = aliases[level];
-  if (stage === "early" || stage === "efficiency") stage = level === "gold" ? "shape_value" : "basic_eff";
-  if (stage === "mid") stage = "all";
-  if (stage === "late") stage = "defense";
-  // A topic-only link can identify its room. Explicit room selections take priority.
-  if (!level) level = Object.keys(PZ_TOPICS).find(key => Object.hasOwn(PZ_TOPICS[key], stage));
-  syncPuzzleRoom(level, stage);
+  syncPuzzleRoom(level, stage, Number(count ?? 4));
 }
-let pzNumChoices = 4;
 let pzData = null;
-let pzBestPick = null;      // letter ("A"~"D") in choice mode, or action_idx (number) in free mode
+let pzBestPick = null;      // letter ("A"~"D") in choice mode, or action_id (number) in free mode
 let pzRevealed = false;
 let pzShowHiddenHands = false;
 let pzLoading = false;
@@ -57,6 +76,7 @@ function isFreePuzzle() {
 }
 
 function resetPuzzlePicks() {
+  lessonRequest = null;
   pzBestPick = null;
   pzRevealed = false;
   pzShowHiddenHands = false;
@@ -79,17 +99,15 @@ function setPuzzleLevel(level) {
 }
 
 function setPuzzleStage(st) {
-  pzStage = st;
-  const sel = document.getElementById("pzStageSel");
-  if (sel && sel.value !== st) sel.value = st;
+  syncPuzzleRoom(pzLevel, st);
   if (msJob) exitMajsoulQueue(true);
   loadPuzzle(true);
 }
 
 function setPuzzleChoices(n) {
-  pzNumChoices = n;
-  const sel = document.getElementById("pzChoiceSel");
-  if (sel && parseInt(sel.value, 10) !== n) sel.value = String(n);
+  const previous = pzNumChoices;
+  syncPuzzleRoom(pzLevel, pzStage, n);
+  if (previous === pzNumChoices && !msJob) return;
   if (msJob) {
     loadMajsoulMistakeItem(msJobIdx);
     return;
@@ -97,17 +115,26 @@ function setPuzzleChoices(n) {
   loadPuzzle(true);
 }
 
-// One teaching pair per answer. History retains the result on its own puzzle.
+// Only completed pairs live in history. Switching back can restart a stale request.
+let lessonRequest = null;
 async function loadPuzzleLessonEvidence(target, pick) {
-  if (target._evidence !== undefined || target._missingTable) return;
-  const [ai, second] = target.ranked;
-  const other = ai.action_idx === pick.action_idx ? second : pick;
-  if (!other) return;
+  if (target._missingTable || !pick) return;
+  const ai = target.ranked[0];
+  const other = comparisonMove(target, pick);
+  const key = lessonKey(target, pick);
+  if (lessonRequest?.target === target && lessonRequest.key === key) return;
+  lessonRequest = null;
+  if (!other || target._evidence?.[key]) return;
   const pair = [ai, other];
   const call = pair.some(o => ["chi", "pon", "daiminkan"].includes(o.mjai_type))
     && pair.every(o => ["chi", "pon", "daiminkan", "none", "pass"].includes(o.mjai_type));
   if (!call && !pair.every(o => o.pai && ["dahai", "reach"].includes(o.mjai_type))) return;
-  target._evidence = null;
+  target._evidence ??= {};
+  if (!call && ai.pai === other.pai && ai.mjai_type === other.mjai_type) {
+    target._evidence[key] = {explanation:{summary:"手切和摸切留下的牌形相同，但会给对手不同的读牌线索。"}};
+    return;
+  }
+  const token = lessonRequest = {target, key};
   const {human_hand, discards, melds, dora_markers, riichi_declared, round_label, seat_winds} = target.board;
   const board = {
     human_hand, discards, melds, dora_markers, riichi_declared, round_label,
@@ -122,21 +149,26 @@ async function loadPuzzleLessonEvidence(target, pick) {
     first: action(ai), other: action(other),
   } : {
     board, draws: [], ai_pai: ai.pai, user_pai: other.pai,
-    evidence: target.model_tag === SATORI_MODEL_TAG && pair.every(o =>
-      o.mjai_type === "dahai" && o.attribution_available !== false)
-      ? pair.map(({components, p_deal_in_now}) => ({components, p_deal_in_now})) : undefined,
+    model_tag: target.model_tag,
+    evidence: target.model_tag === SATORI_MODEL_TAG && pair.every(o => o.radar_v === 3)
+      ? pair.map(teachingEvidence) : undefined,
     ai_reach: ai.mjai_type === "reach", user_reach: other.mjai_type === "reach",
   };
+  let result;
   try {
     const res = await fetch(call ? "/api/puzzle_explain_call" : "/api/puzzle_explain_diff", {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(request),
     });
     if (!res.ok) throw new Error(String(res.status));
-    target._evidence = await res.json();
+    result = await res.json();
   } catch {
-    target._evidence = {error:true};
+    result = {error:true};
   }
-  if (pzData === target && pzRevealed && getPickedOptionObj()?.action_idx === pick.action_idx) renderPuzzleAnswer();
+  if (lessonRequest !== token) return;
+  lessonRequest = null;
+  if (pzData !== target || !pzRevealed || lessonKey(target, getPickedOptionObj()) !== key) return;
+  target._evidence[key] = result;
+  renderPuzzleAnswer();
 }
 
 let rollout = null;
@@ -151,74 +183,45 @@ async function rolloutPost(path, body) {
   return data.job_id;
 }
 
-function stopRollout(preserveBase = false) {
+function stopRollout() {
   const job = rollout;
   if (!job) return;
   rollout = null;
   // The start may still be in flight. Cancel its own ID even after navigation.
   const cancel = job_id => rolloutPost("cancel_analysis", {job_id});
-  const keepBase = preserveBase && job.done && job.n === 80 && job.job_id && job.job_id === job.target._base80JobId;
-  if (!keepBase) {
-    (job.job_id ? cancel(job.job_id) : job.id.then(cancel)).catch(() => {});
-  }
+  (job.job_id ? cancel(job.job_id) : job.id.then(cancel)).catch(() => {});
   job.target.analysis_status = job.target.analysis ? "ready" : "cancelled";
-  if (job.target.live) {
-    job.target.analysis_total = null;
-    drawLiveCard();
-  }
+  if (job.target.live) drawLiveCard();
 }
 
 function pickedAlternative() {
-  const pick = getPickedOptionObj();
-  const first = pzData?.ranked?.[0];
-  if (!pick || pick.action_idx === first?.action_idx) return pzData?.ranked?.[1]?.action_idx;
-  return pick.action_idx;
+  return actionKey(comparisonMove(pzData, getPickedOptionObj()));
 }
 
-function startRollout(n = 80) {
-  if (libraryOpen || !pzData || activeTab !== "puzzle" || !pzData.puzzle_id) return;
-  const other_idx = pzRevealed ? pickedAlternative() : undefined;
-  if (n === 80 && (rollout || (pzRevealed && pzData.analysis?.[other_idx ?? pzData.ranked[0].action_idx]))) return;
-  stopRollout(n === 500);
-  launchRollout(pzData, n, other_idx);
-}
-
-function launchRollout(target, n, other_idx) {
-  const id = rolloutPost("public_rollout", {
-    puzzle_id: target.puzzle_id, n, other_idx: n === 500 ? other_idx : undefined,
-    base_job_id: n === 500 ? target._base80JobId : undefined,
-  });
-  rollout = {target, id, n, other_idx};
-  watchRollout(rollout);
-}
-
-function submitRolloutPick() {
-  const idx = pickedAlternative();
-  if (!rollout) return startRollout();
-  if (idx === undefined) return;
-  rollout.other_idx = idx;
+function launchRollout(target, other) {
+  if (other == null || rollout || !target.puzzle_id || (target.n_rollouts === 500 && target.analysis?.[other])) return;
+  const move = (target.all_legal || target.ranked).find(o => actionKey(o) === other);
+  if (!move) return;
+  const id = rolloutPost("public_rollout", {puzzle_id:target.puzzle_id, n:500,
+    ...(move.action_id != null ? {other_id:move.action_id} : {other_idx:other})});
+  target.simulatedPair = [target.ranked[0], move].map(puzzleActionName).join(" vs ");
+  rollout = {target, id};
   watchRollout(rollout);
 }
 
 async function watchRollout(job) {
-  const {target, other_idx} = job;
-  const current = () => rollout === job && target === (target.live ? liveCard : pzData) && job.other_idx === other_idx;
+  const {target} = job;
+  const current = () => rollout === job && target === (target.live ? liveCard : pzData);
   const refresh = () => {
     if (target.live) drawLiveCard();
     else if (pzRevealed) renderPuzzleAnswer();
   };
-  job.done = false;
   target.analysis_status = "computing";
-  target.analysis_total = job.n;
-  target.analysis_completed = job.n === 500 && target.n_rollouts === 80 && target._base80JobId ? 80 : 0;
+  target.analysis_completed = 0;
   try {
     const job_id = await job.id;
     if (!current()) return;
     job.job_id = job_id;
-    if (other_idx !== undefined && job.n === 80) {
-      const id = await rolloutPost("select_action", {job_id, other_idx});
-      if (id !== job_id) throw new Error("模拟任务不匹配");
-    }
     while (current()) {
       const res = await fetch("/api/puzzle_analysis/" + encodeURIComponent(job_id));
       const data = await res.json();
@@ -235,12 +238,10 @@ async function watchRollout(job) {
         continue;
       }
       if (data.status !== "ready") throw new Error(data.detail || "模拟已失效");
-      job.done = true;
-      if (data.n === 80) target._base80JobId = job_id;
       target.analysis = data.data;
       target.n_rollouts = data.n;
       target.analysis_status = "ready";
-      if (target.live) rollout = null;
+      rollout = null;
       refresh();
       return;
     }
@@ -253,21 +254,18 @@ async function watchRollout(job) {
   }
 }
 
-function triggerDeepRollout(live = false, n = 500) {
+function triggerDeepRollout(live = false) {
   if (live) {
     if (libraryOpen || activeTab !== "play" || !liveCard?.puzzle_id || liveCard.n_rollouts === 500) return;
     if (rollout?.target === liveCard) return stopRollout();
     if (busy && !gState?.waiting_for_bots) return;
-    launchRollout(liveCard, n, liveCard.ranked[1].action_idx);
+    launchRollout(liveCard, actionKey(liveCard.ranked[1]));
     drawLiveCard();
     return;
   }
-  if (!pzRevealed || pzLoading) return;
-  if (rollout?.target === pzData && pzData.analysis_status === "computing") {
-    const resume = rollout.n === 500;
-    stopRollout();
-    if (resume) startRollout();
-  } else startRollout(500);
+  if (!pzRevealed || pzLoading || libraryOpen || activeTab !== "puzzle" || !pzData) return;
+  if (rollout?.target === pzData) stopRollout();
+  else launchRollout(pzData, pickedAlternative());
   renderPuzzleAnswer();
 }
 
@@ -289,7 +287,7 @@ function pushPuzzleToHistory() {
   }
   pzHistory.push({
     data: pzData,
-    filters: {stage:pzStage, level:pzLevel, count:pzNumChoices},
+    filters: {stage:pzStage, level:pzLevel, count:pzPreferredChoices},
     bestPick: pzBestPick,
     revealed: pzRevealed,
   });
@@ -302,18 +300,18 @@ function pushPuzzleToHistory() {
 function restorePuzzleFromHistory(idx) {
   if (idx < 0 || idx >= pzHistory.length) return;
   stopRollout();
+  lessonRequest = null;
   pzHistIdx = idx;
   const entry = pzHistory[idx];
   clearOpponentCues("pz");
   lastRenderedPuzzle = pzData = entry.data;
-  syncPuzzleRoom(entry.filters.level, entry.filters.stage);
-  pzNumChoices = entry.filters.count;
-  document.getElementById("pzChoiceSel").value = String(pzNumChoices);
+  syncPuzzleRoom(entry.filters.level, entry.filters.stage, entry.filters.count);
+  setPuzzlePrefetch(activeTab === "puzzle" && !libraryOpen);
   renderPuzzleStats();
   pzBestPick = entry.bestPick;
   pzRevealed = entry.revealed;
   pzShowHiddenHands = false;
-  startRollout();
+
   renderPuzzle();
 }
 
@@ -372,9 +370,10 @@ async function loadPuzzle(forceNew = false) {
     const next = checkedSatori(await res.json());
     if (pzData !== before) return;
     pzData = next;
+    setPuzzlePrefetch(activeTab === 'puzzle' && !libraryOpen && !document.hidden);
     pushPuzzleToHistory();
     renderPuzzle();
-    startRollout();
+
   } catch (e) {
     if (pzData !== before) return;
     console.error(e);
@@ -405,7 +404,7 @@ function getPickedOptionObj() {
   if (!pzData || pzBestPick === null) return null;
   if (isFreePuzzle()) {
     const pool = pzData.all_legal || pzData.ranked || [];
-    return pool.find(o => o.action_idx === pzBestPick) || null;
+    return pool.find(o => actionKey(o) === pzBestPick) || null;
   }
   return (pzData.options || []).find(o => o.letter === pzBestPick) || null;
 }
@@ -433,7 +432,9 @@ function renderPuzzle() {
   const dt = b.dora_tiles;
   const freeMode = isFreePuzzle();
 
-  const allPool = freeMode ? (pzData.all_legal || pzData.options || []) : (pzData.options || []);
+  // API order is the answer key. Present buttons in hand/letter order.
+  const offered = [...(pzData.options || [])].sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
+  const allPool = freeMode ? (pzData.all_legal || offered) : offered;
   const pzCanWin = allPool.some(o => o.mjai_type === "hora");
   const revealHands = (pzShowHiddenHands && pzData.hidden_hands) ? pzData.hidden_hands : null;
   renderSharedTable("pz", b, pzData.shanten, pzData.waits, pzData.at_furiten, pzCanWin, revealHands);
@@ -446,8 +447,9 @@ function renderPuzzle() {
     if (!pzRevealed) pulsePuzzleTrigger(pzData.trigger_cue, b);
   }
   const {discards:discardOptByPai, buttons} = tableActions(allPool);
+  if (freeMode) buttons.sort((a,b) => puzzleActionName(a).localeCompare(puzzleActionName(b), "zh"));
   const first = pzData.ranked[0];
-  const taggedPais = new Set();
+  const taggedActions = new Set();
 
   // Render hand tiles
   const hand = b.human_hand || [];
@@ -464,30 +466,31 @@ function renderPuzzle() {
       extra += "ron-danger ";
     }
 
+    const legalOpt = physicalDiscard(allPool, pai, isLast, discardOptByPai[pai]);
+    const key = actionKey(legalOpt);
     if (freeMode) {
-      const legalOpt = discardOptByPai[pai] || null;
       if (!pzRevealed) {
         if (legalOpt) {
           extra += "playable ";
-          clickJs = `answerFreeAction(${legalOpt.action_idx})`;
+          clickJs = `answerFreeAction(${actionKey(legalOpt)})`;
         }
-      } else if (!taggedPais.has(pai)) {
-        const isUserPick = pickedObj && pickedObj.mjai_type === "dahai" && pickedObj.pai === pai;
+      } else if (legalOpt && !taggedActions.has(key)) {
+        const isUserPick = pickedObj && pickedObj.mjai_type === "dahai" && actionKey(pickedObj) === key;
         if (isUserPick) {
-          taggedPais.add(pai);
+          taggedActions.add(key);
           const grade = puzzleGrade(pickedObj);
           if (grade === "ok") extra += "hint-pick ";
           tagHtml = `<span class="tile-opt-tag mine ${grade}">我选</span>`;
-        } else if (first?.mjai_type === "dahai" && first.pai === pai) {
-          taggedPais.add(pai);
+        } else if (first?.mjai_type === "dahai" && actionKey(first) === key) {
+          taggedActions.add(key);
           extra += "hint-pick ";
           tagHtml = `<span class="tile-opt-tag best" title="Satori 首选">首选</span>`;
         }
       }
     } else {
-      const opt = (!taggedPais.has(pai) && discardOptByPai[pai]) ? discardOptByPai[pai] : null;
+      const opt = taggedActions.has(key) ? null : legalOpt;
       if (opt) {
-        taggedPais.add(pai);
+        taggedActions.add(key);
         let tagCls = "tile-opt-tag";
         let tagLabel = opt.letter;
         if (pzRevealed) {
@@ -514,7 +517,7 @@ function renderPuzzle() {
     }
     if (!pzRevealed) {
       for (const opt of buttons) {
-        const click = freeMode ? `answerFreeAction(${opt.action_idx})` : `answerPuzzle('${opt.letter}')`;
+        const click = freeMode ? `answerFreeAction(${actionKey(opt)})` : `answerPuzzle('${opt.letter}')`;
         parts.push(actionButton(opt.mjai_type, evidenceText(puzzleActionName(opt)), click, freeMode ? "" : opt.letter));
       }
     }
@@ -526,12 +529,10 @@ function renderPuzzle() {
   const optsEl = document.getElementById("pzOptions");
   const cardTitleEl = document.getElementById("pzCardTitle");
   if (!pzRevealed) {
-    const topic = PZ_TOPICS[pzData.level]?.[pzData.stage] || pzData.stage_cn;
-    const scLabel = topic ? ` · ${topic}` : "";
-    cardTitleEl.textContent = freeMode ? `自由切${scLabel}` : `你会怎么打？${scLabel}`;
+    cardTitleEl.textContent = PZ_TOPICS[pzData.stage] || pzData.stage_cn || "综合演练";
   }
   optsEl.className = "pz-options" + ((pzRevealed || freeMode) ? " hidden-opts" : "");
-  optsEl.innerHTML = (pzRevealed || freeMode) ? "" : pzData.options.map(opt => {
+  optsEl.innerHTML = (pzRevealed || freeMode) ? "" : offered.map(opt => {
     const isDiscard = opt.mjai_type === "dahai";
     const sm = isDiscard ? null : actionSealMeta(opt.mjai_type);
     const cls = "pz-card" + (sm ? ` act-${sm.cls}` : "");
@@ -550,11 +551,13 @@ function renderPuzzle() {
     const shortTitle = (isDiscard || opt.mjai_type === "reach" || opt.mjai_type === "pon" || opt.mjai_type === "ankan" || opt.mjai_type === "kakan" || opt.mjai_type === "daiminkan")
       ? opt.label.replace(/\s*\([^)]*\)$/, "")
       : opt.label;
+    const origin = shortTitle.match(/（[手摸]切）$/)?.[0];
     return `<div class="${cls}" onclick="answerPuzzle('${opt.letter}')">
       <span class="pz-letter">${opt.letter}</span>
       ${visual}
       <div class="pz-card-body">
-        <div class="pz-card-title">${evidenceText(shortTitle)}</div>
+        <div class="pz-card-title">${evidenceText(origin ? shortTitle.slice(0, -origin.length) : shortTitle)}</div>
+        ${origin ? `<small>${origin}</small>` : ""}
       </div>
     </div>`;
   }).join("");
@@ -583,13 +586,13 @@ function renderPuzzleAnswer() {
         点击手牌或上方的动作作答。
       </div>`;
     } else {
-      const letterRange = pzData.options.map(o => o.letter).join("/");
+      const letterRange = offered.map(o => o.letter).join("/");
       const maxNum = pzData.options.length;
       ansEl.innerHTML = `<div style="color:#89aba0;line-height:1.55;">
         点选项或手牌作答，也可按 ${letterRange} 或 1–${maxNum}。
       </div>`;
     }
-    if (pzData.practice_goal) {
+    if (!freeMode && pzData.practice_goal) {
       const topic = pzData.level === "silver" ? "想一想" : "本题取舍";
       const term = pzData.level === "silver" && puzzleTerms(pzData.practice_goal)[0];
       ansEl.insertAdjacentHTML("afterbegin", `<div class="pz-lesson-goal"><b>${topic}</b>${evidenceText(pzData.practice_goal)}
@@ -598,7 +601,11 @@ function renderPuzzleAnswer() {
   } else {
     if (!ansEl.querySelector(".pz-diff-card")) ansEl.closest(".pz-scroll-wrap").scrollTop = 0;
     const focus = document.activeElement?.closest("[data-compare], [data-term]");
-    ansEl.innerHTML = puzzleDiffCard(pzData, pickedObj, dt, pzData._evidence);
+    loadPuzzleLessonEvidence(pzData, pickedObj);
+    const key = lessonKey(pzData, pickedObj);
+    const loading = lessonRequest?.target === pzData && lessonRequest.key === key;
+    const badge = pzData.is_counter_intuitive ? '<span class="pz-counter-badge">反直觉</span>' : "";
+    ansEl.innerHTML = badge + puzzleDiffCard(pzData, pickedObj, dt, loading ? null : pzData._evidence?.[key]);
     bindPuzzleEvidence(ansEl, focus);
   }
   bindPuzzleHandFocus(ansEl, pzData, oldFocus);
@@ -606,7 +613,7 @@ function renderPuzzleAnswer() {
 
 function recordPuzzleAnswer(option) {
   if (pzData._imported || pzData.model_tag !== SATORI_MODEL_TAG) return;
-  const {grade} = gradeQ(pzData.ranked[0]?.q, option?.q);
+  const {grade} = gradeQ(pzData.ranked[0]?.q, option?.q, option?.relative_pt, pzData.model_tag);
   if (!grade) return;
   recentGrades.push(grade);
   if (recentGrades.length > 10) recentGrades.shift();
@@ -623,7 +630,7 @@ function recordPuzzleAnswer(option) {
 function revealPuzzleAnswer(opt) {
   if (pzRevealed) return;
   pzRevealed = true;
-  submitRolloutPick();
+
   loadPuzzleLessonEvidence(pzData, opt);
   recordPuzzleAnswer(opt);
   renderPuzzle();
@@ -641,7 +648,7 @@ function revealPuzzleAnswer(opt) {
 function answerFreeAction(actionIdx) {
   if (!pzData || pzLoading || pzRevealed || !isFreePuzzle()) return;
   const pool = pzData.all_legal || pzData.ranked || [];
-  const opt = pool.find(o => o.action_idx === actionIdx);
+  const opt = pool.find(o => actionKey(o) === actionIdx);
   if (!opt) return;
   pzBestPick = actionIdx;
   revealPuzzleAnswer(opt);

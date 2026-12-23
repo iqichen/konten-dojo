@@ -33,7 +33,10 @@ function initPickers() {
       item.onclick = () => {
         closePicker();
         button.focus();
-        if (sel.value === item.value) return;
+        if (sel.value === item.value) {
+          if (sel.id === "pzChoiceSel" && pzStage === "call" && item.value === "2") setPuzzleChoices(2);
+          return;
+        }
         sel.value = item.value;
         sel.dispatchEvent(new Event("change", {bubbles: true}));
       };
@@ -82,6 +85,7 @@ let libraryOpen = false;
 function _applyDockModeUi(dockMode) {
   libraryOpen = dockMode === "paipu";
   if (libraryOpen) stopRollout();
+  if (dockMode !== "puzzle" || pzData) setPuzzlePrefetch(dockMode === "puzzle" && !document.hidden);
   closePicker();
   document.getElementById("playCfgPop").classList.remove("show");
 
@@ -152,10 +156,23 @@ async function convertPlayToPuzzle() {
   await applyImportedJson(built.payload);
 }
 
-window.addEventListener("pagehide", stopRollout);
+const prefetchClient = globalThis.crypto?.randomUUID?.() || Date.now() + "-" + Math.random();
+let prefetchTimer;
+function setPuzzlePrefetch(enabled) {
+  if (typeof document.hidden !== "boolean") return;
+  clearTimeout(prefetchTimer);
+  enabled = enabled && !document.hidden;
+  if (enabled) prefetchTimer = setTimeout(() => setPuzzlePrefetch(activeTab === "puzzle" && !libraryOpen), 25000);
+  const target = "&stage=" + encodeURIComponent(pzStage) + "&level=" + encodeURIComponent(pzLevel)
+    + "&num_choices=" + pzNumChoices;
+  fetch("/api/puzzle/prefetch?enabled=" + enabled + "&client_id=" + encodeURIComponent(prefetchClient) + target, {method:"POST",keepalive:true}).catch(()=>{});
+}
+window.addEventListener("pagehide", () => { stopRollout(); setPuzzlePrefetch(false); });
 window.addEventListener("pageshow", event => {
-  if (event.persisted) startRollout();
+  if (event.persisted) setPuzzlePrefetch(activeTab === "puzzle" && !libraryOpen);
 });
+document.addEventListener?.("visibilitychange", () =>
+  setPuzzlePrefetch(!document.hidden && activeTab === "puzzle" && !libraryOpen));
 
 function switchTab(tab, autoload = true) {
   if (tab !== activeTab) {
@@ -168,10 +185,7 @@ function switchTab(tab, autoload = true) {
   if (tab === "puzzle") {
     renderPuzzleStats();
     if (autoload && !pzData && !pzLoading) loadPuzzle();
-    else if (autoload && !pzLoading) {
-      startRollout();
-      if (pzRevealed) renderPuzzleAnswer();
-    }
+    else if (autoload && !pzLoading && pzRevealed) renderPuzzleAnswer();
   } else if (tab === "play") {
     updatePlayCfgSummary();
   }
@@ -279,7 +293,7 @@ function buildCurrentExportPayload() {
     if (pzData?.model_tag !== SATORI_MODEL_TAG) return null;
     const b = pzData.board;
     const letterByAction = {};
-    for (const o of pzData.options || []) letterByAction[o.action_idx] = o.letter;
+    for (const o of pzData.options || []) letterByAction[actionKey(o)] = o.letter;
     const pickedBestObj = getPickedOptionObj();
 
     payload = _buildUnifiedBaseSnapshot(b, {
@@ -296,20 +310,22 @@ function buildCurrentExportPayload() {
     payload.trigger_cue = pzData.trigger_cue;
     payload.discard_previews = pzData.discard_previews;
     payload.mode = pzData.mode || "single";
-    payload.stage = pzData.stage_cn;
+    payload.stage = pzData.stage === "all" ? "综合演练" : pzData.stage_cn;
+    payload.lesson_topic = pzData.stage === "all" ? "all" : pzData.lesson_topic;
+    payload.contrast_action_id = pzData.contrast_action_id;
     payload.stage_key = pzData.stage;
+    payload.is_counter_intuitive = !!pzData.is_counter_intuitive;
     payload.n_rollouts = pzData.n_rollouts;
     const exportList = puzzleWeightedOptions(pzData, pickedBestObj);
-    if (isFreePuzzle() && pickedBestObj && !letterByAction[pickedBestObj.action_idx]) {
-      letterByAction[pickedBestObj.action_idx] = String.fromCharCode(64 + exportList.length);
+    if (isFreePuzzle() && pickedBestObj && !letterByAction[actionKey(pickedBestObj)]) {
+      letterByAction[actionKey(pickedBestObj)] = String.fromCharCode(64 + exportList.length);
     }
     payload.satori_options = exportList.map(item => {
-      const an = pzData.analysis?.[item.action_idx];
+      const an = pzData.analysis?.[actionKey(item)];
       const o = {
-        letter: letterByAction[item.action_idx] || null,
+        letter: letterByAction[actionKey(item)] || null,
         action_idx: item.action_idx,
-        components: item.components,
-        attribution_available: item.attribution_available,
+        ...teachingEvidence(item),
         p_deal_in_now: item.p_deal_in_now,
         p_win: item.p_win,
         p_deal_in_round: item.p_deal_in_round,
@@ -333,12 +349,12 @@ function buildCurrentExportPayload() {
       return o;
     });
     payload.user_choice = pzRevealed && pickedBestObj
-      ? { letter: letterByAction[pickedBestObj.action_idx], label: pickedBestObj.label, is_best: puzzleGrade(pickedBestObj) === "ok" }
+      ? { action_id: pickedBestObj.action_id, letter: letterByAction[actionKey(pickedBestObj)], label: pickedBestObj.label, is_best: puzzleGrade(pickedBestObj) === "ok" }
       : null;
-    filename = `${tsFile}_${pzData.stage_cn || "何切"}_${b.round_label}_第${pzData.turn}巡.json`;
+    filename = `${tsFile}_${payload.stage || "何切"}_${b.round_label}_第${pzData.turn}巡.json`;
   } else {
     if (gState?.model_tag !== SATORI_MODEL_TAG) return null;
-    const turnNum = gState.turn || ((gState.discards && gState.discards[0] ? gState.discards[0].length : 0) + 1);
+    const turnNum = gState.turn ?? 1;
     payload = _buildUnifiedBaseSnapshot(gState, {
       source: "全局",
       exported_at: tsDisplay,
@@ -507,15 +523,21 @@ async function applyImportedJson(data, targetTab = null) {
   if (!data || typeof data !== "object") throw new Error("无效的牌局 JSON 数据");
 
   // Replay-backed imports need a server decision prefix for public sampling.
-  const rawOpts = data.schema === "konten-dojo-v3" && data.model === SATORI_MODEL_TAG
+  const model = data.model_tag ?? data.model;
+  const legacy = !model || ["Satori 2.0", "satori-2.0"].includes(model);
+  const rawOpts = (data.schema === "konten-dojo-v3" || (legacy && data.schema === "konten-dojo-v2"))
+      && (legacy || model === SATORI_MODEL_TAG)
       && Array.isArray(data.satori_options) ? data.satori_options : [];
   const saved = rawOpts.length > 0 && rawOpts.every(o => Number.isFinite(o?.q)
+    && (legacy || (Number.isInteger(o.action_id) && o.action_id >= 0 && o.action_id <= 681))
     && o.q <= rawOpts[0].q && Number.isInteger(o.action_idx)
-    && ((o.action_idx >= 0 && o.action_idx <= 45) || (o.action_idx >= 100 && o.action_idx <= 136)))
-    && new Set(rawOpts.map(o => o.action_idx)).size === rawOpts.length;
-  const replay = data.replay?.seed == null ? null : Object.fromEntries(
+    && ((o.action_idx >= 0 && o.action_idx <= 45 && (legacy || o.action_idx !== 37)) || (o.action_idx >= 100 && o.action_idx <= 136)))
+    && new Set(rawOpts.map(o => legacy ? o.action_idx : actionKey(o))).size === rawOpts.length;
+  const hasSteps = Array.isArray(data.replay?.steps) || (legacy && data.replay && !Object.hasOwn(data.replay, "steps"));
+  const replay = data.replay?.seed == null || !hasSteps ? null : Object.fromEntries(
     ["seed", "game_mode", "difficulties", "auto_riichi_tsumogiri", "pov_seat", "init_state", "steps",
-      "actual_idx", "actual_label"].filter(k => Object.hasOwn(data.replay, k)).map(k => [k, data.replay[k]]));
+      "actual_idx", "actual_id", "actual_label"].filter(k => Object.hasOwn(data.replay, k)).map(k => [k, data.replay[k]]));
+  if (replay) replay.steps ??= [];
   if (!saved && !replay) throw new Error("这份存档缺少有效的 Satori 评分和回放数据，无法重新评估。");
   const resolvedTab = targetTab || (
     activeTab === "play"
@@ -526,6 +548,7 @@ async function applyImportedJson(data, targetTab = null) {
   if (resolvedTab === "play") {
     if (replay) {
       await loadReplayIntoPlay(replay);
+      if (legacy) showToast("已还原旧版回放，使用 Satori 3.0 评分");
       return;
     }
     showToast("缺少回放种子，请在何切中导入");
@@ -539,12 +562,21 @@ async function applyImportedJson(data, targetTab = null) {
   if (saved && !replay) {
     const board = _boardFromImportedJson(data);
     const letters = ["A", "B", "C", "D", "E", "F"];
+    const analysis = {};
     const ranked = [...rawOpts].sort((a,b) => b.q - a.q).map((o, idx) => {
       const actionIdx = o.action_idx;
-      const intent = o.intent?.model_tag === SATORI_MODEL_TAG ? o.intent : null;
+      const key = legacy ? actionIdx : actionKey(o);
+      const stored = data.analysis?.data ?? data.analysis;
+      const intent = [o.intent, o.analysis, stored?.[key], data.intent?.[key]].find(a =>
+        a && (a.model_tag ?? (a === stored?.[key] ? data.analysis?.model_tag : undefined)) === SATORI_MODEL_TAG
+        && (a.action_idx == null || a.action_idx === actionIdx)
+        && (a.action_id == null || a.action_id === o.action_id));
+      if (intent) analysis[key] = {...intent, model_tag:SATORI_MODEL_TAG};
       return {
         action_idx: actionIdx,
-        components: o.components,
+        ...(legacy ? {} : teachingEvidence(o)),
+        is_contrast: !legacy && Number.isInteger(data.contrast_action_id) && o.action_id === data.contrast_action_id,
+        components: legacy ? o.components : undefined,
         attribution_available: o.attribution_available,
         p_deal_in_now: o.p_deal_in_now,
         p_win: o.p_win,
@@ -553,6 +585,7 @@ async function applyImportedJson(data, targetTab = null) {
         letter: o.letter || letters[idx] || String(idx + 1),
         label: o.label || "",
         pai: o.pai || null,
+        tsumogiri: o.tsumogiri,
         consumed: o.consumed || [],
         mjai_type: o.mjai_type || (o.pai ? "dahai" : "none"),
         q: o.q,
@@ -563,8 +596,9 @@ async function applyImportedJson(data, targetTab = null) {
         ukeire: o.ukeire ?? intent?.ukeire,
       };
     });
+    markDiscardOrigins(ranked);
     const options = ranked.slice().sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
-    const stageKey = data.stage_key || (String(data.stage || "").includes("序") || String(data.stage || "").includes("前") ? "early" : (String(data.stage || "").includes("终") || String(data.stage || "").includes("后") ? "late" : "mid"));
+    const stageKey = normalizePuzzleStage(data.stage_key || (String(data.stage || "").includes("序") || String(data.stage || "").includes("前") ? "early" : (String(data.stage || "").includes("终") || String(data.stage || "").includes("后") ? "late" : "mid")));
 
     pzData = {
       _imported: true,
@@ -579,7 +613,10 @@ async function applyImportedJson(data, targetTab = null) {
       mode: "single",
       puzzle_id: null,
       stage: stageKey,
-      stage_cn: data.stage || "复刻题",
+      stage_cn: PZ_TOPICS[stageKey],
+      is_counter_intuitive: data.is_counter_intuitive === true,
+      lesson_topic: stageKey,
+      contrast_action_id: ranked.find(o => o.is_contrast)?.action_id,
       turn: (data.round && data.round.turn) || 0,
       num_choices: options.length,
       shanten: (data.self && data.self.shanten !== undefined) ? data.self.shanten : 0,
@@ -592,19 +629,20 @@ async function applyImportedJson(data, targetTab = null) {
       replay,
       options,
       ranked,
-      model_tag: data.model,
-      analysis: null,
+      model_tag: model || "satori-2.0",
+      analysis: Object.keys(analysis).length ? analysis : null,
+      n_rollouts: data.n_rollouts ?? data.analysis?.n ?? analysis[actionKey(ranked[0])]?.n_rollouts,
     };
     resetPuzzlePicks();
     pushPuzzleToHistory();
     renderPuzzle();
-    startRollout();
-    showToast(`已导入何切：${board.round_label} 第 ${pzData.turn} 巡`);
+
+    showToast(legacy ? "旧版评分 · 只读查看" : `已导入何切：${board.round_label} 第 ${pzData.turn} 巡`);
     return;
   }
 
   const before = pzData;
-  showToast("正在还原牌局，由 Satori 重新评分…");
+  showToast(legacy ? "正在还原旧版回放，由 Satori 3.0 重新评分…" : "正在还原牌局，由 Satori 重新评分…");
   const res = await fetch("/api/import_as_puzzle", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -613,11 +651,17 @@ async function applyImportedJson(data, targetTab = null) {
   if (!res.ok) throw new Error(await res.text());
   const next = checkedSatori(await res.json());
   if (pzData !== before) return;
+  if (data.stage_key === "all") {
+    next.stage = next.lesson_topic = "all";
+    next.stage_cn = "综合演练";
+    next.contrast_action_id = next.ranked[1]?.action_id;
+    next.ranked.forEach((o, i) => { o.is_contrast = i === 1; });
+  }
   pzData = next;
   resetPuzzlePicks();
   pushPuzzleToHistory();
   renderPuzzle();
-  startRollout();
+
   showToast(`Satori 已重评 ${pzData.board.round_label} 第 ${pzData.turn} 巡`);
 }
 
@@ -796,7 +840,7 @@ async function loadMajsoulMistakeItem(idx) {
   const optsEl = document.getElementById("pzOptions");
   if (optsEl) {
     optsEl.className = "pz-options";
-    optsEl.innerHTML = `<span style="grid-column:1/-1;color:#fde68a;font-size:12.5px;">正在还原牌谱并启动模拟…</span>`;
+    optsEl.innerHTML = `<span style="grid-column:1/-1;color:#fde68a;font-size:12.5px;">正在还原牌谱并评分…</span>`;
   }
   try {
     if (
@@ -826,7 +870,7 @@ async function loadMajsoulMistakeItem(idx) {
     }
     pushPuzzleToHistory();
     renderPuzzle();
-    startRollout();
+
     prewarmNextMajsoulMistake(msJob.job_id, idx + 1, pzNumChoices);
   } catch (e) {
     console.error(e);
@@ -930,10 +974,13 @@ initHandHoverHighlight("pzHumanHand", "pzTableWrap");
 (async () => {
   const handled = await initMajsoulImportFromUrl();
   if (!handled) {
-    fetchState();
     const params = new URLSearchParams(window.location.search);
-    if (params.has("review")) return openPaipuReview(params.get("review"), params.get("seat"));
-    initPuzzleRoom(params.get("level"), params.get("stage"));
+    initPuzzleRoom(params.get("level"), params.get("stage"), params.get("num_choices"));
+    if (params.has("review")) {
+      fetchState();
+      return openPaipuReview(params.get("review"), params.get("seat"));
+    }
     switchTab("puzzle");
+    fetchState();
   }
 })();
