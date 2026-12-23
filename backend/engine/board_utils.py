@@ -53,6 +53,7 @@ def discard_maps(board, legal, visible, current_shanten, state):
             by_kind[cut] = info, {
                 "shanten": sh, "waits": waits,
                 "remaining": info["ukeire"] if sh == 0 else 0,
+                "ukeire": info["ukeire"],
                 "furiten": sh == 0 and (temporary or cut in waits or not river.isdisjoint(waits)),
                 "backtrack": sh > current_shanten,
             }

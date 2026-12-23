@@ -73,7 +73,7 @@ test("discard hover and focus preview only the hand status without real transiti
     legal_actions:[{kind:"discard",tile:"5mr",idx:0},{kind:"discard",tile:"E",idx:1}],
     discard_previews:{
       "5mr":{shanten:0,waits:["3m","6m"],remaining:5,furiten:true},
-      "5m":{shanten:1}, E:{shanten:2,backtrack:true},
+      "5m":{shanten:1,ukeire:18}, E:{shanten:2,ukeire:12,backtrack:true},
     }};
   await advance(now);
   const hand=node("humanHand"), status=node("playHandStatus"), badge=node("shantenBadge");
@@ -88,7 +88,7 @@ test("discard hover and focus preview only the hand status without real transiti
   assert.equal(status.innerHTML,"");
   assert.equal(badge.innerHTML,original);
   hand.onfocusin(event("E"));
-  assert.match(status.innerHTML,/status-preview">2 向听.*backtrack-pill">退向/);
+  assert.match(status.innerHTML,/status-preview">2 向听 <span class="uke-dot">·<\/span> 进张 <span class="uke-num">12<\/span> 枚<\/span><span class="backtrack-pill">退向/);
   hand.onfocusout();
   assert.equal(status.innerHTML,"");
   hand.onmouseover(event("5mr"));

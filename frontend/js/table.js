@@ -121,7 +121,9 @@ function renderDiscardPreview(info) {
       html = `<span class="tenpai-pill preview">听 ${info.waits.map(previewTileName).join(" ")}（余 ${info.remaining} 枚）</span>`;
       if (info.furiten) html += '<span class="furiten-pill">振听</span>';
     } else {
-      html = `<span class="status-preview">${info.shanten} 向听</span>`;
+      const uke = Number.isInteger(info.ukeire) && info.ukeire >= 0
+        ? ` <span class="uke-dot">·</span> 进张 <span class="uke-num">${info.ukeire}</span> 枚` : "";
+      html = `<span class="status-preview">${info.shanten} 向听${uke}</span>`;
       if (info.backtrack) html += '<span class="backtrack-pill">退向</span>';
     }
   }

@@ -23,9 +23,10 @@ class DiscardPreviewTests(unittest.TestCase):
     def test_waits_and_backtrack(self):
         previews = self.previews("N", "5mr", "N")
         self.assertEqual(previews["N"], dict(shanten=0, waits=["3m", "6m"],
-                                            remaining=3, furiten=True, backtrack=False))
-        self.assertEqual(previews["5mr"], dict(shanten=1, waits=[], remaining=0,
-                                              furiten=False, backtrack=True))
+                                            remaining=3, ukeire=3, furiten=True, backtrack=False))
+        self.assertGreater(previews["5mr"]["ukeire"], 0)
+        self.assertEqual({k: v for k, v in previews["5mr"].items() if k != "ukeire"},
+                         dict(shanten=1, waits=[], remaining=0, furiten=False, backtrack=True))
 
     def test_exhausted_wait_and_temporary_furiten(self):
         self.board["dora_markers"].append("3m")

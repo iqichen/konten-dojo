@@ -702,6 +702,8 @@
     color: #edb0a9; background: #492728; border: 1px solid #804346;
   }
   .hand-status .backtrack-pill { color: #dfbf89; background: #423622; border-color: #756044; }
+  .hand-status .uke-dot { color: #5b8274; margin: 0 1px; }
+  .hand-status .uke-num { color: #e2f0ea; font-weight: 700; }
   .action-bar {
     position: absolute;
     bottom: 136px;
