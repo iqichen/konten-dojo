@@ -4,13 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>魂天道场 v4.6 · 本地 AI 日麻训练与雀魂赛后复盘</title>
-  <meta name="description" content="本地 AI 道场与必装的魂天道场·雀魂助手 v4.1，三步安装。用 Satori 2.0 练何切、与三家 AI 对弈、复盘雀魂和天凤牌谱，悬停手牌查看向听与进张枚数。" />
+  <meta name="description" content="本地 AI 道场搭配魂天道场·雀魂助手 v4.1，三步即可上手。用 Satori 2.0 练何切、与三家 AI 对弈、复盘雀魂和天凤牌谱，悬停手牌查看向听与进张枚数。" />
   <meta name="keywords" content="魂天道场,Konten Dojo,Satori 2.0,雀魂复盘,天凤复盘,日麻何切,麻将AI,Mahjong Soul,Riichi Mahjong" />
   <link rel="canonical" href="https://iqichen.github.io/konten-dojo/" />
   <link rel="icon" type="image/svg+xml" href="logo.svg" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="魂天道场 v4.6 · 本地 AI 日麻训练与雀魂赛后复盘" />
-  <meta property="og:description" content="本地 AI 道场与必装的魂天道场·雀魂助手 v4.1，三步安装。用 Satori 2.0 练何切、与三家 AI 对弈、复盘雀魂和天凤牌谱，悬停手牌查看向听与进张枚数。" />
+  <meta property="og:description" content="本地 AI 道场搭配魂天道场·雀魂助手 v4.1，三步即可上手。用 Satori 2.0 练何切、与三家 AI 对弈、复盘雀魂和天凤牌谱，悬停手牌查看向听与进张枚数。" />
   <meta property="og:url" content="https://iqichen.github.io/konten-dojo/" />
   <script type="application/ld+json">
   {
@@ -22,7 +22,7 @@
     "applicationCategory": "GameApplication",
     "operatingSystem": "Windows",
     "url": "https://iqichen.github.io/konten-dojo/",
-    "description": "本地 AI 道场与必装的魂天道场·雀魂助手 v4.1，三步安装。用 Satori 2.0 练何切、与三家 AI 对弈、复盘雀魂和天凤牌谱，悬停手牌查看向听与进张枚数。"
+    "description": "本地 AI 道场搭配魂天道场·雀魂助手 v4.1，三步即可上手。用 Satori 2.0 练何切、与三家 AI 对弈、复盘雀魂和天凤牌谱，悬停手牌查看向听与进张枚数。"
   }
   </script>
   <style>
@@ -94,7 +94,7 @@
         <img src="logo.svg" alt="魂天道场 Logo" />
         <h1>魂天道场 v4.6<span>Satori 2.0</span></h1>
       </div>
-      <p class="sub">魂天道场由<strong>本地 AI 道场</strong>和<strong>魂天道场·雀魂助手 v4.1</strong> 组成。雀魂助手是核心必装组件，请完成全部 3 步。</p>
+      <p class="sub">本地 AI 日麻训练与赛后复盘工作台，搭配<strong>魂天道场·雀魂助手 v4.1</strong>，跟着下面 3 步即可上手。</p>
       <div class="cta">
         <a class="btn btn-primary" href="#start">三步安装 · Windows</a>
         <a class="btn btn-secondary" href="https://github.com/iqichen/konten-dojo/blob/main/docs/GUIDE.md">零基础安装教程</a>
@@ -146,13 +146,13 @@
         <pre><code>cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git &amp;&amp; cd konten-dojo &amp;&amp; py -3.12 -m venv .venv &amp;&amp; .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128 &amp;&amp; .\.venv\Scripts\python.exe -m pip install https://gh-proxy.com/https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi/riichi-0.1.1-cp312-none-win_amd64.whl &amp;&amp; .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'</code></pre>
       </details>
       <p>成功后进入 <code>konten-dojo</code> 文件夹，双击 <code>启动魂天道场.bat</code>。程序会检查更新，首次启动自动下载并校验 Satori 2.0 权重，随后打开 <a href="http://127.0.0.1:8765/">http://127.0.0.1:8765</a>。使用期间请保持黑框运行。</p>
-      <h3>第三步　安装魂天道场·雀魂助手 v4.1（必装）</h3>
-      <p>道场启动后首选本地直装，直接从本机读取安装包，零外网依赖。GitHub Pages 提供备用在线入口。</p>
+      <h3>第三步　安装「魂天道场·雀魂助手 v4.1」</h3>
+      <p>道场启动后，推荐直接用本地直装（从本机读取安装包，不依赖外网）；也可以使用 GitHub Pages 备用入口。</p>
       <div class="cta">
         <a class="btn btn-primary" href="http://127.0.0.1:8765/konten-dojo.user.js">本地一键直装</a>
         <a class="btn btn-secondary" href="https://iqichen.github.io/konten-dojo/konten-dojo.user.js">GitHub Pages 安装</a>
       </div>
-      <p>在篡改猴中点击「安装」，刷新雀魂网页版。看到金色「王」字浮窗，展开后显示<strong>本地在线</strong>，即完成安装。</p>
+      <p>在篡改猴里点「安装」后刷新雀魂网页版，看到金色「王」字浮窗并显示<strong>本地在线</strong>就完成了。</p>
     </section>
 
     <footer>
