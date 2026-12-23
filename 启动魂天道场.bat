@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Konten Dojo 4.6
+title Konten Dojo 4.6.1
 chcp 65001 >nul
 pushd "%~dp0" || exit /b 1
 

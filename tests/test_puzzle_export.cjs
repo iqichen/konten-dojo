@@ -358,21 +358,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.6 and userscript 4.1 share the Satori model", () => {
+test("dojo 4.6.1 and userscript 4.1 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  const plugin = readFileSync(join(__dirname, "..", "integrations", "konten-dojo.user.js"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.6 · " + MODEL));
-  assert.match(plugin, /@version\s+4\.1\s*$/m);
-  assert.ok(plugin.includes("const VERSION = '4.1'"));
-  assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
+  assert.ok(page.includes("魂天道场 v4.6.1 · " + MODEL));
+  assert.match(page, /id="brandVer"[^>]*>v4\.6\.1<\/span>/);
+  for (const folder of ["integrations", "docs", "scripts"]) {
+    const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
+    assert.match(plugin, /@description.*魂天道场 4\.6\.1，/);
+    assert.match(plugin, /@version\s+4\.1\s*$/m);
+    assert.ok(plugin.includes("const VERSION = '4.1'"));
+    assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
+  }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.6"));
+  assert.ok(assets.includes("js/table.js?v=4.6.1"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.6", file);
+    assert.equal(query, "v=4.6.1", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -904,6 +908,353 @@ test("older reviews show only final scores until a successful Satori 2.0 rescore
   assert.deepEqual(calls,[["/api/paipu/review/replay1","POST"],["/api/paipu/list?category=all",undefined]]);
   assert.match(list.innerHTML,/80分/);
   assert.doesNotMatch(list.innerHTML,/Satori 重评/);
+});
+
+function librarySession() {
+  const state = session();
+  const {ui,run,list} = state;
+  const nodes = {paipuLibList:list,plFabSummary:{},plExportBtn:{},plDeleteBtn:{},plUrlInput:{},
+    plClear:{},plViews:{hidden:true},plSortPop:{hidden:true},plViewBtn:{},
+    plSortBtn:{setAttribute(k,v){this[k]=v;}}};
+  ui.document.getElementById = id => nodes[id];
+  const game = {category:"majsoul",model_tag:MODEL};
+  ui.rows = [
+    {...game,id:"a",rank:1,room:"玉之间",pov_name:"Alice",seats:[{name:"对家"}],score:41000,
+      time_str:"12-20 12:34",bad_count:2,overall_play:89,match_rate:72,tags:["押引"],starred:true,ms_uuid:"uuid123"},
+    {...game,id:"b",rank:4,room:"特上",source:"tenhou",score:9000,bad_count:12,overall_play:63,match_rate:91},
+    {id:"c",category:"puzzle",title:"练习",subtitle:"东一局",tags:["押引"]},
+    {...game,id:"d",rank:2,score:31000,model_tag:"old"},
+    {...game,id:"e",rank:3,score:19000,overall_play:77,bad_count:0},
+  ];
+  run("paipuLibEntries=rows;renderPaipuLibrary()");
+  return {...state,nodes,ids:()=>run("paipuResults().map(e=>e.id).join('')")};
+}
+
+test("Paipu quick tags show overflow, edit one row independently and share the detail editor", () => {
+  const {ui,run,list} = librarySession();
+  const chips = tags => ui.paipuChips({id:"q",tags});
+  assert.match(chips([]),/>\+标签<\/button>$/);
+  for (const tags of [["一"],["一","二"],["一","二","三"],["一","二","三","四"]]) {
+    assert.match(chips(tags),/>\+<\/button>$/);
+  }
+  assert.equal((chips(["一","二","三","四"]).match(/data-tag=/g) || []).length,2);
+  assert.match(chips(["一","二","三"]),/title="#一 · #二 · #三"/);
+  assert.doesNotMatch(chips(['"><img>']),/<img>/);
+  let stops = 0;
+  const click = id => ui.togglePaipuTagEditor({stopPropagation(){stops++;}},id);
+  const count = () => (list.innerHTML.match(/class="pl-editor"/g) || []).length;
+  ui.togglePaipuSelection({target:{closest:()=>false}},"c");
+  assert.equal(count(),0);
+  click("a");
+  assert.equal(stops,1);
+  assert.equal(count(),1);
+  assert.equal(run("paipuLibSelectedId"),"c");
+  assert.equal(run("paipuLibExpandedId"),null);
+  assert.doesNotMatch(list.innerHTML,/pl-bads-box/);
+  ui.togglePaipuExpand("a");
+  assert.equal(count(),1);
+  assert.match(list.innerHTML,/class="pl-bads-box"><div class="pl-editor" data-id="a"/);
+  click("a");
+  assert.equal(count(),0);
+  assert.equal(run("paipuLibExpandedId"),"a");
+  click("d");
+  click("c");
+  assert.equal(count(),1);
+  assert.match(list.innerHTML,/class="pl-editor" data-id="c"/);
+  ui.togglePaipuMenu("plViews");
+  assert.equal(count(),0);
+  click("a");
+  ui.paipuEscape({key:"Escape"});
+  assert.equal(count(),0);
+  assert.equal(run("paipuLibExpandedId"),"a");
+});
+
+test("Paipu quick add button and Enter share submission, retain the editor across changes", async () => {
+  const {ui,run,list} = librarySession();
+  const event = {stopPropagation(){}};
+  ui.togglePaipuTagEditor(event,"b");
+  assert.match(list.innerHTML,/placeholder="输入自定义标签…"[^]*Enter'\) submitPaipuTag\(this\)[^]*onclick="submitPaipuTag\(this.previousElementSibling\)">添加/);
+  assert.match(list.innerHTML,/>完成<\/button>/);
+  assert.match(list.innerHTML,/data-tag="押引"[^>]*>押引<\/button>/);
+  const sent = [];
+  ui.fetch = async (path,opts) => {
+    sent.push([path,opts.method,JSON.parse(opts.body).tags]);
+    return {ok:true};
+  };
+  const input = {closest:()=>({dataset:{id:"b"}})};
+  for (const word of [" #押引 ","鸣牌"]) {
+    input.value = word;
+    await ui.submitPaipuTag(input);
+    assert.equal(input.value,"");
+    assert.equal(run("paipuLibTagEditId"),"b");
+  }
+  assert.match(list.innerHTML,/#押引 ×/);
+  await ui.editPaipuTag("b","押引",true);
+  assert.equal(run("paipuLibTagEditId"),"b");
+  assert.deepEqual(sent,[
+    ["/api/paipu/b/meta","PATCH",["押引"]],
+    ["/api/paipu/b/meta","PATCH",["押引","鸣牌"]],
+    ["/api/paipu/b/meta","PATCH",["鸣牌"]],
+  ]);
+});
+
+test("Paipu menu renames and merges tags, follows the active tag and confirms removal inline", async () => {
+  const {ui,run,nodes,ids} = librarySession();
+  ui.rows[0].tags.push("立直");
+  ui.rows[1].tags = ["立直"];
+  const event = {stopPropagation(){}};
+  const sent = [], toasts = [];
+  ui.showToast = message => toasts.push(message);
+  ui.fetch = async (path,opts) => {
+    const data = JSON.parse(opts.body);
+    sent.push([path,opts.method,data]);
+    return {ok:true,json:async()=>({...data,updated:data.new_tag ? 2 : 3})};
+  };
+  ui.choosePaipuView("#押引");
+  ui.togglePaipuMenu("plViews");
+  const menu = nodes.plViews;
+  assert.match(menu.innerHTML,/标签<\/span>[^]*>管理</);
+  ui.togglePaipuTagManage(event);
+  assert.match(menu.innerHTML,/>完成<[^]*>改名<[^]*>删除</);
+  ui.setPaipuTagAction(event,"rename","押引");
+  assert.match(menu.innerHTML,/value="押引"[^]*Enter[^]*>保存<[^]*>取消</);
+  await ui.managePaipuTag(event," ## ");
+  assert.equal(sent.length,0);
+  await ui.managePaipuTag(event," #立直 ");
+  assert.deepEqual(sent[0],["/api/paipu/tags/manage","POST",{old_tag:"押引",new_tag:"立直"}]);
+  assert.equal(menu.hidden,false);
+  assert.equal(run("paipuLibFilter"),"#立直");
+  assert.equal(ids(),"abc");
+  assert.equal(ui.rows[0].tags.join(","),"立直");
+  assert.match(menu.innerHTML,/#立直<small>3/);
+  ui.setPaipuTagAction(event,"delete","立直");
+  assert.match(menu.innerHTML,/从 3 场移除？[^]*仅移除标签，保留牌谱[^]*>确认<[^]*>取消</);
+  ui.setPaipuTagAction(event);
+  assert.equal(sent.length,1);
+  ui.setPaipuTagAction(event,"delete","立直");
+  await ui.managePaipuTag(event);
+  assert.deepEqual(sent[1],["/api/paipu/tags/manage","POST",{old_tag:"立直",new_tag:null}]);
+  assert.equal(run("paipuLibFilter"),"all");
+  assert.equal(ids(),"abcde");
+  assert.equal(ui.rows[0].starred,true);
+  assert.doesNotMatch(menu.innerHTML,/pl-tag-mgr-btn/);
+  assert.match(toasts.at(-1),/牌谱已保留/);
+});
+
+test("Paipu global tag failure leaves filter, editor and entries intact", async () => {
+  const {ui,run,nodes,ids} = librarySession();
+  const event = {stopPropagation(){}};
+  ui.choosePaipuView("#押引");
+  ui.togglePaipuMenu("plViews");
+  ui.togglePaipuTagManage(event);
+  ui.setPaipuTagAction(event,"rename","押引");
+  ui.fetch = async () => ({ok:false});
+  let toast;
+  ui.showToast = msg => {toast=msg;};
+  await ui.managePaipuTag(event,"防守");
+  assert.match(toast,/失败/);
+  assert.equal(run("paipuLibFilter"),"#押引");
+  assert.equal(ids(),"ac");
+  assert.match(nodes.plViews.innerHTML,/plRenameInput" value="防守"/);
+  ui.paipuEscape({...event,key:"Escape"});
+  assert.doesNotMatch(nodes.plViews.innerHTML,/plRenameInput/);
+  assert.equal(nodes.plViews.hidden,false);
+  assert.equal(run("plTagManage"),true);
+});
+
+test("Paipu quick add restores the draft after a rejected PATCH", async () => {
+  const {ui,nodes,run} = librarySession();
+  ui.togglePaipuTagEditor({stopPropagation(){}},"c");
+  nodes.plTagInput = {value:"",focus(){}};
+  ui.showToast = () => {};
+  ui.fetch = async () => ({ok:false});
+  await ui.submitPaipuTag({value:"新标签",closest:()=>({dataset:{id:"c"}})});
+  assert.equal(nodes.plTagInput.value,"新标签");
+  assert.equal(run("paipuLibTagEditId"),"c");
+  assert.equal(ui.rows[2].tags.join(","),"押引");
+});
+
+test("Paipu local search updates averages and Enter only reviews links", () => {
+  const {ui,ids,list,nodes} = librarySession();
+  let reviews = 0;
+  ui.reviewPaipuUrl = () => reviews++;
+  for (const word of ["alice","对家","玉之间","12-20","uuid123","1位"]) {
+    ui.searchPaipu(word);
+    assert.equal(ids(),"a");
+    assert.match(list.innerHTML,/均顺 · 1场/);
+    ui.paipuSearchKey({key:"Enter",target:{value:word}});
+  }
+  assert.equal(reviews,0);
+  for (const [word,expected] of [["押引","ac"],["#押引","ac"],["雀魂","ade"],["天凤","b"],["练习","c"],["东一局","c"]]) {
+    ui.searchPaipu(word);
+    assert.equal(ids(),expected);
+  }
+  assert.doesNotMatch(list.innerHTML,/均顺/);
+  for (const value of ["https://tenhou.net/?log=x","mahjongsoul.com/?paipu=x","maj-soul.com/?paipu=x","2025122201gm-0001-0000-12abcdef"]) {
+    ui.searchPaipu(value);
+    assert.equal(ids(),"abcde");
+    ui.paipuSearchKey({key:"Enter",target:{value}});
+  }
+  assert.equal(reviews,4);
+  assert.equal(nodes.plClear.hidden,false);
+  ui.searchPaipu("");
+  assert.equal(nodes.plClear.hidden,true);
+});
+
+test("Paipu snapshot titles stay separate from subtitles and quick tags", () => {
+  const {ui,list} = librarySession();
+  for (const [category,subtitle] of [["puzzle","玉之间 · 攻守押引"],["play","31,200点 · 1位"]]) {
+    Object.assign(ui.rows[2],{category,title:"东3局 · 第11巡",subtitle,tags:["押引","防守"]});
+    ui.setPaipuLibFilter(category);
+    assert.match(list.innerHTML,/class="pl-row-info"[^>]*>东3 11巡<\/b>/);
+    const [main,sub] = list.innerHTML.split('<div class="pl-metrics pl-row-sub">');
+    assert.doesNotMatch(main,/pl-chip|togglePaipuTagEditor/);
+    assert.ok(sub.includes(`<span class="pl-snapshot-subtitle">${subtitle}</span>`));
+    assert.match(sub,/pl-snapshot-tags[^]*?>#押引<\/button>[^]*?>#防守<\/button>[^]*?>\+<\/button>/);
+  }
+});
+
+test("Paipu source options combine with views and rank, highlight and reset", () => {
+  const {ui,ids,run,nodes} = librarySession();
+  const menu = nodes.plViews.innerHTML;
+  assert.deepEqual([...menu.matchAll(/data-key="([^"]+)"/g)].map(m=>m[1]),
+    ["all","starred","#押引"]);
+  assert.match(menu,/pl-tag-mgr-btn/);
+  assert.doesNotMatch(menu,/雀魂|天凤|何切|全局|四位对局|高恶手|待补算/);
+  ui.togglePaipuMenu("plSortPop");
+  assert.equal(nodes.plSortPop.hidden,false);
+  assert.match(nodes.plSortPop.innerHTML,/来源[^]*?不限[^]*?雀魂[^]*?天凤[^]*?何切[^]*?全局[^]*?顺位/);
+  ui.rows.push({id:"f",category:"play",title:"全局"},{...ui.rows[0],id:"g",source:"dojo"});
+  for (const [source,expected] of [["majsoul","ade"],["tenhou","b"],["puzzle","c"],["play","fg"]]) {
+    run(`plConditions.source='${source}';renderPaipuLibrary()`);
+    assert.equal(ids(),expected);
+    assert.equal(nodes.plSortBtn["aria-pressed"],true);
+    assert.equal(nodes.plExportBtn.textContent,`导出筛选结果(${expected.length})`);
+    assert.equal(run("paipuLibFilter"),"all");
+  }
+  ui.choosePaipuView("#押引");
+  assert.equal(nodes.plViewBtn.textContent,"#押引 ×");
+  ui.onPaipuViewBtnClick();
+  assert.equal(run("paipuLibFilter"),"all");
+  assert.equal(nodes.plViewBtn.textContent,"全部牌谱 ▾");
+  ui.choosePaipuView("#押引");
+  assert.equal(ids(),"g");
+  run("plConditions.rank='4'");
+  assert.equal(ids(),"");
+  ui.clearPaipuFilters();
+  assert.equal(ids(),"abcdefg");
+  assert.equal(nodes.plSortBtn["aria-pressed"],false);
+  assert.equal(run("plConditions.source"),"");
+  for (const [source,expected] of [["majsoul","ade"],["tenhou","b"],["puzzle","c"],["play","fg"],["fourth","b"]]) {
+    ui.setPaipuLibFilter(source);
+    assert.equal(ids(),expected);
+  }
+});
+
+test("Paipu sort, rooms, rank, smart views, tags and menu counts", () => {
+  const {ui,ids,run,nodes} = librarySession();
+  assert.match(nodes.plViews.innerHTML,/#押引<small>2/);
+  assert.match(nodes.plSortPop.innerHTML,/玉之间/);
+  for (const [sort,expected] of [["bad","baecd"],["play","beacd"],["rate","abcde"],["score","adebc"]]) {
+    run(`plConditions.sort='${sort}';renderPaipuLibrary()`);
+    assert.equal(ids(),expected);
+    assert.equal(nodes.plSortBtn["aria-pressed"],true);
+  }
+  ui.clearPaipuFilters();
+  run("plConditions.rank='4'");
+  assert.equal(ids(),"b");
+  run("plConditions.room='玉之间'");
+  assert.equal(ids(),"");
+  run("plConditions.rank=''");
+  assert.equal(ids(),"a");
+  ui.clearPaipuFilters();
+  run("plConditions.status='bad'");
+  assert.equal(ids(),"ab");
+  ui.clearPaipuFilters();
+  for (const [key,expected] of [["pending","de"],["bad","b"],["fourth","b"],["starred","a"],["#押引","ac"],["tenhou","b"]]) {
+    ui.choosePaipuView(key);
+    assert.equal(ids(),expected);
+  }
+});
+
+test("Paipu metadata PATCH, optimistic star rollback and snapshot tag editing", async () => {
+  const {ui,run,list} = librarySession();
+  let stopped = false, toast;
+  const event = {stopPropagation(){stopped=true;}};
+  const sent = [];
+  ui.fetch = async (url,opts) => {
+    sent.push([url,opts.method,JSON.parse(opts.body)]);
+    return {ok:true};
+  };
+  await ui.togglePaipuStar(event,"c");
+  assert.ok(stopped);
+  assert.equal(run("paipuLibSelectedId"),null);
+  assert.deepEqual(sent[0],["/api/paipu/c/meta","PATCH",{starred:true}]);
+  ui.togglePaipuSelection({target:{closest:()=>false}},"c");
+  assert.match(list.innerHTML,/pl-editor/);
+  await ui.editPaipuTag("c","  ## 押引 ");
+  await ui.editPaipuTag("c"," # "+ "好".repeat(7));
+  await ui.editPaipuTag("c","押引",true);
+  assert.equal(sent.length,3);
+  assert.deepEqual(sent[2][2],{tags:["好".repeat(5)]});
+  ui.fetch = async () => ({ok:false});
+  ui.showToast = t => {toast=t;};
+  const saving = ui.togglePaipuStar(event,"c");
+  assert.equal(ui.rows[2].starred,false);
+  await saving;
+  assert.equal(ui.rows[2].starred,true);
+  assert.match(toast,/失败/);
+});
+
+test("Paipu bundles send explicit metadata on import and preserve absent legacy fields", async () => {
+  const {ui} = librarySession();
+  const saved = [];
+  ui.showToast = () => {};
+  ui.fetch = async (path,opts) => {
+    if (path === "/api/paipu/save") saved.push(JSON.parse(opts.body));
+    return {ok:true,json:async()=>({entries:[]})};
+  };
+  const entries = [
+    {category:"play",payload:{turn:3},starred:false,tags:[]},
+    {category:"puzzle",payload:{turn:4},starred:true,tags:["立直"]},
+    {category:"majsoul",payload:{uuid:"test"}},
+  ];
+  await ui.applyImportedJson({format:"konten-dojo-paipu-bundle",version:1,entries});
+  assert.deepEqual(saved,entries.slice().reverse());
+});
+
+test("Paipu menu and query scope export and confirmed deletion, including zero hits", async () => {
+  const {ui,run,nodes,list,ids} = librarySession();
+  const deleted = [];
+  let bundle, prompt;
+  ui.fetch = async (path,opts) => {
+    if (opts?.method === "DELETE") deleted.push(path);
+    return {ok:true,json:async()=>({payload:{turn:1},entries:ui.rows.filter(e=>e.id!=="a")})};
+  };
+  ui.downloadJson = data => {bundle=JSON.parse(JSON.stringify(data));};
+  ui.choosePaipuView("majsoul");
+  await ui.exportPaipuLibrary();
+  assert.equal(bundle.entries.length,3);
+  ui.searchPaipu("押引");
+  assert.equal(nodes.plFabSummary.textContent,"命中 1 / 5 场");
+  assert.equal(nodes.plExportBtn.textContent,"导出筛选结果(1)");
+  await ui.exportPaipuLibrary();
+  assert.equal(bundle.entries.length,1);
+  assert.deepEqual(bundle.entries[0].tags,["押引"]);
+  assert.equal(bundle.entries[0].starred,true);
+  ui.togglePaipuSelection({target:{closest:()=>false}},"a");
+  ui.searchPaipu("不存在");
+  assert.equal(run("paipuLibSelectedId"),null);
+  assert.match(list.innerHTML,/没有匹配的牌谱[^]*清除筛选/);
+  assert.ok(nodes.plDeleteBtn.disabled && nodes.plExportBtn.disabled);
+  await ui.deletePaipuLibrary();
+  ui.clearPaipuFilters();
+  assert.equal(ids(),"abcde");
+  ui.searchPaipu("Alice");
+  ui.window.confirm = text => {prompt=text;return true;};
+  await ui.deletePaipuLibrary();
+  assert.match(prompt,/筛选命中的 1 份/);
+  assert.deepEqual(deleted,["/api/paipu/a"]);
 });
 
 test("Paipu selection scopes exports and deletes, and only bulk deletion prompts", async () => {

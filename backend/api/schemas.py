@@ -93,7 +93,17 @@ class MajsoulLoadTurnReq(BaseModel):
     difficulties: List[str] = ["konten", "konten", "konten"]
 
 
-class SavePaipuReq(BaseModel):
+class PaipuTagManageRequest(BaseModel):
+    old_tag: str
+    new_tag: Optional[str] = None
+
+
+class PaipuMetaReq(BaseModel):
+    starred: Optional[bool] = None
+    tags: Optional[List[str]] = None
+
+
+class SavePaipuReq(PaipuMetaReq):
     category: str = "puzzle"  # "puzzle" | "play" | "majsoul"
     payload: dict
     source: Optional[str] = None

@@ -3,7 +3,338 @@ let paipuLibFilter = "all";
 let paipuLibEntries = [];
 let paipuLibSelectedId = null;
 let paipuLibExpandedId = null;
+let paipuLibTagEditId = null;
+let plTagManage = false;
+let plTagAction = null;
+let plTagBusy = false;
 let paipuLibSeatByEntry = {};
+
+const plViews = {all:"全部牌谱", starred:"★ 我的收藏", majsoul:"雀魂", tenhou:"天凤",
+  puzzle:"何切", play:"全局", bad:"高恶手", fourth:"四位对局", pending:"待补算"};
+const plSources = ["majsoul","tenhou","puzzle","play"];
+const plDefaults = {sort:"", source:"", rank:"", room:"", status:""};
+let plConditions = {...plDefaults};
+let plQuery = "";
+let plMenuScope = false;
+
+function isPaipuUrl(value) {
+  return /^(?:https?:\/\/|(?:www\.)?(?:tenhou|maj-soul|mahjongsoul)[./]|\d{10}gm-[a-f\d]{4}-[a-f\d]{4,}-[a-f\d]{8})/i.test(value.trim());
+}
+
+function searchPaipu(value) {
+  const input = document.getElementById("plUrlInput");
+  if (input && input.value !== value) input.value = value;
+  const clear = document.getElementById("plClear");
+  if (clear) clear.hidden = !value;
+  plQuery = isPaipuUrl(value) ? "" : value.trim().toLowerCase();
+  renderPaipuLibrary();
+}
+
+function paipuSearchKey(event) {
+  if (!event.isComposing && event.key === "Enter" && isPaipuUrl(event.target.value)) return reviewPaipuUrl();
+}
+
+function reviewPaipuUrl() {
+  return importPaipuFromUrl();
+}
+
+function paipuSource(e) {
+  return _isDojoReviewEntry(e) ? "play" : _isTenhouEntry(e) ? "tenhou" : e.category;
+}
+
+function matchesPaipuView(e, key) {
+  switch (key) {
+    case "all": return true;
+    case "starred": return !!e.starred;
+    case "bad": return e.bad_count >= 10;
+    case "fourth": return e.rank === 4;
+    case "pending": return e.category === "majsoul" && (e.model_tag !== SATORI_MODEL_TAG || paipuRate(e) === null);
+    default: return key.startsWith("#") ? e.tags?.includes(key.slice(1)) : paipuSource(e) === key;
+  }
+}
+
+function paipuResults() {
+  const {source, rank, room, status, sort} = plConditions;
+  const rows = paipuLibEntries.filter(e => {
+    if (!matchesPaipuView(e, paipuLibFilter) || (source && paipuSource(e) !== source) ||
+        (rank && e.rank !== Number(rank)) ||
+        (room && e.room !== room) || (status === "bad" && !(e.bad_count > 0)) ||
+        (status === "pending" && !matchesPaipuView(e, status))) return false;
+    if (!plQuery) return true;
+    return [e.time_str, plViews[paipuSource(e)], e.room, e.pov_name, ...(e.seats || []).map(s => s.name),
+      e.rank ? e.rank + "位" : "", e.title, e.subtitle, ...(e.tags || []).map(t => "#" + t), e.ms_uuid]
+      .some(v => v && String(v).toLowerCase().includes(plQuery));
+  });
+  // The index already stores newest first. Stable ties retain that order.
+  const read = {bad:e => e.bad_count, play:e => e.overall_play, rate:paipuRate, score:e => e.score}[sort];
+  if (!read) return rows;
+  const direction = sort === "bad" || sort === "score" ? -1 : 1;
+  function value(e) {
+    const n = read(e);
+    return Number.isFinite(n) ? direction * n : Infinity;
+  }
+  return rows.sort((a,b) => value(a) - value(b));
+}
+
+function paipuFiltered() {
+  return !!(plQuery || Object.values(plConditions).some(Boolean) ||
+    (paipuLibFilter !== "all" && (plMenuScope || !plSources.includes(paipuLibFilter))));
+}
+
+function choosePaipuView(key) {
+  togglePaipuMenu();
+  setPaipuLibFilter(key, true);
+}
+
+function clearPaipuFilters() {
+  plConditions = {...plDefaults};
+  paipuLibFilter = "all";
+  plMenuScope = false;
+  const sel = document.getElementById("plFilterSel");
+  if (sel) sel.value = "all";
+  togglePaipuMenu();
+  searchPaipu("");
+}
+
+function onPaipuViewBtnClick() {
+  if (paipuLibFilter.startsWith("#")) return choosePaipuView("all");
+  togglePaipuMenu("plViews");
+}
+
+function togglePaipuMenu(id) {
+  const rerender = plTagManage || (id && paipuLibTagEditId !== null);
+  if (id) paipuLibTagEditId = null;
+  plTagManage = false;
+  plTagAction = null;
+  for (const key of ["plViews", "plSortPop"]) {
+    const menu = document.getElementById(key);
+    if (menu) menu.hidden = key !== id || !menu.hidden;
+  }
+  if (rerender) renderPaipuLibrary();
+}
+
+function paipuEscape(event) {
+  if (event.key !== "Escape" || event.isComposing) return;
+  if (plTagAction) return setPaipuTagAction(event);
+  togglePaipuMenu();
+  if (paipuLibTagEditId !== null) {
+    paipuLibTagEditId = null;
+    renderPaipuLibrary();
+  }
+}
+
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("click", event => {
+    // Option clicks can rebuild the popup before this listener runs.
+    if (!event.composedPath().some(node => node.matches?.(".pl-popup,#plViewBtn,#plSortBtn"))) togglePaipuMenu();
+  });
+  document.addEventListener("keydown", paipuEscape);
+}
+
+function paipuTagCounts() {
+  const counts = new Map();
+  for (const row of paipuLibEntries) {
+    for (const tag of row.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
+  }
+  return [...counts].sort((a,b) => b[1] - a[1]);
+}
+
+function togglePaipuTagManage(event) {
+  event.stopPropagation();
+  plTagManage = !plTagManage;
+  plTagAction = null;
+  renderPaipuMenus(paipuTagCounts());
+}
+
+function setPaipuTagAction(event, mode, tag) {
+  event.stopPropagation();
+  plTagAction = mode ? {mode, tag} : null;
+  renderPaipuMenus(paipuTagCounts());
+  if (mode === "rename") document.getElementById("plRenameInput")?.select();
+}
+
+async function managePaipuTag(event, value) {
+  event.stopPropagation();
+  if (!plTagAction || plTagBusy || plSaving.size) return;
+  const {tag, mode} = plTagAction;
+  const next = mode === "delete" ? null : cleanPaipuTag(value || "");
+  if (next === "") return showToast("请输入新标签名");
+  if (next === tag) return setPaipuTagAction(event);
+  plTagAction.draft = value;
+  plTagBusy = true;
+  renderPaipuLibrary();
+  try {
+    const res = await fetch("/api/paipu/tags/manage", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({old_tag:tag, new_tag:next})
+    });
+    if (!res.ok) throw new Error("保存失败");
+    const {updated, new_tag} = await res.json();
+    if (!Number.isInteger(updated) || new_tag !== next) throw new Error("标签更新响应无效");
+    for (const row of paipuLibEntries) {
+      if (!row.tags?.includes(tag)) continue;
+      row.tags = [...new Set(row.tags.map(t => t === tag ? new_tag : t).filter(Boolean))];
+    }
+    if (paipuLibFilter === "#" + tag) paipuLibFilter = new_tag ? "#" + new_tag : "all";
+    if (!paipuLibEntries.some(row => row.tags?.length)) plTagManage = false;
+    plTagAction = null;
+    showToast(new_tag ? `已将 #${tag} 改为 #${new_tag} · ${updated} 场` : `已从 ${updated} 场移除 #${tag}，牌谱已保留`);
+  } catch {
+    showToast("标签更新失败，请重试");
+  } finally {
+    plTagBusy = false;
+    renderPaipuLibrary();
+  }
+}
+
+function paipuTagMenuRow(tag, n, view) {
+  const label = evidenceText(tag);
+  const normal = view("#" + tag, n);
+  if (!plTagManage) return normal;
+  const disabled = plTagBusy || plSaving.size ? "disabled" : "";
+  const cancel = '<button onclick="setPaipuTagAction(event)">取消</button>';
+  if (plTagAction?.tag !== tag) {
+    return `<div class="pl-tag-line" data-tag="${label}">${normal}
+      <button ${disabled} onclick="setPaipuTagAction(event,'rename',this.parentElement.dataset.tag)">改名</button>
+      <button ${disabled} onclick="setPaipuTagAction(event,'delete',this.parentElement.dataset.tag)">删除</button></div>`;
+  }
+  if (plTagAction.mode === "delete") {
+    return `<div class="pl-tag-line"><span>#${label} · 从 ${n} 场移除？<small>仅移除标签，保留牌谱</small></span>
+      <button ${disabled} onclick="managePaipuTag(event)">确认</button>${cancel}</div>`;
+  }
+  return `<div class="pl-tag-line">
+    <input id="plRenameInput" value="${evidenceText(plTagAction.draft ?? tag)}" aria-label="新标签名" ${disabled}
+      onkeydown="if(!event.isComposing && event.key==='Enter') managePaipuTag(event,this.value)">
+    <button ${disabled} onclick="managePaipuTag(event,this.previousElementSibling.value)">保存</button>${cancel}</div>`;
+}
+
+function renderPaipuMenus(tags) {
+  const trigger = document.getElementById("plViewBtn");
+  if (!trigger) return;
+  const isTag = paipuLibFilter.startsWith("#");
+  trigger.textContent = isTag ? `${paipuLibFilter} ×` : (plViews[paipuLibFilter] || paipuLibFilter) + " ▾";
+  trigger.setAttribute?.("aria-pressed", String(isTag));
+  trigger.title = isTag ? "点击取消标签筛选" : "牌谱分类与标签";
+  document.getElementById("plSortBtn").setAttribute("aria-pressed", Object.values(plConditions).some(Boolean));
+  function view(key, count) {
+    return `<button aria-pressed="${key === paipuLibFilter}" data-key="${evidenceText(key)}"
+      onclick="choosePaipuView(this.dataset.key)">${evidenceText(plViews[key] || key)}<small>${count}</small></button>`;
+  }
+  const groups = [["all","starred"]]
+    .map(keys => keys.map(key => view(key, paipuLibEntries.filter(e => matchesPaipuView(e,key)).length)).join(""));
+  if (tags.length) groups.push(`<div class="pl-tag-line"><span>标签</span>
+    <button class="pl-tag-mgr-btn" onclick="togglePaipuTagManage(event)">${plTagManage ? "完成" : "管理"}</button></div>`
+    + tags.map(([tag,n]) => paipuTagMenuRow(tag,n,view)).join(""));
+  document.getElementById("plViews").innerHTML = groups.join("<hr>");
+  const rooms = [...new Set(paipuLibEntries.map(e => e.room).filter(r => r?.trim()))].sort((a,b) => a.localeCompare(b,"zh"));
+  function line(field, label, options) {
+    return `<div><b>${label}</b>${options.map(([key,text]) =>
+      `<button aria-pressed="${key === plConditions[field]}" data-key="${evidenceText(key)}"
+        onclick="plConditions['${field}']=this.dataset.key;renderPaipuLibrary()">${evidenceText(text)}</button>`
+    ).join("")}</div>`;
+  }
+  const any = ["","不限"];
+  document.getElementById("plSortPop").innerHTML =
+    line("sort","排序",[["","最新"],["bad","恶手最多"],["play","操作最低"],["rate","妙手最低"],["score","终局点最高"]]) +
+    line("source","来源",[any,...plSources.map(key => [key,plViews[key]])]) +
+    line("rank","顺位",[any,...["1","2","3","4"].map(r => [r,r+"位"])]) +
+    (rooms.length ? line("room","房间",[any,...rooms.map(r => [r,r])]) : "") +
+    line("status","状态",[any,["bad","有恶手"],["pending","待补算"]]) +
+    '<button onclick="clearPaipuFilters()">重置筛选</button>';
+}
+
+const plSaving = new Set();
+async function patchPaipu(id, changes) {
+  const row = paipuLibEntries.find(e => e.id === id);
+  if (!row || plSaving.has(id) || plTagBusy) return;
+  plSaving.add(id);
+  const before = {starred:!!row.starred, tags:row.tags || []};
+  Object.assign(row, changes);
+  renderPaipuLibrary();
+  try {
+    const res = await fetch("/api/paipu/" + encodeURIComponent(id) + "/meta", {
+      method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(changes)
+    });
+    if (!res.ok) throw new Error("保存失败");
+    const current = paipuLibEntries.find(e => e.id === id);
+    if (current) Object.assign(current, changes);
+    return true;
+  } catch {
+    const current = paipuLibEntries.find(e => e.id === id);
+    if (current) Object.assign(current, before);
+    showToast("星标或标签保存失败，已撤销");
+    return false;
+  } finally {
+    plSaving.delete(id);
+    renderPaipuLibrary();
+  }
+}
+
+function togglePaipuStar(event,id) {
+  event.stopPropagation();
+  return patchPaipu(id, {starred:!paipuLibEntries.find(e => e.id === id)?.starred});
+}
+
+function cleanPaipuTag(raw) {
+  return [...raw.replace(/^[#\s]+/, "")].slice(0,5).join("").trimEnd();
+}
+
+function editPaipuTag(id, raw, remove = false) {
+  const tag = cleanPaipuTag(raw);
+  const tags = paipuLibEntries.find(e => e.id === id)?.tags || [];
+  if (!tag || tags.includes(tag) !== remove) return;
+  if (!remove && tags.length >= 2) return showToast("每份牌谱最多 2 个标签");
+  return patchPaipu(id, {tags:remove ? tags.filter(t => t !== tag) : [...tags, tag]});
+}
+
+function togglePaipuTagEditor(event, id) {
+  event.stopPropagation();
+  togglePaipuMenu();
+  paipuLibTagEditId = paipuLibTagEditId === id ? null : id;
+  renderPaipuLibrary();
+}
+
+async function submitPaipuTag(input) {
+  const id = input.closest(".pl-editor").dataset.id;
+  const draft = input.value;
+  const pending = editPaipuTag(id, draft);
+  if (!pending) return;
+  input.value = "";
+  const saved = await pending;
+  const current = document.getElementById("plTagInput");
+  if (current && paipuLibTagEditId === id) {
+    if (!saved) current.value = draft;
+    if (!document.activeElement || document.activeElement === document.body) current.focus({preventScroll:true});
+  }
+}
+
+function paipuChips(e) {
+  const tags = e.tags || [];
+  const chips = tags.slice(0,2).map(t =>
+    `<button class="pl-chip" title="#${evidenceText(t)}" data-tag="${evidenceText(t)}"
+      onclick="event.stopPropagation();choosePaipuView('#'+this.dataset.tag)">#${evidenceText(t)}</button>`).join("");
+  const text = tags.length ? "+" : "+标签";
+  const title = tags.map(t => "#" + t).join(" · ") || "添加标签";
+  return chips + `<button class="pl-chip pl-editor-toggle" title="${evidenceText(title)}" aria-label="编辑标签"
+    data-id="${evidenceText(e.id)}" aria-expanded="${paipuLibTagEditId === e.id}"
+    onclick="togglePaipuTagEditor(event, this.dataset.id)">${text}</button>`;
+}
+
+function paipuEditor(e, counts) {
+  const tags = e.tags || [];
+  const common = [...new Set([...counts.map(([t]) => t), "押引","立直","鸣牌","好局"])];
+  const disabled = plSaving.has(e.id) || plTagBusy ? "disabled" : "";
+  const chip = (t, remove) => `<button class="pl-chip" ${disabled} data-tag="${evidenceText(t)}"
+    onclick="editPaipuTag(this.closest('.pl-editor').dataset.id,this.dataset.tag,${remove})">${remove ? "#" : ""}${evidenceText(t)}${remove ? " ×" : ""}</button>`;
+  return `<div class="pl-editor" data-id="${evidenceText(e.id)}">
+    <div>${tags.map(t => chip(t,true)).join("")}
+      <button class="pl-mini-btn" onclick="togglePaipuTagEditor(event,this.closest('.pl-editor').dataset.id)">完成</button></div>
+    <div><input id="plTagInput" placeholder="输入自定义标签…" aria-label="添加标签" ${disabled}
+      onkeydown="if(!event.isComposing && event.key==='Enter') submitPaipuTag(this)">
+      <button class="pl-mini-btn main-action" ${disabled} onclick="submitPaipuTag(this.previousElementSibling)">添加</button></div>
+    <div>${common.filter(t => !tags.includes(t)).slice(0,4).map(t => chip(t,false)).join("")}</div>
+  </div>`;
+}
 
 async function importPaipuFromUrl() {
   const input = document.getElementById("plUrlInput");
@@ -19,7 +350,7 @@ async function importPaipuFromUrl() {
     const targetUrl = /^https?:\/\//i.test(raw) ? raw : ("https://" + raw);
     window.addEventListener("focus", refreshPaipuLibrary, {once: true});
     window.open(targetUrl, "_blank", "noopener");
-    if (input) input.value = "";
+    clearPaipuFilters();
     showToast("已打开雀魂回放，请登录并启用「魂天道场·雀魂助手」");
     return;
   }
@@ -40,7 +371,7 @@ async function importPaipuFromUrl() {
     });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
-    if (input) input.value = "";
+    clearPaipuFilters();
     await refreshPaipuLibrary();
     if (d.entry && d.entry.id) {
       paipuLibExpandedId = d.entry.id;
@@ -63,6 +394,7 @@ async function openPaipuReview(entryId, seat) {
   if (seat !== null && entry.seats?.some(s => s.seat === Number(seat))) {
     paipuLibSeatByEntry[entryId] = Number(seat);
   }
+  clearPaipuFilters();
   paipuLibExpandedId = entryId;
   renderPaipuLibrary();
   document.querySelector(".pl-item[data-expanded]")?.scrollIntoView({block:"start"});
@@ -87,7 +419,10 @@ function togglePaipuSelection(event, id) {
   renderPaipuLibrary();
 }
 
-function setPaipuLibFilter(cat) {
+// Legacy source tabs only changed the list. Menu actions also scope bundle exports.
+function setPaipuLibFilter(cat, scoped = false) {
+  paipuLibTagEditId = null;
+  plMenuScope = scoped;
   paipuLibFilter = cat;
   const sel = document.getElementById("plFilterSel");
   if (sel && sel.value !== cat) sel.value = cat;
@@ -129,7 +464,8 @@ async function saveCurrentToLibrary() {
 
 async function exportPaipuLibrary() {
   const id = paipuLibSelectedId;
-  const rows = id ? paipuLibEntries.filter(e => e.id === id) : paipuLibEntries;
+  const filtered = paipuFiltered();
+  const rows = id ? paipuLibEntries.filter(e => e.id === id) : filtered ? paipuResults() : paipuLibEntries;
   if (!rows.length) return;
   try {
     const entries = [];
@@ -142,12 +478,13 @@ async function exportPaipuLibrary() {
         downloadJson(payload, name.replace(/\.json$/i, "") + ".json");
         return;
       }
-      entries.push({ category: row.category, source: row.source, pov_seat: row.pov_seat, payload });
+      entries.push({ category: row.category, source: row.source, pov_seat: row.pov_seat,
+        starred: meta?.starred ?? row.starred, tags: meta?.tags ?? row.tags, payload });
     }
     const now = new Date();
     const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, "0")).join("");
     downloadJson({ format: "konten-dojo-paipu-bundle", version: 1, entries },
-      "konten-dojo-paipu-all-" + date + ".json");
+      "konten-dojo-paipu-" + (filtered ? "filtered-" : "all-") + date + ".json");
   } catch (e) {
     showToast("导出失败：" + e.message);
   }
@@ -155,9 +492,10 @@ async function exportPaipuLibrary() {
 
 async function deletePaipuLibrary() {
   const id = paipuLibSelectedId;
-  const rows = id ? paipuLibEntries.filter(e => e.id === id) : paipuLibEntries;
+  const rows = id ? paipuLibEntries.filter(e => e.id === id) : paipuResults();
   if (!rows.length) return;
-  if (!id && !window.confirm("确认删除全部 " + rows.length + " 份牌谱吗？删除后无法恢复。")) return;
+  const scope = paipuFiltered() || paipuLibFilter !== "all" ? "筛选命中的" : "全部";
+  if (!id && !window.confirm(`确认删除${scope} ${rows.length} 份牌谱吗？删除后无法恢复。`)) return;
   const deleted = new Set();
   for (const row of rows) {
     try {
@@ -329,7 +667,7 @@ function paipuMetrics(s, entry = null) {
   const recalc = entry && s.match_rate == null && s.decisions !== 0
     ? `<button class="pl-mini-btn" onclick="reviewSavedPaipu('${entry.id}')" ${pending ? "disabled" : ""}>${pending ? "补算中…" : "补算"}</button>` : "";
   return `<div class="pl-metrics ${entry ? "pl-row-sub" : ""}" title="${evidenceText(tip)}">
-    ${parts.map(part => `<span>${part}</span>`).join("")}${recalc}
+    ${parts.map(part => `<span>${part}</span>`).join("")}${recalc}${entry ? paipuChips(entry) : ""}
     ${!entry && summary ? `<div>${evidenceText(summary)}</div>` : ""}
   </div>`;
 }
@@ -339,46 +677,38 @@ function renderPaipuLibrary() {
   if (!listEl) return;
 
   const cntAll = paipuLibEntries.length;
-  const cntMs = paipuLibEntries.filter(e => e.category === "majsoul" && !_isTenhouEntry(e) && !_isDojoReviewEntry(e)).length;
-  const cntTh = paipuLibEntries.filter(e => _isTenhouEntry(e)).length;
-  const cntPz = paipuLibEntries.filter(e => e.category === "puzzle").length;
-  const cntPl = paipuLibEntries.filter(e => e.category === "play" || _isDojoReviewEntry(e)).length;
-
+  const totals = {all:cntAll, majsoul:0, tenhou:0, puzzle:0, play:0};
+  for (const entry of paipuLibEntries) totals[paipuSource(entry)]++;
+  const cntPz = totals.puzzle;
   const sel = document.getElementById("plFilterSel");
-  if (sel && sel.options.length === 5) {
-    sel.options[0].text = `全部 (${cntAll})`;
-    sel.options[1].text = `雀魂 (${cntMs})`;
-    sel.options[2].text = `天凤 (${cntTh})`;
-    sel.options[3].text = `何切 (${cntPz})`;
-    sel.options[4].text = `全局 (${cntPl})`;
+  for (const option of sel?.options || []) {
+    const key = option.value;
+    const label = `${key === "all" ? "全部" : plViews[key]} (${totals[key]})`;
+    if (option.text !== label) option.text = label;
   }
 
-  const shown = paipuLibFilter === "all"
-    ? paipuLibEntries
-    : paipuLibFilter === "tenhou"
-      ? paipuLibEntries.filter(e => _isTenhouEntry(e))
-      : paipuLibFilter === "majsoul"
-        ? paipuLibEntries.filter(e => e.category === "majsoul" && !_isTenhouEntry(e) && !_isDojoReviewEntry(e))
-        : paipuLibFilter === "play"
-          ? paipuLibEntries.filter(e => e.category === "play" || _isDojoReviewEntry(e))
-          : paipuLibEntries.filter(e => e.category === paipuLibFilter);
+  const counts = paipuTagCounts();
+  renderPaipuMenus(counts);
+  const shown = paipuResults();
+  if (!shown.some(e => e.id === paipuLibTagEditId)) paipuLibTagEditId = null;
+  const filtered = paipuFiltered();
 
   if (!shown.some(e => e.id === paipuLibSelectedId)) paipuLibSelectedId = null;
   for (const [buttonId, action] of [["plDeleteBtn", "删除"], ["plExportBtn", "导出"]]) {
     const button = document.getElementById(buttonId);
     if (!button) continue;
-    button.textContent = action + (paipuLibSelectedId ? "牌谱" : "全部牌谱");
-    button.disabled = !cntAll;
+    button.textContent = action + (paipuLibSelectedId ? "牌谱" : filtered ? `筛选${action === "导出" ? "结果" : ""}(${shown.length})` : "全部牌谱");
+    button.disabled = !shown.length || plSaving.size > 0 || plTagBusy;
   }
   const summary = document.getElementById("plFabSummary");
   if (summary) {
-    summary.textContent = paipuLibSelectedId ? "已选 1 份" : !cntAll ? "暂无牌谱"
+    summary.textContent = paipuLibSelectedId ? "已选 1 份" : filtered ? `命中 ${shown.length} / ${cntAll} 场` : !cntAll ? "暂无牌谱"
       : cntPz && cntPz < cntAll ? `${cntAll - cntPz} 局 · ${cntPz} 题`
       : `共 ${cntAll} 份`;
   }
 
   if (!shown.length) {
-    listEl.innerHTML = `<div class="pl-empty">
+    listEl.innerHTML = filtered ? `<div class="pl-empty">没有匹配的牌谱<br><button class="pl-mini-btn" onclick="clearPaipuFilters()">清除筛选</button></div>` : `<div class="pl-empty">
       暂无此类牌谱。<br>
       · 点击右下角 <b>保存牌谱</b> 可保存当前何切或全局进度<br>
       · 雀魂 / 天凤复盘牌谱时会自动归档至此<br>
@@ -392,6 +722,9 @@ function renderPaipuLibrary() {
     <span class="pl-score">终局点</span><span class="pl-item-btns">操作</span>
   </div>`;
   listEl.innerHTML = paipuAverages(shown) + header + shown.map(e => {
+    const editor = paipuLibTagEditId === e.id ? paipuEditor(e, counts) : "";
+    const star = `<button class="pl-star" aria-label="收藏" aria-pressed="${!!e.starred}" ${plSaving.has(e.id) || plTagBusy ? "disabled" : ""}
+      onclick="togglePaipuStar(event,this.closest('[data-id]').dataset.id)">${e.starred ? "★" : "☆"}</button>`;
     const date = `<span class="pl-row-date">${evidenceText(_shortDate(e.time_str))}</span>`;
     const kind = e.category === "majsoul"
       ? `data-rank="${evidenceText(e.rank)}"`
@@ -400,10 +733,9 @@ function renderPaipuLibrary() {
       data-id="${evidenceText(e.id)}" onclick="togglePaipuSelection(event, this.dataset.id)">`;
 
     if (e.category === "majsoul") {
-      const isTenhou = _isTenhouEntry(e);
-      const isDojo = _isDojoReviewEntry(e);
-      const badgeCls = isDojo ? "pl" : (isTenhou ? "th" : "ms");
-      const badgeTxt = isDojo ? "全局" : (isTenhou ? "天凤" : "雀魂");
+      const source = paipuSource(e);
+      const badgeCls = source === "play" ? "pl" : source === "tenhou" ? "th" : "ms";
+      const badgeTxt = plViews[source];
       const rank = evidenceText(e.rank);
       const score = Number(e.score).toLocaleString("en-US");
       const columns = `${date}
@@ -416,12 +748,14 @@ function renderPaipuLibrary() {
           ${card}
             <div class="pl-row-main">
               ${columns}
-              <span class="pl-item-btns">
+              <span class="pl-item-btns">${star}
                 <button class="pl-mini-btn main-action" title="Satori 重评" onclick="reviewSavedPaipu('${e.id}')" ${pending ? "disabled" : ""}>
                   ${pending ? "复盘中…" : "重评"}</button>
               </span>
             </div>
+            ${paipuChips(e)}
           </div>
+          ${editor}
         </div>`;
       }
       const isOpen = paipuLibExpandedId === e.id;
@@ -432,7 +766,7 @@ function renderPaipuLibrary() {
         : (e.pov_seat || 0);
       const sObj = seats.find(s => s.seat === activeSeat) || seats[0] || { seat: 0, bads: [], bad_count: 0 };
       const bads = sObj.bads || [];
-      let badsHtml = "";
+      let badsHtml = editor;
       if (isOpen) {
         const seatPills = seats.map(s =>
           `<button class="pl-seat-pill ${s.seat === sObj.seat ? "active" : ""}" title="${s.rank}位 ${evidenceText(s.name || ("席" + s.seat))}(${s.bad_count})" onclick="setPaipuSeat('${e.id}', ${s.seat})">${s.rank}位 ${evidenceText((s.name || ("席" + s.seat)).slice(0, 5))}(${s.bad_count})<small class="${paipuRateTone(paipuRate(s))}">${paipuRate(s) === null ? "—" : s.match_rate.toFixed(1) + "%"}</small></button>`
@@ -447,14 +781,14 @@ function renderPaipuLibrary() {
                 <button class="pl-mini-btn" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">转全局</button>
               </div>`).join("")
           : `<div style="font-size:11px;color:#7fa699;padding:4px 2px;">该视角本场无恶手</div>`;
-        badsHtml = `<div class="pl-bads-box"><div class="pl-seat-pills">${seatPills}</div>${paipuMetrics(sObj)}${rows}</div>`;
+        badsHtml = `<div class="pl-bads-box">${editor}<div class="pl-seat-pills">${seatPills}</div>${paipuMetrics(sObj)}${rows}</div>`;
       }
       const fullTip = `${e.room || badgeTxt} · ${e.rank}位 ${e.score} · Satori 操作分 ${e.overall_play} · 恶手 ${e.bad_count} · ${e.time_str || ""}`;
       return `<div class="pl-item pl-item-row" ${isOpen ? "data-expanded" : ""}>
         ${card}
           <div class="pl-row-main" title="${evidenceText(fullTip)}">
             ${columns}
-            <span class="pl-item-btns">
+            <span class="pl-item-btns">${star}
               ${sObj.bad_count > 0
                 ? `<button class="pl-mini-btn main-action" onclick="openSavedMajsoulEntry('${e.id}','mistakes',${sObj.seat})">错题(${sObj.bad_count})</button>`
                 : `<b class="play-${paipuPlayTone(e.overall_play)}">${Number.isFinite(e.overall_play) ? e.overall_play + "分" : "—"}</b>`}
@@ -477,7 +811,7 @@ function renderPaipuLibrary() {
           ${date}
           <span class="pl-badge ${isPz ? "pz" : "pl"}">${isPz ? "何切" : "全局"}</span>
           <b class="pl-row-info" title="${evidenceText(fullTip)}">${evidenceText(shortT)}</b>
-          <span class="pl-item-btns">
+          <span class="pl-item-btns">${star}
             ${isPz
               ? `<button class="pl-mini-btn main-action" onclick="openSavedDojoEntry('${e.id}','puzzle')">重做</button>
                  <button class="pl-mini-btn" onclick="openSavedDojoEntry('${e.id}','play')">转全局</button>`
@@ -485,7 +819,12 @@ function renderPaipuLibrary() {
                  <button class="pl-mini-btn main-action" onclick="openSavedDojoEntry('${e.id}','puzzle')">何切</button>`}
           </span>
         </div>
+        <div class="pl-metrics pl-row-sub">
+          <span class="pl-snapshot-subtitle">${evidenceText(subTxt)}</span>
+          <div class="pl-snapshot-tags">${paipuChips(e)}</div>
+        </div>
       </div>
+      ${editor}
     </div>`;
   }).join("");
 }

@@ -34,6 +34,103 @@ class ArchiveSourceTests(unittest.TestCase):
         redirect.start()
         self.addCleanup(redirect.stop)
 
+    def test_metadata_limits_and_partial_updates(self):
+        self.assertIsNone(store.update_meta("missing", starred=True))
+        self.assertEqual(store._normalize_tags(None), [])
+        row = store.save_dojo_snapshot({"model": MODEL_TAG}, "puzzle")
+        self.assertEqual((row["starred"], row["tags"]), (False, []))
+        store.update_meta(row["id"], starred=True)
+        raw = [" # 押引 ", "", "##", None, "押引", "好" * 7] + list("abcdef")
+        updated = store.update_meta(row["id"], tags=raw)
+        self.assertTrue(updated["starred"])
+        self.assertEqual(updated["tags"], ["押引", "好" * 5])
+        self.assertEqual(store.list_entries(), [updated])
+        cleared = store.update_meta(row["id"], False, [])
+        self.assertEqual(cleared, row)
+
+    def test_manage_tag_rename_merge_and_remove_preserves_files(self):
+        game = store.archive_majsoul(RAW, review())
+        puzzle = store.save_dojo_snapshot({"model": MODEL_TAG}, "puzzle")
+        other = store.save_dojo_snapshot({"model": MODEL_TAG}, "play")
+        store.update_meta(game["id"], True, ["押引", "立直"])
+        store.update_meta(puzzle["id"], tags=["鸣牌", "押引"])
+        before = {e["id"]: store.load_entry_bytes(e["id"])[1] for e in store.list_entries()}
+        with patch.object(store, "_save_index_unlocked", wraps=store._save_index_unlocked) as save:
+            self.assertEqual(store.manage_tag(" #押引 ", " ##防守 "),
+                             dict(updated=2, old_tag="押引", new_tag="防守"))
+            save.assert_called_once()
+        self.assertEqual(store.list_entries("majsoul")[0]["tags"], ["防守", "立直"])
+        self.assertEqual(store.manage_tag("防守", "#立直")["updated"], 2)
+        self.assertEqual(store.list_entries("majsoul")[0]["tags"], ["立直"])
+        self.assertEqual(store.list_entries("puzzle")[0]["tags"], ["鸣牌", "立直"])
+        self.assertEqual(store.manage_tag("#立直"), dict(updated=2, old_tag="立直", new_tag=None))
+        self.assertEqual(store.list_entries("play"), [other])
+        self.assertTrue(store.list_entries("majsoul")[0]["starred"])
+        self.assertEqual([e["tags"] for e in store.list_entries()], [[], ["鸣牌"], []])
+        self.assertEqual(before, {e["id"]: store.load_entry_bytes(e["id"])[1] for e in store.list_entries()})
+
+    def test_manage_tag_limits_noops_and_interrupted_write(self):
+        row = store.save_dojo_snapshot({"model": MODEL_TAG}, "play")
+        store.update_meta(row["id"], tags=list("abcdefgh"))
+        before = self.index.read_bytes()
+        with patch.object(store.os, "replace", side_effect=OSError("busy")):
+            self.assertEqual(store.manage_tag(" ## ", "x"), dict(updated=0, old_tag="", new_tag=None))
+            self.assertEqual(store.manage_tag("a", "#a")["updated"], 0)
+            self.assertEqual(store.manage_tag("missing")["updated"], 0)
+            with self.assertRaises(OSError):
+                store.manage_tag("a", "b")
+        self.assertEqual(self.index.read_bytes(), before)
+        self.assertEqual(store.manage_tag("a", "长" * 8)["new_tag"], "长" * 5)
+        self.assertEqual(store.manage_tag("长" * 6)["updated"], 0)
+        self.assertEqual(store.list_entries()[0]["tags"], ["长" * 5, "b"])
+        self.assertEqual(store.manage_tag("b", " # ")["new_tag"], None)
+        self.assertEqual(len(store.list_entries()[0]["tags"]), 1)
+
+    def test_metadata_survives_rearchive_and_review(self):
+        row = store.archive_majsoul(RAW, review())
+        store.update_meta(row["id"], True, ["押引"])
+        old = store.archive_majsoul(RAW, dict(review(), model_tag="old"))
+        self.assertEqual(row["id"], old["id"])
+        visible, = store.list_entries()
+        refreshed = store.refresh_review(row["id"], RAW, review())
+        for item in (old, visible, refreshed, store.list_entries()[0]):
+            self.assertEqual((item["starred"], item["tags"]), (True, ["押引"]))
+
+    def test_bundle_metadata_round_trip_and_legacy_defaults(self):
+        def archive(raw, source, pov_override):
+            return None, store.archive_majsoul(raw, review(pov=pov_override), source=source)
+
+        rows = [store.archive_majsoul(RAW, review()),
+                store.save_dojo_snapshot({"model": MODEL_TAG}, "play")]
+        for row in rows:
+            store.update_meta(row["id"], True, ["立直"])
+        bundle = store.export_bundle()
+        for row in rows:
+            store.delete_entry(row["id"])
+        store.import_bundle(json.loads(json.dumps(bundle)), archive)
+        self.assertEqual(store.export_bundle(), bundle)
+        for item in bundle["entries"]:
+            del item["starred"], item["tags"]
+        snapshot, game = store.import_bundle(bundle, archive)
+        self.assertEqual((snapshot["starred"], snapshot["tags"]), (False, []))
+        self.assertEqual((game["starred"], game["tags"]), (True, ["立直"]))
+
+    def test_xml_bundle_subset_and_metadata(self):
+        raw = b"<mjloggm/>"
+        game = store.archive_majsoul(raw, review())
+        store.update_meta(game["id"], True, ["天凤"])
+        store.save_dojo_snapshot({"model": MODEL_TAG}, "puzzle")
+        bundle = store.export_bundle([game["id"]])
+        store.delete_entry(game["id"])
+
+        def archive(data, source, pov_override):
+            self.assertEqual((data, source, pov_override), (raw, "tenhou", 2))
+            return None, store.archive_majsoul(data, review(), source=source)
+
+        imported, = store.import_bundle(bundle, archive)
+        self.assertEqual((imported["starred"], imported["tags"]), (True, ["天凤"]))
+        self.assertEqual(store.load_entry_bytes(imported["id"])[1], raw)
+
     def test_new_sources_and_bad_moves_round_trip(self):
         entry = store.archive_majsoul(RAW, review())
         self.assertEqual(entry["model_tag"], MODEL_TAG)
@@ -139,6 +236,9 @@ class ArchiveSourceTests(unittest.TestCase):
         entry = store.archive_majsoul(RAW, review())
         before = self.index.read_bytes()
         with patch.object(store.os, "replace", side_effect=OSError("busy")):
+            with self.assertRaises(OSError):
+                store.update_meta(entry["id"], True, ["押引"])
+            self.assertEqual(self.index.read_bytes(), before)
             with self.assertRaises(OSError):
                 store.refresh_review(entry["id"], RAW, review(40))
         self.assertEqual(self.index.read_bytes(), before)

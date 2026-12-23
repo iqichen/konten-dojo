@@ -37,6 +37,8 @@ from backend.api.schemas import (
     MajsoulImportJobReq,
     MajsoulLoadTurnReq,
     SavePaipuReq,
+    PaipuMetaReq,
+    PaipuTagManageRequest,
     OpenSavedMajsoulReq,
     ImportPaipuUrlReq,
     JobReq, SelectActionReq,
@@ -381,18 +383,7 @@ def api_paipu_list(category: str = "all"):
 @app.post("/api/paipu/save")
 def api_paipu_save(req: SavePaipuReq):
     try:
-        if req.category == "majsoul":
-            if req.payload.get("format") == "tenhou-xml":
-                raw = base64.b64decode(req.payload["content_b64"], validate=True)
-            else:
-                raw = json.dumps(req.payload, ensure_ascii=False).encode("utf-8")
-            _, entry = _review_and_archive_paipu(
-                raw, source=req.source or "majsoul", pov_override=req.pov_seat,
-            )
-            if entry is None:
-                raise ValueError("牌谱归档失败")
-        else:
-            entry = paipu_store.save_dojo_snapshot(req.payload, req.category)
+        entry = paipu_store.import_entry(vars(req), _review_and_archive_paipu)
         return {"ok": True, "entry": entry}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -401,16 +392,25 @@ def api_paipu_save(req: SavePaipuReq):
 @app.get("/api/paipu/file/{entry_id}")
 def api_paipu_file(entry_id: str):
     try:
-        meta, raw = paipu_store.load_entry_bytes(entry_id)
-        if raw.lstrip().startswith(b"<"):
-            payload = {"format": "tenhou-xml", "content_b64": base64.b64encode(raw).decode("ascii")}
-        else:
-            payload = json.loads(raw)
+        meta, payload = paipu_store.load_entry_payload(entry_id)
         return {"meta": meta, "payload": payload}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/paipu/tags/manage")
+def api_paipu_manage_tag(req: PaipuTagManageRequest):
+    return paipu_store.manage_tag(req.old_tag, req.new_tag)
+
+
+@app.patch("/api/paipu/{entry_id}/meta")
+def api_paipu_meta(entry_id: str, req: PaipuMetaReq):
+    entry = paipu_store.update_meta(entry_id, req.starred, req.tags)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="未找到该牌谱记录")
+    return {"ok": True, "entry": entry}
 
 
 @app.delete("/api/paipu/{entry_id}")

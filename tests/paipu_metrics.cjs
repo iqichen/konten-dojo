@@ -80,7 +80,8 @@ assert.deepEqual(list.innerHTML.match(/<small class="play-\w+">/g),
 assert.match(list.innerHTML, /pl-bads-box[^]*?操作 <span class="play-poor">64.*运气 <span class="luck-poor">54 小背/);
 assert.match(list.innerHTML, /pl-row-main[^]*?pl-row-sub[^]*?<\/div>\s*<\/div>\s*<div class="pl-bads-box"/);
 assert.equal(list.innerHTML.match(/pl-row-card/g).length, 4);
-assert.equal(list.innerHTML.match(/pl-row-sub/g).length, 1);
+assert.equal(list.innerHTML.match(/pl-row-sub/g).length, 3);
+assert.equal(list.innerHTML.match(/class="pl-snapshot-tags"/g).length, 2);
 for (const kind of ["play", "puzzle"]) assert(list.innerHTML.includes(`pl-row-card" data-kind="${kind}"`));
 context.togglePaipuSelection({target:{closest:() => true}}, "match");
 context.renderPaipuLibrary();
@@ -93,7 +94,9 @@ for (const rank of [1, 2, 3, 4]) {
   assert.match(list.innerHTML, /pl-row-sub[^]*?操作 <span class="play-poor">64/);
 }
 context.setPaipuLibFilter("puzzle");
-assert.doesNotMatch(list.innerHTML, /pl-averages|pl-row-sub/);
+assert.doesNotMatch(list.innerHTML, /pl-averages/);
+assert.equal(list.innerHTML.match(/pl-row-sub/g).length, 1);
+assert.match(list.innerHTML, /class="pl-snapshot-subtitle"><\/span>\s*<div class="pl-snapshot-tags">[^]*?>\+标签<\/button>/);
 
 const ranked = [{action_idx:1, label:"A"}, {action_idx:2, label:"B"}];
 const target = {live:true, puzzle_id:"live:test", ranked, summary_label:"第6巡"};

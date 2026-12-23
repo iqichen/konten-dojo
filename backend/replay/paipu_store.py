@@ -6,6 +6,7 @@ JSON index so the right-sidebar Paipu Library opens in 0ms even with dozens of M
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -14,7 +15,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from backend import ROOT
 from backend.ai.satori_identity import MODEL_TAG
@@ -170,6 +171,59 @@ def _compact_seats(seats: list) -> List[dict]:
     return compact_seats
 
 
+def _clean_tag(value):
+    return re.sub(r"^[#\s]+", "", value.strip()) if isinstance(value, str) else ""
+
+
+def _normalize_tags(raw):
+    tags = []
+    for value in raw if isinstance(raw, list) else ():
+        tag = _clean_tag(value)[:5].rstrip()
+        if tag and tag not in tags:
+            tags.append(tag)
+            if len(tags) == 2:
+                break
+    return tags
+
+
+def _metadata(entry):
+    return dict(starred=entry.get("starred") is True, tags=_normalize_tags(entry.get("tags")))
+
+
+def manage_tag(old_tag: str, new_tag: Optional[str] = None) -> dict:
+    """Rename, merge or remove a tag without touching replay files."""
+    old = _clean_tag(old_tag)
+    new = (_clean_tag(new_tag)[:5].rstrip() or None) if old else None
+    result = {"updated": 0, "old_tag": old, "new_tag": new}
+    if not old or old == new:
+        return result
+    with _lock:
+        entries = _load_index_unlocked()
+        for entry in entries:
+            tags = _normalize_tags(entry.get("tags"))
+            if old in tags:
+                entry["tags"] = _normalize_tags([new if tag == old else tag for tag in tags])
+                result["updated"] += 1
+        if result["updated"]:
+            _save_index_unlocked(entries)
+    return result
+
+
+def update_meta(entry_id, starred=None, tags=None) -> dict | None:
+    with _lock:
+        entries = _load_index_unlocked()
+        entry = next((e for e in entries if e["id"] == entry_id), None)
+        if entry is None:
+            return None
+        if starred is not None:
+            entry["starred"] = bool(starred)
+        if tags is not None:
+            entry["tags"] = _normalize_tags(tags)
+        if starred is not None or tags is not None:
+            _save_index_unlocked(entries)
+        return _visible_entry(entry)
+
+
 def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "", source: str = "majsoul") -> dict:
     """Auto-archive a reviewed Majsoul or Tenhou replay into `data/replays/majsoul/` (deduplicated by uuid)."""
     _ensure_dirs()
@@ -205,17 +259,20 @@ def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "", s
     with _lock:
         entries = _load_index_unlocked()
         old_files = []
+        previous = {}
         if ms_uuid:
             for old in list(entries):
                 if old.get("category") == "majsoul" and old.get("ms_uuid") == ms_uuid:
                     old_files.append(REPLAYS_DIR / old["rel_path"])
                     entry_id = old["id"]
+                    previous = old
                     entries.remove(old)
 
         new_file = REPLAYS_DIR / rel_path
         entry = {
             "id": entry_id,
             "category": "majsoul",
+            **_metadata(previous),
             "model_tag": review_res.get("model_tag"),
             "source": src,
             "ms_uuid": ms_uuid,
@@ -275,7 +332,7 @@ def refresh_review(entry_id: str, raw_bytes: bytes, review_res: dict) -> dict:
             prior = saved.setdefault(i, seat)
             for key in (*_POV_FIELDS, "overall_play", "luck_version", "luck_summary", "bad_count", "bads"):
                 prior[key] = seat[key]
-        entry.update(model_tag=MODEL_TAG, overall_play=pov["overall_play"],
+        entry.update(**_metadata(entry), model_tag=MODEL_TAG, overall_play=pov["overall_play"],
                      bad_count=pov["bad_count"], seats=list(saved.values()),
                      **{key: pov[key] for key in _POV_FIELDS})
         _save_index_unlocked(entries)
@@ -312,6 +369,8 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
         entry = {
             "id": entry_id,
             "category": cat,
+            "starred": False,
+            "tags": [],
             "model_tag": payload.get("model"),
             "filename": fname,
             "rel_path": rel_path,
@@ -327,16 +386,16 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
 
 def _visible_entry(entry: dict) -> dict:
     """Older summaries can include scores in filenames as well as in seat data."""
+    entry = dict(entry, **_metadata(entry))
     if entry.get("model_tag") == MODEL_TAG:
         if entry.get("category") == "majsoul":
-            entry = dict(entry)
             pov = next((s for s in entry.get("seats") or [] if s["seat"] == entry.get("pov_seat")), {})
             entry.setdefault("match_rate", None)
             for key in ("overall_luck", "overall_luck_tag"):
                 if entry.get(key) is None:
                     entry[key] = pov.get(key)
         return entry
-    fields = ("id", "category", "source", "created_at", "time_str", "title",
+    fields = ("id", "starred", "tags", "ms_uuid", "category", "source", "created_at", "time_str", "title",
               "room", "pov_seat", "pov_name", "rank", "score")
     return {key: entry[key] for key in fields if key in entry}
 
@@ -363,6 +422,55 @@ def load_entry_bytes(entry_id: str) -> Tuple[dict, bytes]:
         if not fpath.is_file():
             raise FileNotFoundError("本地牌谱文件已被移除")
         return meta, fpath.read_bytes()
+
+
+def load_entry_payload(entry_id):
+    meta, raw = load_entry_bytes(entry_id)
+    payload = (dict(format="tenhou-xml", content_b64=base64.b64encode(raw).decode("ascii"))
+               if raw.lstrip().startswith(b"<") else json.loads(raw))
+    return meta, payload
+
+
+def export_bundle(entry_ids=None):
+    ids = [e["id"] for e in list_entries()] if entry_ids is None else entry_ids
+    entries = []
+    for entry_id in ids:
+        meta, payload = load_entry_payload(entry_id)
+        item = {k: meta[k] for k in ("category", "source", "pov_seat") if k in meta}
+        entries.append(dict(item, payload=payload, **_metadata(meta)))
+    return dict(format="konten-dojo-paipu-bundle", version=1, entries=entries)
+
+
+def import_entry(item, review_and_archive=None):
+    """Inject the normal review pipeline for games. Snapshots need no model."""
+    category, payload = item["category"], item["payload"]
+    if category == "majsoul":
+        raw = (base64.b64decode(payload["content_b64"], validate=True)
+               if payload.get("format") == "tenhou-xml"
+               else json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        if review_and_archive is None:
+            raise ValueError("完整牌谱需要复盘回调")
+        _, entry = review_and_archive(raw, source=item.get("source") or "majsoul",
+                                      pov_override=item.get("pov_seat"))
+        if entry is None:
+            raise ValueError("牌谱归档失败")
+    elif category in ("play", "puzzle"):
+        entry = save_dojo_snapshot(payload, category)
+    else:
+        raise ValueError("无效的牌谱分类")
+    starred, tags = item.get("starred"), item.get("tags")
+    if starred is not None or tags is not None:
+        entry = update_meta(entry["id"], starred, tags)
+        if entry is None:
+            raise ValueError("牌谱元数据更新失败")
+    return entry
+
+
+def import_bundle(bundle, review_and_archive=None):
+    # The index prepends each entry. Restore oldest first and return the original order.
+    saved = [import_entry(item, review_and_archive) for item in reversed(bundle["entries"])]
+    saved.reverse()
+    return saved
 
 
 def delete_entry(entry_id: str) -> bool:

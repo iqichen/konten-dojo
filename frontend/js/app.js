@@ -485,15 +485,15 @@ async function takeOverPuzzleInPlay() {
 async function importPaipuBundle(entries) {
   let saved = 0;
   // The store prepends new records. Restore oldest first.
-  for (const entry of [...entries].reverse()) {
+  for (let i = entries.length - 1; i >= 0; i--) {
     try {
-      const { category, payload, source, pov_seat } = entry;
+      const { category, payload, source, pov_seat, starred, tags } = entries[i];
       if (!["puzzle", "play", "majsoul"].includes(category) || !payload ||
           typeof payload !== "object" || Array.isArray(payload)) throw new Error("无效的牌谱条目");
       const res = await fetch("/api/paipu/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ category, payload, source, pov_seat }),
+        body: JSON.stringify({ category, payload, source, pov_seat, starred, tags }),
       });
       if (!res.ok) throw new Error(await res.text());
       saved++;
@@ -672,6 +672,7 @@ window.addEventListener("drop", async (e) => {
 
 
 document.addEventListener("keydown", (e) => {
+  if (libraryOpen) return;
   if (openPicker && e.key === "Escape") {
     openPicker.button.focus();
     closePicker();

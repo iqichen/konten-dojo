@@ -303,6 +303,49 @@
     outline: none;
   }
   .pl-url-input::placeholder { color: #88aa9e; }
+  #subPaipu { position:relative; gap:4px; }
+  #plViewBtn { max-width:28%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pl-search { flex:1; min-width:0; position:relative; }
+  #plUrlInput { width:100%; min-width:0; padding-right:21px; }
+  #plClear, .pl-item .pl-star { background:none; border:none; color:#91afa4; font-size:16px; padding:0 2px; }
+  #plClear { position:absolute; right:3px; top:50%; transform:translateY(-50%); }
+  .pl-item .pl-star[aria-pressed=true] { color:#f5c26b; }
+  .pl-popup {
+    position:absolute; top:calc(100% + 5px); z-index:110; max-height:55vh; overflow:auto;
+    padding:6px; background:#0c221b; color:#88aa9e; font-size:11px; border:1px solid #315649;
+    border-radius:9px; box-shadow:0 10px 26px #0008; overscroll-behavior:contain;
+  }
+  #plViews { left:0; width:min(264px,100%); box-sizing:border-box; }
+  #plSortPop { right:0; left:0; }
+  .pl-popup button { background:none; border:0; border-radius:5px; color:#c7dfd5; font-size:12px; padding:5px 7px; }
+  #plViews button { display:flex; width:100%; justify-content:space-between; gap:6px; overflow-wrap:anywhere; }
+  #plViews small { color:#8cb6a6; }
+  #plViews hr { border:0; border-top:1px solid #294d40; margin:4px; }
+  #plViews .pl-tag-line { display:flex; align-items:center; gap:2px; padding:2px 0; }
+  #plViews .pl-tag-line > span { flex:1; min-width:0; padding:2px 7px; overflow-wrap:anywhere; }
+  #plViews .pl-tag-line span small { display:block; margin-top:3px; }
+  #plViews .pl-tag-line button:not([data-key]) { flex:none; width:auto; padding:4px 5px; font-size:11px; color:#9dc9b7; }
+  #plViews .pl-tag-line button[data-key] { flex:1; min-width:0; text-align:left; }
+  #plViews .pl-tag-line button:disabled { opacity:.55; }
+  #plViews .pl-tag-line .pl-tag-mgr-btn { background:#18382e; }
+  #plSortPop div { display:flex; flex-wrap:wrap; align-items:center; padding:3px 0; border-bottom:1px solid #294d40; }
+  #plSortPop b { padding:0 5px; }
+  .pl-popup button:hover, .pl-item .pl-chip:hover { background:#244438; color:#effff9; }
+  #plSortBtn[aria-pressed=true], .pl-popup button[aria-pressed=true] { color:#7ae5b8; background:#19513c; }
+  .pl-editor { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding:6px 8px 9px; background:#0b211a; border-radius:6px; }
+  .pl-editor > div { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+  .pl-editor > div:first-child .pl-mini-btn { margin-left:auto; }
+  .pl-editor input, #plRenameInput {
+    flex:1; min-width:0; border:1px solid #315649; border-radius:5px; background:#081e17;
+    color:#def5eb; padding:5px 7px; font-size:11px;
+  }
+  .pl-editor input:focus, #plRenameInput:focus { outline:1px solid #559a80; }
+  .pl-item .pl-chip { border:none; border-radius:8px; background:#193c30; color:#92d5b8; font-size:10px; padding:2px 5px; white-space:nowrap; }
+  .pl-editor .pl-chip { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+  .pl-row-card .pl-chip { flex:none; margin-left:3px; vertical-align:middle; }
+  .pl-row-card .pl-editor-toggle { color:#9cbeb0; background:transparent; border:1px dashed #365b4d; }
+  .pl-row-card .pl-editor-toggle[aria-expanded=true] { background:#164133; color:#89ddba; }
+  .pl-row-sub .pl-chip:first-of-type { margin-left:auto; }
   .pl-url-input:focus { border-color: rgba(110,231,183,.55); }
   .pl-url-btn {
     border-radius: 5px;
@@ -340,7 +383,7 @@
   .pl-list .luck-good { color: #7dd3fc; }
   .pl-list .luck-mid { color: #8aa99d; }
   .pl-list .luck-poor { color: #c4b5fd; }
-  .pl-item-btns { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+  .pl-item-btns { display: flex; justify-content: flex-end; align-items: center; gap: 3px; }
   .pl-bads-box {
     margin: 0 -8px;
     padding: 0 8px 5px;
@@ -408,10 +451,16 @@
   .pl-track { height: 2px; background: rgba(154, 206, 184, 0.14); }
   .pl-track i { display: block; height: 100%; background: currentColor; }
   .pl-metrics { display: flex; align-items: center; flex-wrap: wrap; padding: 7px 2px; }
-  .pl-row-sub { flex-wrap: nowrap; padding: 0 0 6px 10px; margin-top: -3px; }
+  .pl-row-sub { padding: 0 0 6px 10px; margin-top: -3px; row-gap:3px; }
   .pl-metrics > span { white-space: nowrap; }
   .pl-metrics > span + span::before { content: "·"; margin-inline: 5px; color: #658d80; }
   .pl-metrics > div { flex-basis: 100%; overflow-wrap: anywhere; }
+  .pl-row-card[data-kind] .pl-row-sub { column-gap:6px; }
+  .pl-row-sub .pl-snapshot-subtitle { color:#88aa9e; white-space:normal; overflow-wrap:anywhere; }
+  .pl-row-sub .pl-snapshot-tags {
+    display:flex; flex:0 1 auto; flex-wrap:wrap; justify-content:flex-end;
+    min-width:0; margin-left:auto; row-gap:3px;
+  }
   .pl-metrics .pl-mini-btn { margin-left: auto; padding: 0; white-space: nowrap; }
   .pl-metrics > span > span { font-weight: 600; }
   @container (max-width: 340px) {
@@ -851,14 +900,13 @@
   .pl-score { text-align: right; }
   .pl-row-info {
     grid-column: span 2;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .pl-row-date { color: #7ea89a; font-size: 11px; }
   .pl-list { container-type: inline-size; }
   @container (max-width: 340px) {
     .pl-ledger-head, .pl-row-main { grid-template-columns: 39px 30px 26px 52px 1fr; }
-    .pl-item-btns { gap: 4px; flex-wrap: nowrap; }
   }
   .pl-row-card[data-selected="true"] { background: rgba(53, 196, 139, 0.11); }
   .pl-row-card[data-selected="true"]::before { background: #35c48b; width: 3px; }
@@ -971,10 +1019,11 @@
     border-radius: 999px;
     background: currentColor;
   }
-  #fabPaipu { container-type: inline-size; flex-wrap: nowrap; justify-content: flex-start; gap: 6px; }
+  #fabPaipu { container-type: inline-size; flex-wrap: wrap; justify-content: flex-start; gap: 4px; }
   #plExportBtn { margin-left: auto; }
   @container (max-width: 365px) {
-    .pl-fab-summary { display: none; }
+    #fabPaipu button { font-size:11px; padding-inline:4px; }
+    #fabPaipu .pl-fab-summary { font-size:11px; margin:0; }
   }
   .pl-fab-summary {
     white-space: nowrap;
