@@ -50,7 +50,7 @@ class LessonQuality(unittest.TestCase):
             self.assertIs(screen_topic("efficiency", {}, a, [a,b], 1)[1], rules)
 
     def test_pt_grades_override_display(self):
-        for loss, label in ((.02, "ok"), (.020001, "mid"), (.089999, "mid"), (.09, "bad")):
+        for loss, label in ((.014, "ok"), (.014001, "mid"), (.069999, "mid"), (.070, "bad")):
             self.assertEqual(grade_q(0, -2, -loss)[1], label)
         self.assertEqual(grade_q(0, -.25)[1], "ok")
         self.assertEqual(grade_q(0, -1.25)[1], "bad")
@@ -197,7 +197,7 @@ class LessonQuality(unittest.TestCase):
         self.assertTrue(is_counter_intuitive({}, rows, rules))
         self.assertFalse(is_counter_intuitive({}, [dict(r, p_deal_in_now=.01) for r in rows], rules))
         rules["4m"]["ukeire"] = 18
-        rows[3]["relative_pt"] = -.09
+        rows[3]["relative_pt"] = -.070
         self.assertFalse(is_counter_intuitive({}, rows, rules))
 
     def test_throne_placement_relaxed_fine_rank_contrast(self):

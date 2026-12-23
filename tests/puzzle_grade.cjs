@@ -115,7 +115,7 @@ test("recent grades migrate and persist only the last ten answers", () => {
   let stored = JSON.stringify({model_tag,total: 1, correct: 0, history: [{model_tag,modeN: 4, qLoss: 0.2,grade:"mid"}]});
   const localStorage = {getItem: () => stored, setItem: (_, value) => { stored = value; }};
   const near = cut("2s", -0.1);
-  const options = [best, near, other, cut("W", -1.7)];
+  const options = [best, near, cut("5m", -1.2), cut("W", -1.7)];
   const lesson = {model_tag,ranked: options, options, stage: "defense", board: pressure()};
   const session = loadUi({localStorage, lesson}, "puzzle.js");
   vm.runInContext("pzData = lesson; renderPuzzleStats = () => {};", session);
@@ -153,7 +153,7 @@ test("missing scores and incomplete public records cannot earn a defensive tag",
 });
 
 test("C uses native policy loss before Q rounding, archives retain legacy boundaries", () => {
-  for (const [pt, grade] of [[0,"ok"],[-.02,"ok"],[-.020001,"mid"],[-.089999,"mid"],[-.09,"bad"]]) {
+  for (const [pt, grade] of [[0,"ok"],[-.014,"ok"],[-.014001,"mid"],[-.069999,"mid"],[-.070,"bad"]]) {
     assert.equal(ui.gradeQ(0,-2,pt).grade,grade);
     assert.equal(choice({}, {...other,relative_pt:pt}).grade,grade);
   }
@@ -162,7 +162,7 @@ test("C uses native policy loss before Q rounding, archives retain legacy bounda
 });
 
 test("3.0 restores native pt thresholds from Q only when pt is absent", () => {
-  for (const [loss, expected] of [[.31,"ok"], [.4,"mid"], [1.3,"mid"], [1.61,"bad"]]) {
+  for (const [loss, expected] of [[.248,"ok"], [.25,"mid"], [1.243,"mid"], [1.244,"bad"]]) {
     const move = cut("5m", -loss);
     const target = {ranked:[best,move], model_tag:"satori-3.0"};
     assert.equal(assess(target,move).grade,expected);

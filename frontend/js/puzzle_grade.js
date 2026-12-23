@@ -18,7 +18,7 @@ function gradeQ(bestQ, chosenQ, relativePt, modelTag) {
   if (relativePt != null) {
     if (!Number.isFinite(relativePt)) return {grade:"", q_loss:null};
     const loss = Math.max(0, -relativePt);
-    return {grade:loss <= .020 ? "ok" : loss >= .090 ? "bad" : "mid", q_loss:loss * PT_TO_DELTA_Q};
+    return {grade:loss <= .014 ? "ok" : loss >= .070 ? "bad" : "mid", q_loss:loss * PT_TO_DELTA_Q};
   }
   if (!Number.isFinite(bestQ) || !Number.isFinite(chosenQ)) return {grade:"", q_loss:null};
   if (modelTag && !["satori-2.0", "Satori 2.0"].includes(modelTag)) return {grade:"", q_loss:null};

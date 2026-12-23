@@ -21,7 +21,7 @@ function fixture(name) {
   data.satori_options.forEach((o,i) => {
     o.q = [3,2.65,.69,.5][i];
     o.q_diff = o.q - 3;
-    o.is_best = 3 - o.q <= .020 * 17.76328491467708;
+    o.is_best = 3 - o.q <= .014 * 17.76328491467708;
     delete o.components;
     o.action_id = o.action_idx * 20;
     o.radar_v = 3;
@@ -363,25 +363,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.7.0 and userscript 4.2 share the Satori model", () => {
+test("dojo 4.8.0 and userscript 4.2 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.7.0 · " + MODEL));
-  assert.match(page, /id="brandVer"[^>]*>v4\.7\.0<\/span>/);
+  assert.ok(page.includes("魂天道场 v4.8.0 · " + MODEL));
+  assert.match(page, /id="brandVer"[^>]*>v4\.8\.0<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 4\.7\.0，/);
+    assert.match(plugin, /@description.*魂天道场 4\.8\.0，/);
     assert.match(plugin, /@version\s+4\.2\s*$/m);
     assert.ok(plugin.includes("const VERSION = '4.2'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.7.0"));
+  assert.ok(assets.includes("js/table.js?v=4.8.0"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.7.0", file);
+    assert.equal(query, "v=4.8.0", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -428,7 +428,7 @@ test("native IDs, Q and six axes survive export",async () => {
     for (const [i,o] of data.satori_options.entries()) {
       const saved = payload.satori_options[i];
       assert.equal(saved.q,o.q);
-      assert.equal(saved.is_best, data.satori_options[0].q - o.q <= .020 * 17.76328491467708);
+      assert.equal(saved.is_best, data.satori_options[0].q - o.q <= .014 * 17.76328491467708);
       assert.equal(saved.action_idx,o.action_idx);
       assert.equal(saved.action_id,o.action_id);
       assert.equal(saved.radar_v,3);
@@ -1702,7 +1702,7 @@ test("current saved simulation and Q-only native grades survive a round trip", a
   data.analysis = {model_tag:MODEL,data:{560:{win_rate:21}}};
   await ui.applyImportedJson(data,"puzzle");
   const target = run("pzData");
-  assert.equal(ui.puzzleGrade(target.ranked[1]),"ok");
+  assert.equal(ui.puzzleGrade(target.ranked[1]),"mid");
   const html = ui.puzzleDiffCard(target,target.ranked[0],[]);
   assert.match(html,/500盘精算[^]*30\.0%[^]*21\.0%/);
   assert.doesNotMatch(html,/id="pzDeepBtn"/);

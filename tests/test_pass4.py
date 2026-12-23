@@ -69,11 +69,11 @@ class ScoringTests(TestCase):
                 rows[0]["relative_pt"], rows[1]["relative_pt"] = 0., gap
             return review._score_decision(dict(events=events, idx=1), 0, 0, 4, dict(actions=rows))
 
-        self.assertIsNone(score(.020001))
+        self.assertIsNone(score(.014001))
         self.assertEqual(score(.2, decline=True)["actual_idx"], 45)
         for trigger in ("ankan", "kakan"):
             self.assertEqual(score(.2, trigger)["actual_idx"], 43)
-        for gap in (.020, .001, 0., -.1):
+        for gap in (.014, .001, 0., -.1):
             self.assertEqual(score(gap)["actual_idx"], 43)
 
     def test_only_ambiguous_step_skipped_in_four_seat_batch(self):

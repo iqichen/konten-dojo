@@ -83,7 +83,7 @@ async function run(browser) {
     for (const [i, item] of ranked.entries()) {
       const row = options.nth(i);
       const loss = Math.max(0, ranked[0].q - item.q);
-      const grade = loss <= .020 * 17.76328491467708 ? "ok" : loss >= .090 * 17.76328491467708 ? "bad" : "mid";
+      const grade = loss <= .014 * 17.76328491467708 ? "ok" : loss >= .070 * 17.76328491467708 ? "bad" : "mid";
       const classes = await row.evaluate(el => Array.from(el.classList));
       assert(classes.includes(grade), item.letter + " has the wrong grade style");
       assert.equal(classes.includes("mine"), item.letter === letter);
