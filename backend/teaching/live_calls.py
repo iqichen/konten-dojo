@@ -179,6 +179,22 @@ def _action_line(view, kind, pai, group, before, branch, seen):
     return f"{action}{speed}，做断幺九还得去掉手里的幺九牌。"
 
 
+def puzzle_call_options(first, other, evidence):
+    """Only attach native metrics when both rows identify the displayed actions in order."""
+    keys = ("mjai_type", "pai", "consumed", "action_id")
+    pair = [{k: row[k] for k in keys if k in row} for row in (first, other)]
+    ids = [row.get("action_id") for row in pair]
+    if (not evidence or len(evidence) != 2 or ids[0] == ids[1]
+            or not all(type(i) is int and 0 <= i <= 681 for i in ids)):
+        return pair
+    for row, data in zip(pair, evidence):
+        if (data.get("radar_v") != 3 or type(data.get("action_id")) is not int
+                or any(data.get(k, row.get(k)) != row.get(k) for k in keys)):
+            return pair
+    metrics = ("attack", "ledger_vs_best", "relative_pt", "p_deal_in_now", "conditional_loss", "opponents")
+    return [dict(row, **{k: data[k] for k in metrics if k in data}) for row, data in zip(pair, evidence)]
+
+
 def call_feedback(view, first, other, pick) -> tuple[str, str, str, dict | None] | None:
     """Respond to the actual pick while preserving the order of the diagram."""
     try:
@@ -188,8 +204,9 @@ def call_feedback(view, first, other, pick) -> tuple[str, str, str, dict | None]
         lesson, choices, branches, before, threats = comparison
         diagram = lesson["diagram"]
         options = (first, other)
-        picked = choices.index(_option(pick))
-        if choices[picked][0] != "none" and pick["pai"] != options[picked]["pai"]:
+        # A manually selected comparison can exclude the player's original move.
+        picked = choices.index(_option(pick)) if pick is not None else None
+        if picked is not None and choices[picked][0] != "none" and pick["pai"] != options[picked]["pai"]:
             return None
         kinds = {k for k, _ in choices}
         if "none" in kinds:
@@ -201,8 +218,11 @@ def call_feedback(view, first, other, pick) -> tuple[str, str, str, dict | None]
                 main = "，".join(facts[k] for k in ("和率", "打点", "副露") if k in facts)
                 i = names.index("跳过")
                 after = branches[1-i].after if branches[1-i] else None
-                detail = ("开杠后还需补摸岭上牌" if after is None else
-                          f"跳过保持{distance(before)}，{names[1-i]}后最快可到{distance(after)}")
+                detail = "开杠后还需补摸岭上牌"
+                if after is not None:
+                    keep = f"跳过保持{distance(before)}"
+                    active = f"{names[1-i]}后最快可到{distance(after)}"
+                    detail = f"{active}，{keep}" if picked == 1-i else f"{keep}，{active}"
                 if threats:
                     detail += "，" + "、".join(_SEATS[s] for s in threats) + "已立直，鸣后还要考虑出牌风险"
                 # Keep the real tiles, without attaching a speculative yaku route.
@@ -211,6 +231,8 @@ def call_feedback(view, first, other, pick) -> tuple[str, str, str, dict | None]
                 main = main or next(iter(facts.values()), "")
                 lead = data["lead"] + "，" + (main or detail)
                 return "鸣牌取舍", lead + "。", detail + "。" if main else "", diagram
+        if picked is None:
+            return "鸣牌取舍", lesson["tip"]["lead"], lesson["tip"]["follow"], diagram
         if "daiminkan" in kinds:
             main = "大明杠能补摸岭上牌，也会多翻宝牌。"
             if threats:

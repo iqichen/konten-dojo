@@ -692,10 +692,19 @@ def decision_leverage_weight(q_all: Any, mask: Any, num_legal: int) -> float:
     return max(0.35, min(1.35, choice_factor * sharp_factor))
 
 
-def compute_play_score(q_loss_sum: float, weight_sum: float) -> int:
+def aggregate_play_score(round_totals, bonus=0):
+    loss = weight = 0.0
+    for q, w in round_totals:
+        loss += q
+        weight += w
+    base = compute_play_score(loss, weight)
+    return None if base is None else max(0, min(100, base + bonus))
+
+
+def compute_play_score(q_loss_sum: float, weight_sum: float) -> Optional[int]:
     """0..100 skill score from leverage-weighted Satori Q-loss."""
     if weight_sum <= 0.0:
-        return 80
+        return None
     # Mild smoothing (2.0 * 0.08) prevents 1 mistake in a 3-turn round from collapsing the round score
     avg_loss = (q_loss_sum + 0.16) / (weight_sum + 2.0)
     return int(round(max(0.0, min(100.0, 108.0 - avg_loss * 120.0))))

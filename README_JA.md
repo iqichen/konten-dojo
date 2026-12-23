@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="Konten Dojo" />
-  <h1>魂天道場 v4.9.0 (Konten Dojo)</h1>
+  <h1>魂天道場 v5.0.0 (Konten Dojo)</h1>
   <p>Satori 3.0 で何切るを解き、四人麻雀を打ち、雀魂や天鳳の牌譜を検討するローカルアプリ</p>
   <p>
     <a href="README.md">简体中文</a> · <strong>日本語</strong> ·

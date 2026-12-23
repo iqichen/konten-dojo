@@ -364,25 +364,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.9.0 and userscript 4.2 share the Satori model", () => {
+test("dojo 5.0.0 and userscript 4.2 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.9.0 · " + MODEL));
-  assert.match(page, /id="brandVer"[^>]*>v4\.9\.0<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.0.0 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.0\.0<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 4\.9\.0，/);
+    assert.match(plugin, /@description.*魂天道场 5\.0\.0，/);
     assert.match(plugin, /@version\s+4\.2\s*$/m);
     assert.ok(plugin.includes("const VERSION = '4.2'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.9.0"));
+  assert.ok(assets.includes("js/table.js?v=5.0.0"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.9.0", file);
+    assert.equal(query, "v=5.0.0", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -422,7 +422,7 @@ test("native IDs, Q and six axes survive export",async () => {
     await ui.applyImportedJson(data,"puzzle");
     const pz = run("pzData");
     const html = ui.puzzleScores(pz,pz.ranked,pz.ranked[1],pz.ranked[1],[]);
-    assert.match(html,/satori-3\.0 推荐度/);
+    assert.match(html,/Satori 3\.0 推荐度/);
     const payload = ui.buildCurrentExportPayload().payload;
     assert.equal(payload.model,MODEL);
     assert.equal(payload.schema,"konten-dojo-v3");
@@ -458,7 +458,7 @@ test("a safer discard keeps its bad grade and gets a separate label", async () =
   run("pzRevealed=true; pzBestPick=pzData.ranked[2].letter");
   ui.renderPuzzleAnswer();
   const answer = elements.pzAnswerPanel.innerHTML;
-  assert.match(answer,/pz-score-head[^]*?satori-3\.0 推荐度<\/b>\s*<span class="pz-topic">防守合理<\/span>/);
+  assert.match(answer,/pz-score-head[^]*?Satori 3\.0 推荐度<\/b>\s*<span class="pz-topic">防守合理<\/span>/);
   assert.match(answer,/pz-score-grade bad">恶手/);
   assert.doesNotMatch(answer,/pzDeepBtn|ΔQ|与首选一致/);
   run("pzBestPick=pzData.ranked[0].letter");
@@ -487,7 +487,7 @@ test("four leaders plus only an outside pick, radar defaults and local switching
       ["和","和牌概率｜首选 82 分 · 17.0%"],
       ["番","和牌均点与满贯潜力｜首选 73 分 · 5200点 · 满贯以上 23.0%"],
       ["防","即时放铳安全度｜首选 64 分 · 1.0%"],
-      ["避","避大铳与损失控制｜首选 55 分 · 0.000 pt"],
+      ["避","避大铳与损失控制｜首选 55 分 · 5100点"],
       ["形","有效牌种与听口｜首选 46 分 · 5种"],
     ]);
   for (const pick of [a,b,c,extra]) {
@@ -495,7 +495,7 @@ test("four leaders plus only an outside pick, radar defaults and local switching
     assert.equal(html.match(/pz-score-row/g).length,pick === extra ? 5 : 4);
     assert.equal(html.match(/<polygon /g).length,2);
     assert.deepEqual([...html.matchAll(/<text [^>]*><title>[^<]+<\/title>(.)<\/text>/g)].map(m=>m[1]), [..."速和番防避形"]);
-    assert.match(html,/下0.3%[^]*对0.3%[^]*上0.3%[^]*铳均损 5100点[^]*立直和[^]*默听和[^]*副露和/);
+    assert.match(html,/下0.3%[^]*对0.3%[^]*上0.3%[^]*放铳均损 5100点[^]*立直和[^]*默听和[^]*副露和/);
     assert.equal(html.match(/<circle /g).length,12);
     assert.equal(html.match(/<path d="M[^"]+Z"/g).length,3);
     assert.match(html,/stroke-dasharray/);
@@ -592,10 +592,11 @@ test("quiet hands keep instant rates and routes without negligible losses or sea
   }
   const [a,b] = pz.ranked;
   const html = ui.puzzleDiffCard(pz,a,[],null);
-  assert.doesNotMatch(html,/3717|分家危险度|pz-model-facts|AI 预估|80盘/);
+  assert.match(html,/避大铳与损失控制[^<]*3717点/);
+  assert.doesNotMatch(html.replace(/<title>[^<]*<\/title>/g,""),/3717|分家危险度|pz-model-facts|AI 预估|80盘/);
   assert.match(html,/即铳 ＜0\.1%/);
   assert.equal(html.match(/pz-public-metric/g).length,4);
-  assert.equal(html.match(/500盘/g).length,1);
+  assert.equal(html.match(/>模拟500盘</g).length,1);
   assert.match(html,/和牌路线分布/);
   b.p_deal_in_now = .04;
   b.conditional_loss = 6400;
@@ -603,7 +604,9 @@ test("quiet hands keep instant rates and routes without negligible losses or sea
   const mixed = ui.puzzleDiffCard(pz,a,[],null);
   assert.doesNotMatch(mixed, /<details\b|分家危险度与和牌路线/);
   assert.match(mixed,/上3\.9%[^]*6400/);
-  assert.doesNotMatch(mixed,/3717|下＜|对＜/);
+  assert.doesNotMatch(mixed.replace(/<title>[^<]*<\/title>/g,""),/3717|下＜|对＜/);
+  a.p_deal_in_now = 0;
+  assert.match(ui.puzzleRadar(pz,[a,b],b),/避大铳与损失控制[^<]*无即铳风险/);
 });
 
 test("saved simulation results are shown only for the selected comparison", async () => {
@@ -623,7 +626,7 @@ test("saved simulation results are shown only for the selected comparison", asyn
   assert.equal(instant.match(/pz-public-metric/g).length,4);
   assert.equal(instant.match(/pz-outcomes/g).length,2);
   assert.match(instant.replace(/<[^>]+>/g,""),/攻防净差[^]*-80点[^]*攻 -30 · 防 -50[^]*和牌率[^]*6300[^]*即铳率[^]*向听数[^]*立直·高立直·速默听副露·高副露·速/);
-  assert.equal(instant.match(/500盘/g).length,1);
+  assert.equal(instant.match(/>模拟500盘</g).length,1);
   assert.doesNotMatch(instant,/80盘|AI 预估/);
   delete b.relative_pt;
   pz.n_rollouts = 80;
@@ -639,20 +642,20 @@ test("saved simulation results are shown only for the selected comparison", asyn
   assert.match(paired,/首选[^]*你选[^]*切南[^]*80盘[^]*局均收支[^]*\+300[^]* vs [^]*-80[^]*31%[^]*21%[^]*9%[^]*13%/);
   assert.equal(paired.split("pz-validation")[1].match(/pz-public-metric/g).length,3);
   const liveOk = ui.publicEvidence({...pz,live:true},a);
-  assert.doesNotMatch(liveOk,/你选|次选|21%/);
+  assert.match(liveOk,/首选[^]*次选[^]*31%[^]*21%/);
   assert.equal(liveOk.split("pz-validation")[1].match(/pz-public-metric/g).length,3);
   const liveTied = ui.publicEvidence({...pz,live:true},{...b,relative_pt:-.002});
-  assert.doesNotMatch(liveTied,/你选|次选|21%/);
+  assert.match(liveTied,/首选[^]*你选[^]*31%[^]*21%/);
   const settled = ui.publicEvidence({...pz,live:true,summary_label:"本局末次决策 · 第6巡"},a);
   assert.match(settled,/首选[^]*次选[^]*31%[^]*21%/);
   assert.equal(settled.split("pz-validation")[1].match(/pz-public-metric/g).length,3);
   assert.doesNotMatch(paired,/<table/);
   Object.assign(pz,{analysis_status:"computing",analysis_completed:120});
-  assert.match(ui.publicEvidence(pz,b),/模拟中 \(120\/500\)…[^]*取消/);
+  assert.match(ui.publicEvidence(pz,b),/模拟中（120\/500）…[^]*取消模拟/);
   const page = readFileSync(join(__dirname,"../frontend/index.html"),"utf8");
   assert.doesNotMatch(page,/id="pzDeepBtn"/);
   assert.doesNotMatch(page,/ukeirePanel|hintPanel|play-secondary|card-toggle|pzVerdictPill|pzIntentHint|pzDefense/);
-  assert.equal(ui.rolloutStatus({analysis_status:"computing",analysis_completed:20}),"模拟中 (20/500)…");
+  assert.equal(ui.rolloutStatus({analysis_status:"computing",analysis_completed:20}),"模拟中（20/500）…");
   assert.match(paired,/pz-public-head[^]*80盘模拟[^]*id="pzDeepBtn"[^]*500盘/);
   for (const [id, expected] of Object.entries({
     fabPuzzle:["上一题","保存牌谱","转全局","查看暗牌","下一题 →"],
@@ -793,24 +796,55 @@ test("room links and saved filters migrate without locking topics to levels", ()
   assert.equal(request.searchParams.get("num_choices"),"0");
 });
 
-test("live review folds across turns without folding puzzle explanations", () => {
+test("live single moves preserve full-pool weights and folded lessons skip hidden work", () => {
+  const {ui,run} = session();
+  const [first, other] = copy(example.satori_options);
+  const target = {live:true,mode:"free",ranked:[first],board:{human_hand:[]},agreed:true};
+  first.rel_prob = 42.3;
+  assert.match(ui.puzzleDiffCard(target,first,[],{}),/<strong>42.3%<\/strong>/);
+  delete first.rel_prob;
+  assert.doesNotMatch(ui.puzzleDiffCard(target,first,[],{}),/<strong>100%<\/strong>/);
+  run("liveFolded=true;liveDetailFolded=true");
+  ui.puzzleRadar = ui.tileHtmlForBoard = () => assert.fail("hidden work");
+  target.ranked.push(other);
+  delete first.attack;
+  const html = ui.puzzleDiffCard(target,first,[],{explanation:{summary:"说明"}});
+  assert.match(html,/展开推荐选项[^]*live-detail-fold/);
+  assert.doesNotMatch(html,/pz-score-row|说明/);
+});
+
+test("live review folds options and details independently across turns without folding puzzle explanations", () => {
   const {ui,run} = session();
   const box = {replaceChildren(){this.innerHTML = ""}};
   ui.document.getElementById = id => id === "playCoach" ? box : {};
   ui.document.querySelector = () => null;
   const [other,pick] = example.satori_options;
-  const decision = {grade:"mid",pick,other,text:"选择",defensive_ok:true};
+  const decision = {puzzle_id:"live:fold",grade:"mid",pick,other,text:"选择",defensive_ok:true};
   ui.renderPlayCoach(decision);
   assert.match(box.innerHTML,/防守合理[^]*aria-expanded="true"[^]*▾/);
+  assert.match(box.innerHTML,/playDeepBtn[^]*live-detail-fold[^]*aria-expanded="true"[^]*▾/);
+  // Fold upper options only: lower details remain visible
   ui.toggleLiveCoach();
   ui.renderPlayCoach({...decision,turn:2});
-  assert.match(box.innerHTML,/satori-3\.0 推荐度[^]*aria-expanded="false"[^]*▸/);
-  assert.doesNotMatch(box.innerHTML,/防守合理|pz-score-row|AI解析|pz-radar|模拟/);
+  assert.match(box.innerHTML,/Satori 3\.0 推荐度[^]*aria-expanded="false"[^]*▸/);
+  assert.doesNotMatch(box.innerHTML,/防守合理|pz-score-row/);
+  assert.match(box.innerHTML,/AI解析|pz-public-box/);
+  // Fold lower details too: both collapsed, comparison header + 500盘 stay visible
+  ui.toggleLiveDetail();
+  ui.renderPlayCoach({...decision,turn:3});
+  assert.match(box.innerHTML,/live-detail-fold[^]*aria-expanded="false"[^]*▸/);
+  assert.doesNotMatch(box.innerHTML,/pz-score-row|AI解析|pz-radar|pz-public-box/);
+  assert.match(box.innerHTML,/playDeepBtn/);
+  // Puzzle explanations stay unaffected by live folds
   const puzzle = {...run("liveCard"),live:false};
   const html = ui.puzzleDiffCard(puzzle,pick,[],{});
   assert.match(html,/pz-score-row/);
   assert.doesNotMatch(html,/live-fold/);
+  // Expand both back
   ui.toggleLiveCoach();
+  assert.match(box.innerHTML,/pz-score-row/);
+  assert.doesNotMatch(box.innerHTML,/AI解析|pz-public-box/);
+  ui.toggleLiveDetail();
   assert.match(box.innerHTML,/▾[^]*pz-score-row[^]*AI解析/);
 });
 
@@ -842,7 +876,7 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   assert.equal(box.innerHTML.match(/pz-cut-risk/g).length,2);
   ui.triggerDeepRollout(true);
   assert.deepEqual(requests[0][1],{puzzle_id:"live:one",n:500,other_id:pick.action_id});
-  assert.match(box.innerHTML,/模拟中 \(0\/500\)…[^]*取消/);
+  assert.match(box.innerHTML,/模拟中（0\/500）…[^]*取消模拟/);
   ui.triggerDeepRollout(true);
   resolveStart(reply({job_id:"early"}));
   await flush();
@@ -854,10 +888,11 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   resolvePoll(reply({job_id:"late",status:"ready",data:{},n:500}));
   await flush();
   assert.deepEqual(requests.at(-1),["/api/puzzle_cancel_analysis",{job_id:"late"}]);
-  assert.match(box.innerHTML,/pz-score-head[^]*satori-3\.0 推荐度/);
-  assert.match(box.innerHTML,/攻防净差[^]*—[^]*和牌路线分布/);
-  assert.doesNotMatch(box.innerHTML,/pz-radar|playDeepBtn|牌效|ΔQ|与首选一致/);
-  assert.equal(box.innerHTML.match(/pz-score-row/g).length,1);
+  assert.match(box.innerHTML,/pz-score-head[^]*Satori 3\.0 推荐度/);
+  assert.match(box.innerHTML,/pz-radar[^]*攻防净差[^]*和牌路线分布/);
+  assert.match(box.innerHTML,/playDeepBtn/);
+  assert.doesNotMatch(box.innerHTML,/ΔQ|与首选一致/);
+  assert.equal(box.innerHTML.match(/pz-score-row/g).length,2);
   assert.equal(run("liveCard.analysis"),undefined);
   ui.renderPlayCoach({...bad,puzzle_id:"live:two",pick:{...pick,mjai_type:"reach"}});
   assert.match(box.innerHTML,/pz-radar/);
@@ -871,7 +906,7 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   resolvePoll(reply({job_id:"done",status:"ready",data,n:500}));
   await flush();
   assert.equal(box.innerHTML.split("pz-validation")[1].match(/pz-public-metric/g).length,3);
-  assert.match(box.innerHTML,/500盘精算[^]*局均收支[^]*30\.0%[^]*25\.0%[^]*8\.0%[^]*12\.0%/);
+  assert.match(box.innerHTML,/500盘模拟[^]*局均收支[^]*30\.0%[^]*25\.0%[^]*8\.0%[^]*12\.0%/);
   assert.doesNotMatch(box.innerHTML,/playDeepBtn|>500盘</);
 });
 
@@ -1003,6 +1038,20 @@ test("play exports use the current model and separate hints",async () => {
   assert.equal(ui.buildCurrentExportPayload(),null);
 });
 
+test("Paipu refresh ignores older responses even during JSON decoding", async () => {
+  const {ui,run} = session();
+  const older = Promise.withResolvers();
+  ui.renderPaipuLibrary = () => {};
+  ui.fetch = async () => ({ok:true,json:()=>older.promise});
+  const pending = ui.refreshPaipuLibrary();
+  await flush();
+  ui.fetch = async () => ok({entries:[{id:"new"}]});
+  await ui.refreshPaipuLibrary();
+  older.resolve({entries:[{id:"old"}]});
+  await pending;
+  assert.equal(run("paipuLibEntries[0].id"),"new");
+});
+
 test("Paipu ledger shows dated rows and a library summary, hiding headers for empty filters", () => {
   const {ui,run,list} = session();
   const summary = {};
@@ -1032,8 +1081,8 @@ test("older reviews show only final scores until a successful Satori 3.0 rescore
   run("paipuLibEntries=[row];renderPaipuLibrary()");
   assert.match(list.innerHTML,/class="pl-row-card"[^>]*data-rank="2"/);
   assert.match(list.innerHTML,/class="pl-rank">2位<\/b>\s*<span class="pl-score">30,900<\/span>/);
-  assert.match(list.innerHTML,/title="用 satori-3.0 重新复盘"[^>]*>\s*重评<\/button>/);
-  assert.match(list.innerHTML,/旧版模型记录 · 请点击『重评』使用 Satori 3.0 更新/);
+  assert.match(list.innerHTML,/title="用 Satori 3.0 重新复盘"[^>]*>\s*重评<\/button>/);
+  assert.match(list.innerHTML,/旧版模型记录 · 请点击「重评」使用 Satori 3.0 更新/);
   assert.doesNotMatch(list.innerHTML,/51分|错题\(77\)/);
   const entry = {...row,model_tag:MODEL,bad_count:0,overall_play:80};
   const calls = [];
@@ -1044,7 +1093,7 @@ test("older reviews show only final scores until a successful Satori 3.0 rescore
   await Promise.all([ui.reviewSavedPaipu(row.id),ui.reviewSavedPaipu(row.id)]);
   assert.deepEqual(calls,[["/api/paipu/review/replay1","POST"],["/api/paipu/list?category=all",undefined]]);
   assert.match(list.innerHTML,/80分/);
-  assert.doesNotMatch(list.innerHTML,/用 satori-3.0 重新复盘/);
+  assert.doesNotMatch(list.innerHTML,/用 Satori 3.0 重新复盘/);
 });
 
 function librarySession() {
@@ -1509,13 +1558,12 @@ for (const [choice, other] of [["A", 560], ["D", 560], ["tie", 560], ["free", 0]
       if (!opts) {
         const data = {140:{n_rollouts:n}};
         if (idx !== undefined) data[idx] = {n_rollouts:n};
-        return ok({status:"ready",job_id:"run"+n,n,data});
+        return ok({status:"ready",job_id:"run"+n,n,data,report:{comparison:{status:"close"}}});
       }
       const body = JSON.parse(opts.body);
       calls.push([path,body]);
       if (path.endsWith("cancel_analysis")) return ok(body);
-      if (path.endsWith("select_action")) idx = body.other_id;
-      else ({n,other_id:idx} = body);
+      ({n,other_id:idx} = body);
       return ok({job_id:"run"+n});
     };
     await ui.applyImportedJson(copy(example),"puzzle");
@@ -1537,6 +1585,7 @@ for (const [choice, other] of [["A", 560], ["D", 560], ["tie", 560], ["free", 0]
     assert.deepEqual(calls.filter(([url])=>url.endsWith("public_rollout")).at(-1)[1],
       copy({puzzle_id:"paired-eight",n:500,other_id:other}));
     assert.equal(run("pzData.n_rollouts"),500);
+    assert.equal(run("pzData.rollout_report.comparison.status"),"close");
     assert.deepEqual(Object.keys(run("pzData.analysis")).sort(),keys);
     ui.stopRollout();
     await flush();
@@ -1583,6 +1632,87 @@ test("export preserves public route, cost and paired evidence", async () => {
   for (const [k,v] of Object.entries(row)) assert.deepEqual(item.intent[k],v);
 });
 
+test("settlement never offers a persistent link for an unarchived review", () => {
+  const {ui,run,node,base} = playScene();
+  ui.frame = {...base,game_over:{match_uid:"finished",human_stats:{},standings:[]}};
+  for (const status of [{archive_ok:false,archived_id:"invalid"},{paipu_id:"cached"}]) {
+    ui.review = {...status,seats:[{seat:0,rank:1,bad_moves:1}]};
+    run('gState=frame; playFullReviewUid="finished"; playFullReviewData=review; render()');
+    assert.match(node("modalContent").innerHTML,/牌谱保存失败/);
+    assert.doesNotMatch(node("modalContent").innerHTML,/已保存|openPlayReview/);
+  }
+});
+
+test("mistake queue commits only successful requests and follows puzzle history", async () => {
+  const {ui,run} = playScene();
+  ui.requestAnimationFrame = () => {};
+  ui.console = {error(){}};
+  run("renderPuzzleStats=syncPuzzleRoom=_applyDockModeUi=setPuzzlePrefetch=prewarmNextMajsoulMistake=()=>{}");
+  const requests = [];
+  ui.fetch = (_,opts) => new Promise(resolve => {
+    const {job_id,item_index} = JSON.parse(opts.body);
+    requests.push((ok=true) => resolve({ok, text:async()=>"failed",
+      json:async()=>({model_tag:MODEL,majsoul_meta:{job_id,item_index}})}));
+  });
+  const start = job_id => ui.startMajsoulMistakeJob({job_id,items:[{},{}]});
+  const old = start("old"), current = start("current");
+  requests.shift()();
+  await old;
+  assert.equal(run("pzLoading && msJobIdx === -1"),true);
+  requests.shift()();
+  await current;
+  const failed = ui.loadMajsoulMistakeItem(1);
+  requests.shift()(false);
+  await failed;
+  assert.equal(run("msJobIdx"),0);
+  const next = ui.loadMajsoulMistakeItem(1);
+  requests.shift()();
+  await next;
+  assert.equal(run("msJobIdx"),1);
+  ui.restorePuzzleFromHistory(0);
+  assert.equal(run("msJobIdx"),0);
+  const late = ui.loadMajsoulMistakeItem(1);
+  ui.exitMajsoulQueue(true);
+  requests.shift()();
+  await late;
+  assert.equal(run("!msJob && !pzLoading && pzData.majsoul_meta.item_index === 0"),true);
+});
+
+test("imports serialize with play, resume bots on failure and resync stale undo", async () => {
+  const {ui,run,base,timers} = playScene();
+  ui.frame = {...base,waiting_for_bots:true,session_id:"old",rev:8};
+  run("gState=frame");
+  let finish;
+  ui.fetch = (url,opts) => {
+    assert.equal(url,"/api/import_game");
+    assert.deepEqual(JSON.parse(opts.body),{seed:2,session_id:"old",rev:8});
+    return new Promise(resolve => {finish=resolve;});
+  };
+  const pending = ui.loadReplayIntoPlay({seed:2});
+  await assert.rejects(ui.loadReplayIntoPlay({seed:3}),/处理中/);
+  finish({ok:false,text:async()=>"invalid replay"});
+  await assert.rejects(pending,/invalid replay/);
+  assert.equal(run("busy"),false);
+  assert.ok(timers.some(t=>t.fn===ui.stepBotOnce && !t.cancelled));
+  ui.fetch = async (url,opts) => {
+    assert.equal(url,"/api/undo");
+    assert.deepEqual(JSON.parse(opts.body),{session_id:"old",rev:8});
+    return {ok:true,json:async()=>({...base,session_id:"new",rev:1,stale:true})};
+  };
+  await ui.undoPlayMove();
+  assert.equal(run("gState.session_id"),"new");
+});
+
+test("unanswered multiple choice renders sorted shortcuts without mutating options", () => {
+  const {ui,run,node}=puzzleScene();
+  ui.bindPuzzleHandFocus=()=>{};
+  node("pzAnswerPanel").closest=()=>node("scroll");
+  ui.question.options.push({...ui.question.options[0], letter:"A", action_idx:8});
+  run("renderPuzzleAnswer=realAnswer; renderPuzzle()");
+  assert.match(node("pzAnswerPanel").innerHTML, /A\/C 或 1–2/);
+  assert.equal(ui.question.options[0].letter,"C");
+});
+
 function puzzleScene(kind="dahai", actor=1) {
   const scene=playScene(), {ui,run,node,seals,base}=scene;
   const opt={mjai_type:kind, action_idx:7, pai:"5mr", letter:"C", label:kind, q_diff:0, is_best:true};
@@ -1598,10 +1728,49 @@ function puzzleScene(kind="dahai", actor=1) {
   run(`activeTab="puzzle"; renderPuzzle=realRenderPuzzle; pzData=question;
     renderMajsoulQueueBar=recordPuzzleAnswer=loadPuzzleLessonEvidence=
     stopRollout=syncPuzzleRoom=renderPuzzleStats=_applyDockModeUi=()=>{};
+    const realAnswer=renderPuzzleAnswer;
     renderPuzzleAnswer=()=>{document.getElementById("answer").visible=pzRevealed};
     renderPuzzle()`);
   return scene;
 }
+
+test("both tables show opponent pills and aligned total danger bars only with native data", async ()=>{
+  const threat = {mean_loss:6800,mangan_prob:.46,top3:[{pai:"6s",p:.092}]};
+  const danger = {
+    seats:[null,{...threat,level:"low",meter:0},{...threat,level:"hi",meter:55,mangan_threat:true},
+      {...threat,level:"mid",meter:20}],
+    tiles:{"5m":{tier:"hi",p:.092,opponents:[{relative:"toimen",p:.088,loss:7800}]},
+      E:{tier:"mid",p:.03}, N:{tier:"max",p:.15}}
+  };
+  for (const puzzle of [true,false]) {
+    const {ui,node,base,advance}=puzzle ? puzzleScene() : playScene();
+    const seat = s => node((puzzle ? "pzSeatInfo" : "seatInfo")+s).innerHTML;
+    const hand = () => node(puzzle ? "pzHumanHand" : "humanHand").innerHTML;
+    const board = {human_hand:["5mr","E","N","W"],dora_tiles:["5m"]};
+    const draw = async table_danger => {
+      if (puzzle) {
+        Object.assign(ui.question.board,board);
+        ui.question.table_danger=table_danger;
+        ui.renderPuzzle();
+      } else await advance({...base,...board,table_danger,legal_actions:[{kind:"discard",tile:"5mr",idx:0}]});
+    };
+    await draw(danger);
+    assert.doesNotMatch(seat(0),/seat-threat-track/);
+    assert.match(seat(1),/seat-chip.*has-threat threat-low.*seat-threat-fill low" style="width:8%/s);
+    assert.doesNotMatch(seat(1),/seat-threat-loss/);
+    assert.match(seat(2),/对家 · 放铳均损 6800 点 · 满贯\+ 46% · 高危牌：六索 9.2%/);
+    assert.match(seat(2),/seat-threat-loss hi mangan">6.8k.*seat-threat-fill hi" style="width:55%/s);
+    assert.match(seat(3),/threat-mid.*seat-threat-loss mid">6.8k/s);
+    assert.equal(hand().match(/tile-danger-slot/g).length,4);
+    assert.equal(hand().match(/tile-danger-bar/g).length,3);
+    for (const tier of ["mid","hi","max"]) assert.ok(hand().includes("tile-danger-bar "+tier));
+    assert.match(hand(),/red5 dora .*data-pai="5mr".*总即铳 9.2%（对家 8.8% · 均损 7800 点）/);
+    if (puzzle) assert.match(hand(),/tile-opt-tag/);
+    await draw(undefined);
+    for (const s of [1,2,3]) assert.doesNotMatch(seat(s),/seat-threat-track|seat-threat-loss/);
+    assert.doesNotMatch(hand(),/tile-danger-bar|总即铳/);
+  }
+});
 
 test("puzzle previews survive gaps and internal focus, restore on exit and tolerate old JSON",()=>{
   const {ui,node}=puzzleScene();
@@ -1722,7 +1891,7 @@ test("current saved simulation and pt-only native grades survive a round trip", 
   const target = run("pzData");
   assert.equal(ui.puzzleGrade(target.ranked[1]),"mid");
   const html = ui.puzzleDiffCard(target,target.ranked[0],[]);
-  assert.match(html,/500盘精算[^]*30\.0%[^]*21\.0%/);
+  assert.match(html,/500盘模拟[^]*30\.0%[^]*21\.0%/);
   assert.doesNotMatch(html,/id="pzDeepBtn"/);
   assert.equal(ui.buildCurrentExportPayload().payload.satori_options[1].intent.win_rate,21);
 });
@@ -1767,6 +1936,27 @@ test("pair-specific teaching ignores out-of-order replies and reuses completed p
   assert.equal(target._evidence[ui.lessonKey(target,a)].explanation.summary,"第三手");
 });
 
+test("call requests bind the original pick and native evidence to the displayed pair", async () => {
+  const {ui} = session();
+  const [pon,pass] = copy(example.satori_options);
+  Object.assign(pon,{mjai_type:"pon",action_id:631,pai:"P",consumed:["P","P"]});
+  Object.assign(pass,{mjai_type:"none",action_id:680,pai:null,consumed:[]});
+  const target = {ranked:[pon,pass],model_tag:"satori-3.0",board:{last_tile:"P",last_actor:3}};
+  let request;
+  ui.fetch = async (path,opts) => {
+    request = [path,JSON.parse(opts.body)];
+    return ok({});
+  };
+  await ui.loadPuzzleLessonEvidence(target,pass);
+  const [path,body] = request;
+  assert.equal(path,"/api/puzzle_explain_call");
+  assert.equal(body.picked_action_id,680);
+  assert.equal(body.selection,"other");
+  assert.deepEqual(body.evidence.map(o=>o.action_id),[631,680]);
+  assert.deepEqual(body.evidence[0].attack,pon.attack);
+  assert.notEqual(ui.lessonKey(target,pon),ui.lessonKey(target,pass));
+});
+
 test("native cells, shape fallbacks and five route bands survive 500 simulations", () => {
   const {ui} = session();
   const first = {action_id:0, radar_v:3, label:"切南", mjai_type:"dahai", relative_pt:0,
@@ -1805,10 +1995,11 @@ test("native cells, shape fallbacks and five route bands survive 500 simulations
   const row = {robust_ev:80,win_rate:25,deal_in_rate:10,tenpai_rate:55,tsumo_loss_rate:20,
     other_ron_rate:30,draw_rate:15,top_yaku:[{name:"平和",pct:30}]};
   const html = ui.publicEvidence({ranked,puzzle_id:"native",analysis_status:"ready",n_rollouts:500,
-    analysis:{0:row,1:row}},second,"<figure>六维</figure>");
+    rollout_report:{comparison:{status:"close"}},analysis:{0:row,1:row}},second,"<figure>六维</figure>");
+  assert.match(html,/500盘模拟[^]*误差内/);
   assert.equal(html.match(/pz-public-metric/g).length,8);
   assert.ok(html.includes(instant.body) && html.includes(instant.routes));
-  assert.match(html,/六维[^]*攻防净差[^]*和牌路线分布[^]*推演验证[^]*局均收支[^]*全局放铳率[^]*听牌率[^]*结局与路线[^]*平和/);
+  assert.match(html,/六维[^]*攻防净差[^]*和牌路线分布[^]*500盘模拟[^]*局均收支[^]*本局放铳率[^]*听牌率[^]*结局与路线[^]*平和/);
   assert.match(plain(ui.outcomePanel([first]).body),/攻防净差0点/);
   second.shanten = 2;
   assert.match(cells(),/均待 6.2枚\/进张 18枚/);
@@ -1827,6 +2018,9 @@ test("settlement uses the selected lesson and undoes through its original decisi
   const {ui,run,base,summary,node,cards} = playScene();
   const [best,actual] = copy(example.satori_options);
   actual.relative_pt = -.085;
+  const agreed = ui.roundLessonCard({agreed:true,actual:best,best,other:actual});
+  assert.match(agreed,/实打[^]*对照[^]*-0\.085 pt/);
+  assert.doesNotMatch(agreed,/建议/);
   const lesson = {turn:3,summary_label:"本局一课 · 第3巡",actual,best,pick:actual,other:best,
     topic:"押退判断",text:"保留安全牌。",grade:"bad"};
   summary.ratings = {lesson,play_scores:[80,80,80,80],match_rates:[90,90,90,90]};

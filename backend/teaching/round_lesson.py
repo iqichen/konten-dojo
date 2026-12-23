@@ -28,7 +28,7 @@ def record_choice(end, turn, mine, res, feedback=None):
     if len(res["actions"]) < 2:
         return None
     agreed = mine["action_id"] == res["best_action_id"]
-    if feedback:
+    if feedback and feedback["other"]["action_id"] != mine["action_id"]:
         return Moment(end, turn, feedback["pick"], feedback["other"], agreed,
                       mine.get("q_loss") or 0., feedback)
     other = next((a for a in res["actions"] if a["action_id"] != mine["action_id"]
@@ -53,6 +53,7 @@ def _rank(moment):
 
 
 def _sides(moment, pick, other):
+    # Keep the best action factual even when the table compares actual against other.
     return dict(best=pick if moment.agreed else other, actual=pick, other=other, pick=pick,
                 agreed=moment.agreed, model_tag=MODEL_TAG, turn=moment.turn, event_end=moment.end,
                 grade=grade_q(0, -moment.loss, pick.get("relative_pt"))[1])

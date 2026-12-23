@@ -52,6 +52,19 @@ let pzBestPick = null;      // letter ("A"~"D") in choice mode, or action_id (nu
 let pzRevealed = false;
 let pzShowHiddenHands = false;
 let pzLoading = false;
+let puzzleRequest = 0;
+
+function cancelPuzzleRequest() {
+  ++puzzleRequest;
+  if (!pzLoading) return;
+  pzLoading = false;
+  document.querySelectorAll("#subPuzzle select").forEach(el => { el.disabled = false; });
+  const btn = document.getElementById("genPuzzleBtn");
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = "下一题 →";
+  }
+}
 const PZ_HISTORY_MAX = 20;
 let pzHistory = [];
 let pzHistIdx = -1;
@@ -131,7 +144,7 @@ async function loadPuzzleLessonEvidence(target, pick) {
   if (!call && !pair.every(o => o.pai && ["dahai", "reach"].includes(o.mjai_type))) return;
   target._evidence ??= {};
   if (!call && ai.pai === other.pai && ai.mjai_type === other.mjai_type) {
-    target._evidence[key] = {explanation:{summary:"手切和摸切留下的牌形相同，但会给对手不同的读牌线索。"}};
+    target._evidence[key] = {explanation:{summary:"手切与摸切留下的牌形相同，但会给对手不同的读牌线索。"}};
     return;
   }
   const token = lessonRequest = {target, key};
@@ -143,15 +156,20 @@ async function loadPuzzleLessonEvidence(target, pick) {
     kyotaku: target._missingSticks ? undefined : target.board.kyotaku,
     honba: target._missingHonba ? undefined : target.board.honba, reach_offsets: target.board.reach_offsets,
   };
-  const action = ({mjai_type, pai, consumed}) => ({mjai_type, pai, consumed});
+  const action = ({action_id, mjai_type, pai, consumed}) => ({action_id, mjai_type, pai, consumed});
+  const evidence = target.model_tag === SATORI_MODEL_TAG && pair.every(o => o.radar_v === 3)
+    ? pair.map(teachingEvidence) : undefined;
   const request = call ? {
     board: {...board, last_tile:target.board.last_tile, last_actor:target.board.last_actor},
     first: action(ai), other: action(other),
+    model_tag: target.model_tag,
+    evidence: evidence?.map((row, i) => ({...row, ...action(pair[i])})),
+    picked_action_id: pick.action_id,
+    selection: actionKey(pick) === actionKey(ai) ? "first" : actionKey(pick) === actionKey(other) ? "other" : "outside",
   } : {
     board, draws: [], ai_pai: ai.pai, user_pai: other.pai,
     model_tag: target.model_tag,
-    evidence: target.model_tag === SATORI_MODEL_TAG && pair.every(o => o.radar_v === 3)
-      ? pair.map(teachingEvidence) : undefined,
+    evidence,
     ai_reach: ai.mjai_type === "reach", user_reach: other.mjai_type === "reach",
   };
   let result;
@@ -239,6 +257,9 @@ async function watchRollout(job) {
       }
       if (data.status !== "ready") throw new Error(data.detail || "模拟已失效");
       target.analysis = data.data;
+      target.rollout_report = data.report;
+      target.rollout_status = data.truncated ? "truncated" : data.insufficient_samples ? "insufficient_samples"
+        : data.uncertain ? "uncertain" : data.uncertainty ?? data.comparison;
       target.n_rollouts = data.n;
       target.analysis_status = "ready";
       rollout = null;
@@ -305,6 +326,11 @@ function restorePuzzleFromHistory(idx) {
   const entry = pzHistory[idx];
   clearOpponentCues("pz");
   lastRenderedPuzzle = pzData = entry.data;
+  if (msJob) {
+    const meta = pzData.majsoul_meta;
+    if (meta?.job_id === msJob.job_id) msJobIdx = meta.item_index;
+    else exitMajsoulQueue(true);
+  }
   syncPuzzleRoom(entry.filters.level, entry.filters.stage, entry.filters.count);
   setPuzzlePrefetch(activeTab === "puzzle" && !libraryOpen);
   renderPuzzleStats();
@@ -339,6 +365,7 @@ async function loadPuzzle(forceNew = false) {
   stopRollout();
   clearOpponentCues("pz");
   pzLoading = true;
+  const token = ++puzzleRequest;
   const prior = pzHistory[pzHistIdx];
   const before = pzData;
   resetPuzzlePicks();
@@ -368,14 +395,14 @@ async function loadPuzzle(forceNew = false) {
     });
     if (!res.ok) throw new Error(await res.text());
     const next = checkedSatori(await res.json());
-    if (pzData !== before) return;
+    if (token !== puzzleRequest || pzData !== before) return;
     pzData = next;
     setPuzzlePrefetch(activeTab === 'puzzle' && !libraryOpen && !document.hidden);
     pushPuzzleToHistory();
     renderPuzzle();
 
   } catch (e) {
-    if (pzData !== before) return;
+    if (token !== puzzleRequest || pzData !== before) return;
     console.error(e);
     if (prior) {
       restorePuzzleFromHistory(pzHistIdx);
@@ -384,6 +411,7 @@ async function loadPuzzle(forceNew = false) {
       document.getElementById("pzAnswerPanel").textContent = "出题失败，请点「下一题」重试。";
     }
   } finally {
+    if (token !== puzzleRequest) return;
     pzLoading = false;
     filters.forEach(el => { el.disabled = false; });
     btn.textContent = "下一题 →";
@@ -424,16 +452,20 @@ function pulsePuzzleTrigger(cue, board) {
   }
 }
 
+function orderedPuzzleOptions(target) {
+  return [...(target.options || [])].sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
+}
+
 function renderPuzzle() {
   if (!pzData) return;
   const count = pzData._imported && [2, 4].includes(pzData.num_choices) ? pzData.num_choices : pzNumChoices;
   document.getElementById("pzChoiceSel").value = String(count);
-  const b = pzData.board;
+  const b = {...pzData.board, table_danger:pzData.table_danger};
   const dt = b.dora_tiles;
   const freeMode = isFreePuzzle();
 
   // API order is the answer key. Present buttons in hand/letter order.
-  const offered = [...(pzData.options || [])].sort((a, b) => String(a.letter).localeCompare(String(b.letter)));
+  const offered = orderedPuzzleOptions(pzData);
   const allPool = freeMode ? (pzData.all_legal || offered) : offered;
   const pzCanWin = allPool.some(o => o.mjai_type === "hora");
   const revealHands = (pzShowHiddenHands && pzData.hidden_hands) ? pzData.hidden_hands : null;
@@ -484,7 +516,7 @@ function renderPuzzle() {
         } else if (first?.mjai_type === "dahai" && actionKey(first) === key) {
           taggedActions.add(key);
           extra += "hint-pick ";
-          tagHtml = `<span class="tile-opt-tag best" title="Satori 首选">首选</span>`;
+          tagHtml = `<span class="tile-opt-tag best" title="${SATORI_DISPLAY_NAME} 首选">首选</span>`;
         }
       }
     } else {
@@ -505,7 +537,7 @@ function renderPuzzle() {
       }
     }
     if (clickJs || (discardOptByPai[pai] && (previews?.[pai] || previews?.[deaka(pai)]))) extra += "play-discard ";
-    return `<div class="hand-slot">${tagHtml}${tileHtmlForBoard(pai, dt, "lg", extra, clickJs)}</div>`;
+    return handTileHtml(pai, b, extra, clickJs, tagHtml);
   }).join("");
 
   // Hand-area action bar for non-discard options (立直/碰/吃/杠/跳过) & declared-riichi banner
@@ -586,10 +618,10 @@ function renderPuzzleAnswer() {
         点击手牌或上方的动作作答。
       </div>`;
     } else {
+      const offered = orderedPuzzleOptions(pzData);
       const letterRange = offered.map(o => o.letter).join("/");
-      const maxNum = pzData.options.length;
       ansEl.innerHTML = `<div style="color:#89aba0;line-height:1.55;">
-        点选项或手牌作答，也可按 ${letterRange} 或 1–${maxNum}。
+        点选项或手牌作答，也可按 ${letterRange} 或 1–${offered.length}。
       </div>`;
     }
     if (!freeMode && pzData.practice_goal) {

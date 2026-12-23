@@ -33,6 +33,7 @@ from backend.puzzle.lesson_quality import (
 )
 from backend.analysis.public_rollout import PublicRun
 from backend.ai.satori_state import TurnCounter
+from backend.ai.satori_scoring import build_table_danger
 from backend.engine.seat_history import public_history
 from backend.engine.board_utils import rule_snapshot
 from backend.analysis.rollout_driver import actor_lane, advance_tables, option_key, table_actions, step_table
@@ -53,8 +54,8 @@ PrefetchKey = Tuple[str, int, str]
 @dataclass
 class Job:
     run: PublicRun
-    options: list
-    other: Optional[dict] = None
+    first: dict
+    other: dict
     stop: threading.Event = field(default_factory=threading.Event)
     status: str = "computing"
     result: dict = field(default_factory=dict)
@@ -149,7 +150,7 @@ class PuzzleBank:
         with self.lock:
             meta = self._job_metas.get(puzzle_id)
             if not meta:
-                raise ValueError("题目已离开缓存，无法取得公开记录")
+                raise ValueError("这道题的模拟数据已过期，请重新打开题目")
             seat = meta["pov_seat"]
             keys = ("action_idx", "action_id", "native_mjai", "mjai_type", "pai", "consumed")
             counts = ("shanten", "ukeire", "ukeire_kinds")
@@ -161,27 +162,17 @@ class PuzzleBank:
             actions.sort(key=lambda row: order.get(option_key(row), len(order)))
             return public_history(meta["kyoku_events"], seat), seat, actions
 
-    def start_analysis(self, events, seat, options, n, other_idx=None, base_job_id=None, other_id=None):
-        if n not in (80, 500) or (n == 80 and (other_idx is not None or other_id is not None)):
-            raise ValueError("仅支持80盘模拟和500盘模拟，80盘模拟从首选开始")
+    def start_analysis(self, events, seat, options, n, other_idx=None, other_id=None):
+        if n != 500 or len(options) < 2:
+            raise ValueError("500盘推演需要两个不同的候选动作")
+        other = self._select(options, other_idx, other_id)
         self.start_worker()
         job_id = uuid.uuid4().hex
         with self._worker_cv:
-            base = self._jobs.get(base_job_id) if n == 500 and base_job_id else None
-            base_run = None
-            if (base and base.status == "ready" and base.run.n == 80 and base.run.raw_stats
-                    and base.run.position.seat == seat and base.run.position.events == events):
-                base_run = base.run
-            job = Job(PublicRun(events, seat, n, self.model, base_run=base_run), options)
-            if other_idx is not None or other_id is not None:
-                self._select(job, other_idx, other_id)
-            elif n == 500:
-                if len(options) < 2:
-                    raise ValueError("500盘推演需要两个不同的候选动作")
-                job.other = options[1]
+            job = Job(PublicRun(events, seat, n, self.model), options[0], other)
             if len(self._jobs) >= self.ANALYSIS_CACHE_LIMIT:
                 old = next((k for k, v in self._jobs.items()
-                            if k != base_job_id and v.status != "computing"), None)
+                            if v.status != "computing"), None)
                 if old is None:
                     raise ValueError("模拟任务已满")
                 del self._jobs[old]
@@ -190,25 +181,14 @@ class PuzzleBank:
         return {"job_id": job_id, "model_tag": self.model.tag}
 
     @staticmethod
-    def _select(job, idx, action_id=None):
-        matches = [o for o in job.options[1:] if (idx is None or o["action_idx"] == idx)
+    def _select(options, idx, action_id=None):
+        if idx is None and action_id is None:
+            return options[1]
+        matches = [o for o in options[1:] if (idx is None or o["action_idx"] == idx)
                    and (action_id is None or o.get("action_id") == action_id)]
-        other = matches[0] if len(matches) == 1 else None
-        if other is None or job.other is not None or job.status == "error":
-            raise ValueError("无法追加该动作")
-        job.other = other
-        job.status = "computing"
-
-    def select_action(self, job_id, idx, action_id=None):
-        with self._worker_cv:
-            if job_id not in self._jobs:
-                raise ValueError("模拟任务已失效")
-            job = self._jobs[job_id]
-            if job.run.n != 80:
-                raise ValueError("500盘模拟不可追加动作")
-            self._select(job, idx, action_id)
-            self._worker_cv.notify_all()
-        return {"job_id": job_id, "model_tag": self.model.tag}
+        if len(matches) != 1:
+            raise ValueError("模拟选项不匹配")
+        return matches[0]
 
     def cancel_analysis(self, job_id):
         with self._worker_cv:
@@ -223,9 +203,7 @@ class PuzzleBank:
             if not job:
                 return {"job_id": job_id, "status": "not_found"}
             if job.status == "computing":
-                # When a pick arrives mid-batch, count only worlds finished for both moves.
-                completed = job.run.completed if job.run.n == 500 or job.run.other is job.other else 0
-                return dict(job_id=job_id, status=job.status, completed=completed, n=job.run.n,
+                return dict(job_id=job_id, status=job.status, completed=job.run.completed, n=job.run.n,
                             model_tag=self.model.tag)
             return dict(job.result, job_id=job_id, status=job.status, model_tag=self.model.tag)
 
@@ -355,13 +333,10 @@ class PuzzleBank:
                 self._prefetch_active = job is None
             if job:
                 try:
-                    # A pick may arrive during the first batch. Check again at publication.
-                    other = job.other
-                    result = job.run.compute(job.options[0], other, job.stop.is_set)
+                    result = job.run.compute(job.first, job.other, job.stop.is_set)
                     with self._worker_cv:
                         job.result = result
-                        if job.other is other:
-                            job.status = "ready"
+                        job.status = "ready"
                         self._worker_cv.notify_all()
                 except InterruptedError:
                     continue
@@ -908,6 +883,7 @@ class PuzzleBank:
         kyoku_events: List[dict],
         pov_seat: int,
         replay_info: dict,
+        table_danger=None,
         selected=None,
         contrast_action_id=None,
         imported: bool = False,
@@ -948,9 +924,7 @@ class PuzzleBank:
         actual_cand = self._find_matching_candidate(all_cands, must_include_idx, must_include_label,
                                                     must_include_id)
         actual_idx = actual_cand["action_id"] if actual_cand else None
-        if actual_cand is not None and actual_idx not in {c["action_id"] for c in cands}:
-            cands = cands + [actual_cand]
-        cands = ranked_unique(cands)
+        cands = ranked_unique(cands, actual=actual_cand)
         max_q = max(c["q"] for c in all_cands)
         vis_counts = count_visible_tiles(board)
         cuts = [dict(kind="discard", tile=c["mjai"].get("pai"))
@@ -985,6 +959,7 @@ class PuzzleBank:
         pz_obj = {
             "puzzle_id": puzzle_id,
             "discard_previews": previews,
+            "table_danger": table_danger,
             **({"trigger_cue": cue} if cue else {}),
             "_imported": imported,
             "mode": "free" if is_free else "single",
@@ -1070,6 +1045,9 @@ class PuzzleBank:
                 results = [self.model.evaluate_history(*inputs[0])]
             for item, result in zip(group, results, strict=True):
                 item["outcome_rows"] = result["candidates"] if result else []
+                board = item["board"]
+                item["table_danger"] = build_table_danger(
+                    result, board.get("riichi_declared"), board.get("human_hand"))
 
         strict = []
         for item in shortlist:
@@ -1186,6 +1164,7 @@ class PuzzleBank:
             at_furiten=state.at_furiten,
             board=picked["board"],
             all_cands=picked["outcome_rows"],
+            table_danger=picked.get("table_danger"),
             num_choices=num_choices,
             env_snap=env_snap,
             kyoku_events=events,
@@ -1257,6 +1236,7 @@ class PuzzleBank:
             pov_seat=pov,
             replay_info=replay_info,
             imported=True,
+            table_danger=build_table_danger(res, board["riichi_declared"], board["human_hand"]),
             must_include_idx=must_include_idx,
             must_include_label=must_include_label,
             must_include_id=must_include_id,

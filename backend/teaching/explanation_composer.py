@@ -6,6 +6,7 @@ from backend.teaching.decision_tip import attribution, hand_direction, shape_det
 from backend.teaching.hand_diagram import hand_diagram
 from backend.teaching.listening_tip import listening_tip, ready_or_wait
 from backend.teaching.placing_tip import placing_tip
+from backend.ai.satori_identity import MODEL_DISPLAY_NAME
 from backend.teaching.native_evidence import native_contrast
 
 
@@ -225,7 +226,7 @@ def _compose(view, c, ar, ur, evidence):
         ][:2] if gains else []
         if top_axes:
             theme = "六维综合"
-            lead = f"同为{da}且进张相近，Satori 3.0 综合更偏向切{a}"
+            lead = f"同为{da}且进张相近，{MODEL_DISPLAY_NAME} 综合更偏向切{a}"
             axes_note = ("六维", f"切{a}在{'、'.join(top_axes)}上领先切{b}")
         else:
             lead = speed or "两手进张枚数相同，单看牌效难以解释首选"

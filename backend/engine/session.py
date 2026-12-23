@@ -7,6 +7,7 @@ import riichienv
 from backend.engine.board_utils import (
     LUCK_VERSION,
     aggregate_game_luck,
+    aggregate_play_score,
     compute_hand_shanten_waits,
     compute_kyoku_luck,
     compute_macro_play_bonus,
@@ -23,6 +24,7 @@ from backend.engine.board_utils import (
 )
 from backend.teaching.round_lesson import record_choice, round_lesson
 from backend.ai.satori_identity import MODEL_TAG
+from backend.ai.satori_scoring import build_table_danger, decision_eligible, weighted_loss
 from backend.engine.seat_history import public_history
 from backend.teaching.live_coach import live_feedback
 from backend.analysis.intent_analyzer import count_visible_tiles
@@ -45,7 +47,7 @@ class InvalidGameAction(ValueError):
     """A request cannot be applied to the current game."""
 
 
-def compute_q_rating(q_loss_sum: float, weight_sum: float) -> int:
+def compute_q_rating(q_loss_sum: float, weight_sum: float) -> Optional[int]:
     """Unified 0..100 Satori 3.0 Q-loss rating shared with review_paipu."""
     return compute_play_score(q_loss_sum, weight_sum)
 
@@ -117,6 +119,8 @@ class GameSession:
         self.env = riichienv.RiichiEnv(game_mode=self.game_mode, seed=self.seed)
         self.obs_map = self.env.reset(**self.init_state) if self.init_state else self.env.reset()
         self._step_id = 0
+        self._human_eval_cache = None
+        self._table_danger = None
         self._synced_step = [-1, -1, -1, -1]
         for state in getattr(self, "states", ()):
             state.close()
@@ -165,18 +169,22 @@ class GameSession:
         }
 
     def _record_eval(self, seat, res, choice):
-        if res["num_legal"] <= 1:
+        trigger = None
+        if choice["idx"] == 43:
+            trigger = next((e["type"] for e in reversed(self.env.mjai_log)
+                            if e["type"] not in ("dora", "reach_accepted", "none")), None)
+        if not decision_eligible(res["actions"], choice, trigger):
             return
         q_loss, grade = grade_q(res["best_q"], choice["q"], choice.get("relative_pt"))
         if q_loss is None:
             return
-        capped_loss = min(q_loss, 2.2)
         w = menu_weight(res["actions"])
+        loss = weighted_loss(q_loss, w)
         ev = self._round_eval
-        ev["q_loss_sum"][seat] += capped_loss * w
+        ev["q_loss_sum"][seat] += loss
         ev["weight_sum"][seat] += w
         if seat == self.human_seat:
-            self._human_match_eval["q_loss_sum"] += capped_loss * w
+            self._human_match_eval["q_loss_sum"] += loss
             self._human_match_eval["weight_sum"] += w
         ev["decisions"][seat] += 1
         if grade == "ok":
@@ -212,7 +220,7 @@ class GameSession:
         for s in range(4):
             d = ev["decisions"][s]
             if d == 0:
-                play_scores.append(80)
+                play_scores.append(None)
                 match_rates.append(None)
             else:
                 mr = ev["top1_hits"][s] / d
@@ -223,7 +231,7 @@ class GameSession:
         luck = [compute_kyoku_luck(kyoku_slice, s, hora_evs, total_deltas) for s in range(4)]
         for s, lk in enumerate(luck):
             init_shantens[s] = lk["init_shanten"]
-            self._match_eval[s]["play"].append(play_scores[s])
+            self._match_eval[s]["play"].append((ev["q_loss_sum"][s], ev["weight_sum"][s]))
             self._match_eval[s]["luck"].append(lk)
 
         order = self._ui_order()
@@ -254,6 +262,7 @@ class GameSession:
         self.replay_steps.append(step_rec)
         self.obs_map = self.env.step(actions)
         self._step_id += 1
+        self._human_eval_cache = None
         self._state_version += 1
         self._full_review_cache = None
         self._ui_cache = None
@@ -463,6 +472,7 @@ class GameSession:
                 history = public_history(kyoku_slice[:lesson["event_end"]], self.human_seat)
             self._pending_feedback_history = history
             self._round_eval = self._make_empty_round_eval()
+            self._table_danger = None
             self.pending_round_summary = {
                 "model_tag": self.model.tag,
                 "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局 {snap['honba']}本场",
@@ -562,6 +572,22 @@ class GameSession:
             self._step_one_bot_unlocked()
             return self._get_ui_state_unlocked()
 
+    def _human_decision(self, *, forced=False):
+        pending = self._round_eval["reach_choice"]
+        if pending:
+            return pending[-1]
+        h = self.human_seat
+        key = (self._step_id, self.kyoku_start_idx, h)
+        if self._human_eval_cache is None or self._human_eval_cache[0] != key:
+            # A forced move may only have actor data. Asking for an upgrade
+            # would replay the native session just to populate the display.
+            if forced:
+                decision = self.model.evaluate_state(self.states[h], h, need_outcome=False)
+            else:
+                decision = self.model.evaluate_state(self.states[h], h)
+            self._human_eval_cache = (key, decision)
+        return self._human_eval_cache[1]
+
     def _review_human_choice(self, legal, chosen):
         """Freeze the public position before stepping, even on the final discard."""
         h, ev = self.human_seat, self._round_eval
@@ -580,7 +606,7 @@ class GameSession:
         else:
             end = self.mjai_cursor - self.kyoku_start_idx
             turn = max(1, self.states[h].at_turn)
-            original = self.model.evaluate_state(self.states[h], h)
+            original = self._human_decision()
             history = public_history(self.env.mjai_log[self.kyoku_start_idx:self.mjai_cursor], h)
             if chosen.action_type == riichienv.ActionType.RIICHI:
                 ev["reach_choice"] = (history, turn, end, original)
@@ -651,6 +677,8 @@ class GameSession:
             return self._get_ui_state_unlocked()
 
     def _advance_round_unlocked(self):
+        self._human_eval_cache = None
+        self._table_danger = None
         self.pending_round_summary = None
         self._pending_feedback_history = None
         if self._pending_next_kyoku_idx is not None:
@@ -665,6 +693,7 @@ class GameSession:
             if self.pending_round_summary is None:
                 return self._get_ui_state_unlocked()
             self._advance_round_unlocked()
+            self._state_version += 1
             self._undo_stack.clear()
             return self._get_ui_state_unlocked()
 
@@ -677,10 +706,10 @@ class GameSession:
                 note = self._round_eval["feedback"]
                 history = self._round_eval["feedback_history"]
             roles = ("pick", "other") if note and note.get("agreed") else ("other", "pick")
-            preview = self.pending_round_summary is not None and n == 80 and other_idx is None and other_id is None
-            if (not note or history is None or not puzzle_id or note.get("puzzle_id") != puzzle_id
-                    or not (preview or (n == 500 and (other_id == note[roles[1]]["action_id"] if other_id is not None
-                                                else other_idx == note[roles[1]]["action_idx"])))):
+            if (n != 500 or not note or history is None or not puzzle_id or note.get("puzzle_id") != puzzle_id
+                    or (other_idx is None and other_id is None)
+                    or (other_id is not None and other_id != note[roles[1]]["action_id"])
+                    or (other_idx is not None and other_idx != note[roles[1]]["action_idx"])):
                 raise ValueError("上手复盘已失效或模拟选项不匹配")
             keys = ("action_idx", "action_id", "mjai_type", "pai", "consumed", "native_mjai")
             actions = [{k: note[role][k] for k in keys} for role in roles]
@@ -689,6 +718,7 @@ class GameSession:
     def set_difficulties(self, diffs: List[str]):
         with self.lock:
             self._apply_difficulties_unlocked(diffs)
+            self._state_version += 1
             return self._get_ui_state_unlocked()
 
     def get_ui_state(self) -> dict:
@@ -757,6 +787,11 @@ class GameSession:
                 wait_counts.append({"pai": w, "rem": max(0, 4 - vis_counts[w34])})
 
         waiting_bots = self._needs_bot_step()
+        if legal_ui and not waiting_bots:
+            decision = self._human_decision(forced=len(legal_ui) == 1)
+            danger = build_table_danger(decision, rot["riichi_declared"], human_hand)
+            if danger is not None:
+                self._table_danger = danger
         ukeire_map, discard_previews = discard_maps(
             rot, [] if waiting_bots else legal_ui, vis_counts, shanten, self.states[h]
         )
@@ -796,7 +831,6 @@ class GameSession:
             standings = []
             for s in range(4):
                 g_luck = aggregate_game_luck(self._match_eval[s]["luck"])
-                base_p = sum(self._match_eval[s]["play"]) / max(1, len(self._match_eval[s]["play"]))
                 d_ins = self.human_stats["deal_ins"] if s == h else 0
                 mb, mtag = compute_macro_play_bonus(g_luck["score"], rks[s], sc[s], d_ins)
                 standings.append({
@@ -805,7 +839,7 @@ class GameSession:
                     "difficulty": self.difficulties[s],
                     "score": sc[s],
                     "rank": rks[s],
-                    "avg_play": round(max(0.0, min(100.0, base_p + mb)), 1),
+                    "avg_play": aggregate_play_score(self._match_eval[s]["play"], mb),
                     "avg_luck": g_luck["score"] if self._match_eval[s]["luck"] else None,
                     "overall_luck_tag": g_luck["tag"],
                     "luck_version": LUCK_VERSION,
@@ -823,6 +857,8 @@ class GameSession:
         ui_diffs = self._ui_diffs()
         return {
             "app_version": APP_VERSION,
+            "session_id": self._match_uid,
+            "rev": self._state_version,
             "game_mode": self.game_mode,
             "model_tag": self.model.tag,
             "difficulties": ui_diffs,
@@ -840,6 +876,7 @@ class GameSession:
             "riichi_declared": rot["riichi_declared"],
             "riichi_accepted": rot["riichi_accepted"],
             "human_hand": human_hand,
+            "table_danger": self._table_danger,
             "has_drawn_gap": rot["has_drawn_gap"],
             "opp_hand_counts": rot["opp_hand_counts"],
             "melds": rot["melds"],
@@ -956,6 +993,8 @@ class GameSession:
         room = "道场·半庄" if game_mode == "4p-red-half" else "道场·东风"
         return {
             "format": "dojo_mjai",
+            "game_mode": game_mode,
+            "is_hanchan": game_mode == "4p-red-half",
             "source": "dojo",
             "uuid": match_uid,
             "room": room,

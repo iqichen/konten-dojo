@@ -145,7 +145,7 @@ def outcome_points(evidence):
         return []
     a, b = evidence
     x, y = a.get("ledger_vs_best"), b.get("ledger_vs_best")
-    labels = dict(attack_eff="和率", attack_val="和均打点", defense_eff="即铳率", defense_val="放铳均损")
+    labels = dict(attack_eff="和牌率", attack_val="和牌均点", defense_eff="即铳率", defense_val="放铳均损")
     if not all(isinstance(d, dict) and all(numeric(d.get(k)) for k in labels) for d in (x, y)):
         return []
     gaps = {k: y[k] - x[k] for k in labels}
@@ -169,6 +169,6 @@ def outcome_points(evidence):
              and numeric(o.get("cond_loss_points")) and o["cond_loss_points"] > 0]
     if risks:
         _, main = max(risks, key=lambda pair: pair[0])
-        text = f"对照打给{seats[main['relative']]}的概率为{main['deal_in_prob']:.1%}，铳时均损约{main['cond_loss_points']:.0f}点"
+        text = f"选择这手时，向{seats[main['relative']]}放铳的概率为{main['deal_in_prob']:.1%}，放铳均损约{main['cond_loss_points']:.0f}点"
         points.append(dict(label="风险", text=text, tone="warn"))
     return points

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const context = vm.createContext({});
+const context = vm.createContext({SATORI_DISPLAY_NAME: "Satori 3.0", SATORI_MODEL_TAG: "satori-3.0"});
 const css = fs.readFileSync(__dirname + "/../frontend/css/panel.css", "utf8");
 const palette = {
   "play-good":"#6ee7b7", "play-mid":"#d5e6de", "play-poor":"#f2a379",
@@ -27,15 +27,15 @@ const snapshots = ["play", "puzzle"].map(category => ({...game, category}));
 assert.equal(context.paipuAverages(snapshots), "");
 const averages = context.paipuAverages([...snapshots, game, old]);
 assert.match(averages, /<b>2.00<\/b><span>均顺 · 2场/);
-assert.match(averages, /均妙手<\/span><b>87\.5%/);
-assert.match(averages, /均操作<\/span><b>89/);
-assert.match(averages, /均运气<\/span><b>27/);
+assert.match(averages, /平均妙手<\/span><b>87\.5%/);
+assert.match(averages, /平均操作<\/span><b>89/);
+assert.match(averages, /平均运气<\/span><b>27/);
 const widths = html => Array.from(html.matchAll(/width:([\d.-]+)%/g), m => Number(m[1]));
 assert.deepEqual(widths(averages), [87.5, 89, 27]);
 const missing = context.paipuAverages([{...old, rank:null}]);
 assert.match(missing, /<b>—<\/b><span>均顺/);
-assert.match(missing, /均操作<\/span><b>—/);
-assert.match(missing, /均运气<\/span><b>0/);
+assert.match(missing, /平均操作<\/span><b>—/);
+assert.match(missing, /平均运气<\/span><b>0/);
 assert.deepEqual(widths(missing), [0, 0, 0]);
 assert.deepEqual(widths(context.paipuAverages([{...game, overall_play:101, overall_luck:-1}])), [87.5, 100, 0]);
 assert.match(context.paipuMetrics(game, game), /7\/8手 · 好调 · 和2 铳0/);
@@ -99,7 +99,7 @@ assert.match(list.innerHTML, /-0\.085 pt/);
 assert.doesNotMatch(list.innerHTML, /ΔQ|-42/);
 delete seats[0].bads[0].relative_pt;
 context.renderPaipuLibrary();
-assert.equal(list.innerHTML.match(/旧版模型记录 · 请点击『重评』使用 Satori 3.0 更新/g).length,2);
+assert.equal(list.innerHTML.match(/旧版模型记录 · 请点击「重评」使用 Satori 3.0 更新/g).length,2);
 assert.doesNotMatch(list.innerHTML, /pl-loss/);
 context.setPaipuLibFilter("puzzle");
 assert.doesNotMatch(list.innerHTML, /pl-averages/);

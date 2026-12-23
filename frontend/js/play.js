@@ -56,7 +56,7 @@ async function fetchPlayFullReview(matchUid) {
   playFullReviewError = null;
   playFullReviewLoading = true;
   try {
-    const res = await fetch("/api/review_current_play", { method: "POST" });
+    const res = await fetch("/api/review_current_play", playPost());
     const d = await res.json().catch(() => ({}));
     if (playFullReviewUid !== matchUid) return;
     if (!res.ok) {
@@ -113,22 +113,32 @@ function renderLiveEvalPanel() {
 // and future dora must never replace the tiles from the decision being shown.
 let liveCard = null;
 const LIVE_FOLD_KEY = "konten_dojo_live_coach_folded";
+const LIVE_DETAIL_FOLD_KEY = "konten_dojo_live_detail_folded";
 let liveFolded = false;
+let liveDetailFolded = false;
 try { liveFolded = localStorage.getItem(LIVE_FOLD_KEY) === "1"; } catch {}
+try { liveDetailFolded = localStorage.getItem(LIVE_DETAIL_FOLD_KEY) === "1"; } catch {}
 
 function toggleLiveCoach() {
   liveFolded = !liveFolded;
   try { localStorage.setItem(LIVE_FOLD_KEY, liveFolded ? "1" : "0"); } catch {}
   drawLiveCard();
-  document.querySelector("#playCoach .live-fold")?.focus({preventScroll:true});
+  document.querySelector("#playCoach .pz-score-head .live-fold")?.focus({preventScroll:true});
+}
+
+function toggleLiveDetail() {
+  liveDetailFolded = !liveDetailFolded;
+  try { localStorage.setItem(LIVE_DETAIL_FOLD_KEY, liveDetailFolded ? "1" : "0"); } catch {}
+  drawLiveCard();
+  document.querySelector("#playCoach .live-detail-fold")?.focus({preventScroll:true});
 }
 
 function drawLiveCard() {
   if (!liveCard) return;
   const d = liveCard;
-  const lesson = d.grade === "ok" && !d.summary_label && d.topic !== "手切与摸切" ? null : {
+  const lesson = d.text || d.points?.length || d.diagram ? {
     topic:d.topic, theme:d.theme, points:d.points, tip:{lead:d.text, follow:d.plan}, diagram:d.diagram,
-  };
+  } : null;
   document.getElementById("playCoach").innerHTML =
     puzzleDiffCard(d, d.pick, d.dora || [], {explanation:lesson});
 }
@@ -150,8 +160,8 @@ function renderPlayCoach(d) {
   box.replaceChildren();
   liveCard = null;
   if (!d) return;
-  const ranked = d.grade === "ok" && !d.summary_label && d.topic !== "手切与摸切" ? [d.pick]
-    : d.agreed ? [d.pick, d.other] : [d.other, d.pick];
+  const hasOther = d.other && actionKey(d.other) !== actionKey(d.pick);
+  const ranked = !hasOther ? [d.pick] : d.agreed ? [d.pick, d.other] : [d.other, d.pick];
   liveCard = {...d, live:true, mode:"free", model_tag:d.model_tag ?? SATORI_MODEL_TAG,
     board:{human_hand:[]}, ranked};
   drawLiveCard();
@@ -162,7 +172,7 @@ function renderPlayCoach(d) {
 function lastMoveVerdict(d) {
   if (!d) return "";
   const grade = {ok:"妙手", mid:"本手", bad:"恶手"}[d.grade];
-  const compare = d.agreed ? "与 Satori 同选" : d.grade === "ok" ? "两手都好"
+  const compare = d.agreed ? `与 ${SATORI_DISPLAY_NAME} 同选` : d.grade === "ok" ? "两手都好"
     : (d.grade === "bad" ? "建议" : "也可") + evidenceText(d.other.label);
   return `<span class="coach-inline coach-${d.grade}"><b>${grade}</b> 上手${evidenceText(d.pick.label)} · ${compare}${d.defensive_ok ? " · 防守合理" : ""}</span>`;
 }
@@ -210,7 +220,7 @@ function render(suppressModal = false) {
     if (roundIntro?.tsumo?.actor === 0 && i === hand.length - 1) extra += "tsumo-glow ";
     extra += canPlay ? "playable play-discard " : "disabled ";
     if (ronSet.has(deakaPai(pai))) extra += "ron-danger ";
-    return tileHtml(pai, "lg", extra, canPlay ? `doAction(${actIdx})` : "");
+    return handTileHtml(pai, gState, extra, canPlay ? `doAction(${actIdx})` : "");
   }).join(""));
 
   // Render action buttons (win / riichi / call / pass), ordered so 跳过 is always last
@@ -242,7 +252,7 @@ function render(suppressModal = false) {
       else if (a.kind === "kakan") label = `加杠 ${fmtCallTile(a.tile)}`;
       else if (a.kind === "daiminkan") label = `大明杠 ${fmtCallTile(a.tile)}`;
       else if (a.kind === "kyushu") label = "九种九牌";
-      else if (a.kind === "pass") label = "跳过 (Esc)";
+      else if (a.kind === "pass") label = "跳过（Esc）";
       return actionButton(a.kind, label, `doAction(${a.idx})`);
     }).join("");
   }
@@ -255,8 +265,9 @@ function render(suppressModal = false) {
   const label = document.getElementById("playCoachLabel");
   label.hidden = !final;
   label.textContent = final?.summary_label || (lesson ? "本局一课" : "本局末次决策");
-  renderPlayCoach(lesson && !lesson.pick && lesson.actual && lesson.best
-    ? {...lesson, pick:lesson.actual, other:lesson.best, summary_label:label.textContent}
+  const comparison = lesson?.agreed ? lesson.other : lesson?.best;
+  renderPlayCoach(lesson && !lesson.pick && lesson.actual && comparison
+    ? {...lesson, pick:lesson.actual, other:comparison, summary_label:label.textContent}
     : final || gState.last_decision);
   renderLiveEvalPanel();
 
@@ -302,7 +313,7 @@ function render(suppressModal = false) {
       }
     }
     const rt = r.ratings;
-    body += `<table class="score-table"><tr><th>玩家</th><th>本局变动</th><th>最新点数</th><th>操作分 (Satori)</th><th>运气分</th></tr>`;
+    body += `<table class="score-table"><tr><th>玩家</th><th>本局变动</th><th>最新点数</th><th title="${SATORI_DISPLAY_NAME} 操作分">操作分</th><th>运气分</th></tr>`;
     for (let s = 0; s < 4; s++) {
       const d = r.deltas[s];
       const dCls = d > 0 ? "delta-pos" : (d < 0 ? "delta-neg" : "");
@@ -312,7 +323,7 @@ function render(suppressModal = false) {
         const ps = rt.play_scores[s];
         const mr = rt.match_rates[s];
         const pColor = ps >= 85 ? "#4ade80" : (ps >= 68 ? "#f5c542" : "#f87171");
-        playCell = `<b style="color:${pColor};">${ps}</b>` + (mr !== null && mr !== undefined ? ` <small style="color:#94a3b8;">(${mr}%)</small>` : "");
+        if (ps != null) playCell = `<b style="color:${pColor};">${ps}</b>` + (mr !== null && mr !== undefined ? ` <small style="color:#94a3b8;" title="本局妙手率">(${mr}%)</small>` : "");
         luckCell = luckCellHtml(rt.luck_scores?.[s], rt.luck_tags?.[s], rt.luck_summary?.[s]);
       }
       body += `<tr style="${hl}"><td>${gState.names[s]}</td><td class="${dCls}">${d > 0 ? "+" + d : d}</td><td><b>${r.scores[s]}</b></td><td>${playCell}</td><td>${luckCell}</td></tr>`;
@@ -340,7 +351,7 @@ function render(suppressModal = false) {
     const povSeat = rev ? (rev.pov_seat ?? 0) : 0;
     const revSeats = rev && Array.isArray(rev.seats) ? [...rev.seats].sort((a, b) => a.rank - b.rank) : null;
     const povRec = revSeats ? (revSeats.find(s => s.seat === povSeat) || revSeats[0]) : null;
-    const archivedId = rev ? rev.archived_id : null;
+    const archivedId = rev?.archive_ok === false ? null : rev?.archived_id;
 
     let body = `<h2>终局结算（${gState.game_mode === "4p-red-half" ? "南风场" : "东风场"}）</h2>`;
     if (revSeats) {
@@ -349,7 +360,7 @@ function render(suppressModal = false) {
         const hl = s.seat === povSeat ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
         const pColor = s.overall_play >= 85 ? "#4ade80" : (s.overall_play >= 72 ? "#fde68a" : "#fca5a5");
         const mTag = s.macro_tag ? ` <small style="color:#7dd3fc;">${s.macro_tag}</small>` : "";
-        body += `<tr class="${lightFirst && s.rank === 1 ? "first-light" : ""}" style="${hl}"><td>第 ${s.rank} 位</td><td>${s.name}</td><td><b>${s.score}</b></td><td><b style="color:${pColor};">${s.overall_play}</b>${mTag}</td><td>${luckCellHtml(s.overall_luck, s.overall_luck_tag, s.luck_summary)}</td><td>${s.bad_moves ?? 0}</td></tr>`;
+        body += `<tr class="${lightFirst && s.rank === 1 ? "first-light" : ""}" style="${hl}"><td>第 ${s.rank} 位</td><td>${s.name}</td><td><b>${s.score}</b></td><td><b style="color:${pColor};">${s.overall_play ?? "—"}</b>${mTag}</td><td>${luckCellHtml(s.overall_luck, s.overall_luck_tag, s.luck_summary)}</td><td>${s.bad_moves ?? 0}</td></tr>`;
       }
       body += `</table>`;
     } else {
@@ -373,6 +384,8 @@ function render(suppressModal = false) {
       body += `<div class="win-box" style="font-size:12px;border-color:rgba(248,113,113,0.35);color:#fca5a5;">
         四家复盘未完成：${playFullReviewError}
       </div>`;
+    } else if (rev && !archivedId) {
+      body += '<div class="win-box" style="color:#fca5a5;">四家复盘已完成，牌谱保存失败。</div>';
     } else if (rev && povRec) {
       const badN = povRec.bad_moves ?? 0;
       body += `<div class="win-box" style="font-size:12px;border-color:rgba(74,222,128,0.35);">
@@ -528,22 +541,42 @@ async function afterStateUpdate(before = null) {
   }
 }
 
+function playPost(body = {}) {
+  return {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({...body, session_id:gState?.session_id, rev:gState?.rev}),
+  };
+}
+
+function acceptPlayState(data) {
+  const state = checkedSatori(data);
+  if (state.stale || state.session_id !== gState?.session_id) {
+    clearMajsoulPlayBar();
+    playShowHiddenHands = false;
+    _resetPlayFullReview();
+  }
+  gState = state;
+  if (state.stale) showToast("对局已更新，已同步最新牌面");
+  return !state.stale;
+}
+
 async function stepBotOnce() {
   botTimer = null;
   if (busy || !gState || !gState.waiting_for_bots || gState.pending_round_summary || gState.game_over) return;
   let before = gState;
   busy = true;
   try {
-    const res = await fetch("/api/step_bot", { method: "POST" });
+    const res = await fetch("/api/step_bot", playPost());
     if (!res.ok) throw new Error(String(res.status));
-    gState = checkedSatori(await res.json());
+    if (!acceptPlayState(await res.json())) before = null;
   } catch (err) {
     before = null;
     console.error(err);
     try {
       const state = await fetch("/api/state");
       if (!state.ok) throw new Error(String(state.status));
-      gState = checkedSatori(await state.json());
+      acceptPlayState(await state.json());
     } catch (syncError) {
       console.error(syncError);
       botTimer = setTimeout(stepBotOnce, Math.max(800, botSpeedMs));
@@ -557,14 +590,17 @@ async function stepBotOnce() {
 
 async function fetchState() {
   clearBotTimer();
+  const before = gState;
   const res = await fetch("/api/state");
   if (!res.ok) throw new Error(String(res.status));
-  gState = checkedSatori(await res.json());
+  const data = await res.json();
+  if (before !== gState || busy) return;
+  acceptPlayState(data);
   if (gState && gState.app_version) {
     const vStr = "v" + gState.app_version;
     const bv = document.getElementById("brandVer");
     if (bv) bv.textContent = vStr;
-    document.title = `魂天道场 ${vStr} · ${SATORI_MODEL_TAG} 日麻训练台`;
+    document.title = `魂天道场 ${vStr} · ${SATORI_DISPLAY_NAME} 日麻训练台`;
   }
   await afterStateUpdate();
 }
@@ -572,7 +608,8 @@ async function fetchState() {
 function roundLessonCard(d) {
   const title = evidenceText(d.summary_label || ("本局一课 · 第"+d.turn+"巡"));
   const text = evidenceText(d.text) + evidenceText(d.plan);
-  if (!d.actual || !d.best) {
+  const comparison = d.agreed ? d.other : d.best;
+  if (!d.actual) {
     return `<div class="round-lesson"><b>${title} · ${lastMoveVerdict(d)}</b><span>${text}</span></div>`;
   }
   const row = (label,move) => `<tr><th>${label}</th><td>${evidenceText(puzzleActionName(move))}</td>
@@ -580,9 +617,12 @@ function roundLessonCard(d) {
     <td>${pointsText(move.attack?.expected_win_points) || "—"}</td>
     <td>${rateText(move.p_deal_in_now) || "—"}</td></tr>`;
   const verdict = puzzleGradeLabel(d.grade || puzzleGrade(d.actual));
+  const comparisonKey = comparison && actionKey(comparison);
+  const second = comparison && (comparisonKey == null || comparisonKey !== actionKey(d.actual))
+    ? row(d.agreed ? "对照" : "建议", comparison) : "";
   return `<div class="round-lesson"><b>${title} · ${verdict}${d.topic ? " · "+evidenceText(d.topic) : ""}</b>
     <table class="score-table"><tr><th></th><th>动作</th><th>顺位分差</th><th>和牌率</th><th>和牌均点</th><th>即铳率</th></tr>
-      ${row("实打",d.actual)}${row("建议",d.best)}</table><span>${text}</span></div>`;
+      ${row("实打",d.actual)}${second}</table><span>${text}</span></div>`;
 }
 
 // The lesson may precede the last undo snapshot. Match the native action
@@ -627,9 +667,9 @@ async function redoRoundLesson() {
     while (gState.replay.steps.length > step) {
       const previous = gState.replay.steps.length;
       if (!gState.can_undo) throw new Error("No undo snapshot");
-      const res = await fetch("/api/undo", {method:"POST"});
+      const res = await fetch("/api/undo", playPost());
       if (!res.ok) throw new Error(String(res.status));
-      gState = checkedSatori(await res.json());
+      if (!acceptPlayState(await res.json())) break;
       if (gState.replay.steps.length >= previous || gState.replay.steps.length < step)
         throw new Error("Unexpected replay position");
     }
@@ -652,11 +692,9 @@ async function doAction(idx) {
   playShowHiddenHands = false;
   busy = true;
   try {
-    const res = await fetch("/api/action", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action_idx: idx, action_id: before?.legal_actions?.find(a => a.idx === idx)?.action_id ?? undefined }),
-    });
+    const res = await fetch("/api/action", playPost({
+      action_idx: idx, action_id: before?.legal_actions?.find(a => a.idx === idx)?.action_id,
+    }));
     if (!res.ok) {
       const err = await res.text();
       console.error("Action failed:", err);
@@ -665,10 +703,10 @@ async function doAction(idx) {
       await fetchState();
       return;
     }
-    gState = checkedSatori(await res.json());
-    rememberChoice(before, idx);
+    const applied = acceptPlayState(await res.json());
+    if (applied) rememberChoice(before, idx);
     busy = false;
-    await afterStateUpdate(before);
+    await afterStateUpdate(applied ? before : null);
   } catch (e) {
     console.error(e);
     busy = false;
@@ -689,15 +727,9 @@ async function requestPlayUpdate(url, body, failure, onSuccess) {
   busy = true;
   let updated = false;
   try {
-    const options = { method: "POST" };
-    if (body) {
-      options.headers = { "Content-Type": "application/json" };
-      options.body = JSON.stringify(body);
-    }
-    const res = await fetch(url, options);
+    const res = await fetch(url, playPost(body));
     if (!res.ok) throw new Error(String(res.status));
-    gState = checkedSatori(await res.json());
-    updated = true;
+    updated = acceptPlayState(await res.json());
   } catch (err) {
     console.error(err);
     showToast(failure);
@@ -706,7 +738,7 @@ async function requestPlayUpdate(url, body, failure, onSuccess) {
   }
   if (updated) onSuccess?.();
   if (updated && url === "/api/next_round" && gState.game_over && activeTab === "play" && !libraryOpen && !document.hidden) animateSettlement = true;
-  if (updated || waiting || interrupted) await afterStateUpdate();
+  if (updated || gState?.stale || waiting || interrupted) await afterStateUpdate();
 }
 
 async function nextRound() {

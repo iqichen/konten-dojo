@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from threading import Lock
 
 from backend.ai.satori_identity import MODEL_TAG
-from backend.api.schemas import ExplainDiffReq
+from backend.ai.satori_scoring import build_table_danger
+from backend.api.schemas import ExplainCallReq, ExplainDiffReq
 from backend.engine.session import GameSession
 from backend.engine.seat_history import public_history
 from backend.puzzle.puzzle_gen import PuzzleBank
@@ -27,6 +28,64 @@ def move(tile, pt=0., risk=.01, value=4000, win=.2, **ledger):
                   route_probs=routes, **{k: [p/6]*6 for k, p in routes.items()})
     return dict(native_cut(tile, pt*17.76), relative_pt=pt, ledger_vs_best=parts, attack=attack,
                 p_deal_in_now=risk, conditional_loss=5500, radar_v=3)
+
+
+class TableDangerTests(TestCase):
+    @staticmethod
+    def decision():
+        threats = [dict(relative=r) for r in ("shimocha", "toimen", "kamicha")]
+        rows = [dict(joint_deal_in_prob=0, opponents=[dict(t, deal_in_prob=0) for t in threats])
+                for _ in range(37)]
+        for row, p in zip(rows, [.02999, .03, .07999, .08, .14999, .15]):
+            row["joint_deal_in_prob"] = p
+        rows[0]["joint_deal_in_prob"] = .9
+        rows[0]["calibrated_deal_in_prob"] = .02999
+        for o, p in zip(rows[1]["opponents"], [.0049, .005, .02]):
+            o.update(deal_in_prob=p, cond_loss_points=6800.4)
+        for o, p in zip(rows[8]["opponents"], [0, .139, .52]):
+            o["deal_in_prob"] = p
+        return dict(defense=rows, opponent_threats=threats, actions=[])
+
+    def test_thresholds_and_relative_seats(self):
+        decision = self.decision()
+        danger = build_table_danger(decision)
+        self.assertEqual({k: v["tier"] for k, v in danger["tiles"].items()},
+                         {"2m": "mid", "3m": "mid", "4m": "hi", "5m": "hi", "6m": "max"})
+        self.assertEqual(danger["tiles"]["2m"]["opponents"], [
+            dict(relative="kamicha", p=.02, loss=6800), dict(relative="toimen", p=.005, loss=6800)])
+        self.assertIsNone(danger["seats"][0])
+        self.assertEqual([(s["meter"], s["level"]) for s in danger["seats"][1:]],
+                         [(0, "low"), (12, "mid"), (45, "hi")])
+        decision["defense"] = decision["defense"][:34]
+        hand = build_table_danger(decision, [False, True], ["5mr", "5m"])
+        self.assertEqual(set(hand["tiles"]), {"5mr", "5m"})
+        self.assertEqual(hand["seats"][1]["meter"], 55)
+        self.assertEqual(hand["seats"][1]["level"], "hi")
+        self.assertIsNone(build_table_danger(dict(decision, defense=None)))
+        self.assertIsNone(build_table_danger(dict(decision, opponent_threats=None)))
+
+    def test_live_ui_and_choice_share_one_evaluation(self):
+        with (patch("backend.engine.session.SatoriModel.get") as get_model,
+              patch("backend.engine.session.PlayerState") as player):
+            player.return_value.configure_mock(last_decision=None, at_turn=1, at_furiten=False,
+                                               self_riichi_accepted=False)
+            evaluate = get_model.return_value.evaluate_state
+            evaluate.return_value = self.decision()
+            session = GameSession(seed=3104, human_seat=2, init_state={"oya": 2})
+            first = session.get_ui_state()
+            self.assertIsNotNone(first["table_danger"])
+            self.assertEqual(session.get_ui_state()["table_danger"], first["table_danger"])
+            legal = session.obs_map[2].legal_actions()
+            chosen = legal[next(a["idx"] for a in first["legal_actions"] if a["kind"] == "discard")]
+            with (patch("backend.engine.session.selected_row", return_value={"action_id": 1}),
+                  patch.object(session, "_record_eval") as record,
+                  patch("backend.engine.session.live_feedback", return_value=None),
+                  patch("backend.engine.session.record_choice", return_value=None)):
+                session._review_human_choice(legal, chosen)
+            record.assert_called_once_with(2, evaluate.return_value, {"action_id": 1})
+            evaluate.assert_called_once_with(session.states[2], 2)
+            session._step_env({2: chosen})
+            self.assertIsNone(session._human_eval_cache)
 
 
 class NativeTeachingTests(TestCase):
@@ -104,6 +163,28 @@ class NativeTeachingTests(TestCase):
         for fact in ("副露和牌概率", "和牌率", "和牌均点", "跳过"):
             self.assertIn(fact, note[1])
 
+    def test_puzzle_call_evidence_and_player_selection(self):
+        from backend.api.server import api_puzzle_explain_call
+
+        view = board_for("1m 3m 5m 8m 2p 4p 6p 2s 3s 4s 8s P P")
+        pon = dict(action_id=631, mjai_type="pon", pai="P", consumed=["P", "P"])
+        passed = dict(action_id=680, mjai_type="none", pai=None, consumed=[])
+        rows = [{**move("P", win=.3), **pon}, {**move("P", -.05, value=6000), **passed}]
+        req = ExplainCallReq(board=view, first=pon, other=passed, model_tag=MODEL_TAG,
+                             evidence=rows, picked_action_id=680)
+        with patch("backend.api.server.call_feedback", wraps=call_feedback) as feedback:
+            tip = api_puzzle_explain_call(req)["call"]["tip"]
+            _, first, other, pick = feedback.call_args.args
+            self.assertIs(pick, other)
+            for side, row in zip((first, other), rows):
+                for key in ("attack", "ledger_vs_best", "relative_pt"):
+                    self.assertEqual(side[key], row[key])
+            self.assertIn("副露和牌概率", tip["lead"])
+            self.assertTrue(tip["follow"].startswith("跳过"))
+            req.evidence.reverse()
+            api_puzzle_explain_call(req)
+            self.assertNotIn("attack", feedback.call_args.args[1])
+
     def test_puzzle_cache_and_request_round_trip(self):
         rows = [move("5p"), move("4m", -.01)]
         cache = {r["pai"]: dict(shanten=1, ukeire=10, ukeire_kinds=3) for r in rows}
@@ -164,6 +245,6 @@ class NativeTeachingTests(TestCase):
         final = summary["final_decision"]
         self.assertEqual(final, summary["ratings"]["lesson"])
         self.assertEqual(final["turn"], 4)
-        history, _, actions = session.live_public_inputs(final["puzzle_id"], 80, None)
+        history, _, actions = session.live_public_inputs(final["puzzle_id"], 500, None, rows[1]["action_id"])
         self.assertEqual(history, public_history(events, seat))
         self.assertEqual([a["action_id"] for a in actions], [r["action_id"] for r in rows])

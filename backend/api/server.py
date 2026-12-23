@@ -18,8 +18,8 @@ from fastapi.staticfiles import StaticFiles
 from backend import APP_VERSION, ROOT
 from backend.engine.session import GameSession, InvalidGameAction
 from backend.teaching.discard_explanation import explain_discard
-from backend.teaching.live_calls import call_feedback
-from backend.ai.satori_identity import MODEL_TAG
+from backend.teaching.live_calls import call_feedback, puzzle_call_options
+from backend.ai.satori_identity import MODEL_DISPLAY_NAME, MODEL_TAG
 from backend.ai.satori_engine import DIFFICULTY_PRESETS, SatoriModel
 from backend.replay.majsoul_bridge import build_majsoul_replay_spec
 from backend.replay import paipu_store
@@ -27,7 +27,7 @@ from backend.puzzle.puzzle_gen import get_puzzle_bank
 from backend.replay.review_paipu import evaluate_all_seats, load_paipu_bytes
 from backend.api.schemas import (
     NewGameReq,
-    ActionReq,
+    ActionReq, SessionRevision,
     DiffReq,
     PuzzleReq,
     ExplainDiffReq,
@@ -42,7 +42,7 @@ from backend.api.schemas import (
     PaipuTagManageRequest,
     OpenSavedMajsoulReq,
     ImportPaipuUrlReq,
-    JobReq, SelectActionReq,
+    JobReq,
 )
 
 
@@ -96,7 +96,7 @@ async def _response_headers_middleware(request: Request, call_next):
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 _session: Optional[GameSession] = None
-_session_lock = threading.Lock()
+_session_lock = threading.RLock()
 
 
 def get_session() -> GameSession:
@@ -163,44 +163,65 @@ def userscript_file():
     )
 
 
+def _stale(req, sess):
+    return req is not None and (
+        (req.session_id is not None and req.session_id != sess._match_uid)
+        or (req.rev is not None and req.rev != sess._state_version)
+    )
+
+
+def _update_session(req, update):
+    with _session_lock:
+        sess = get_session()
+        if _stale(req, sess):
+            return dict(sess.get_ui_state(), stale=True)
+        return update(sess)
+
+
+def _replace_session(sess, state, req=None):
+    global _session
+    with _session_lock:
+        if _session is not None and _stale(req, _session):
+            return dict(_session.get_ui_state(), stale=True)
+        _session = sess
+        return state
+
+
 @app.get("/api/state")
 def api_state():
-    st = get_session().get_ui_state()
-    return st
+    with _session_lock:
+        return get_session().get_ui_state()
 
 
 @app.post("/api/new_game")
 def api_new_game(req: NewGameReq):
-    global _session
     sess = GameSession(req.game_mode, req.difficulties, req.auto_riichi_tsumogiri)
-    with _session_lock:
-        _session = sess
-    return sess.get_ui_state()
+    return _replace_session(sess, sess.get_ui_state())
 
 
 @app.post("/api/action")
 def api_action(req: ActionReq):
-    return get_session().apply_human_action(req.action_idx, req.action_id)
+    return _update_session(req, lambda s: s.apply_human_action(req.action_idx, req.action_id))
 
 
 @app.post("/api/undo")
-def api_undo():
-    return get_session().undo_last_human_action()
+def api_undo(req: Optional[SessionRevision] = None):
+    return _update_session(req, lambda s: s.undo_last_human_action())
 
 
 @app.post("/api/step_bot")
-def api_step_bot():
-    return get_session().step_one_bot()
+def api_step_bot(req: Optional[SessionRevision] = None):
+    return _update_session(req, lambda s: s.step_one_bot())
 
 
 @app.post("/api/next_round")
-def api_next_round():
-    return get_session().continue_next_round()
+def api_next_round(req: Optional[SessionRevision] = None):
+    return _update_session(req, lambda s: s.continue_next_round())
 
 
 @app.post("/api/set_difficulty")
 def api_set_difficulty(req: DiffReq):
-    return get_session().set_difficulties(req.difficulties)
+    return _update_session(req, lambda s: s.set_difficulties(req.difficulties))
 
 
 def _userscript_version() -> Optional[str]:
@@ -235,18 +256,7 @@ def api_public_rollout(req: PublicRolloutReq):
         bank = get_puzzle_bank()
         inputs = (get_session().live_public_inputs(req.puzzle_id, req.n, req.other_idx, req.other_id)
                   if req.puzzle_id.startswith("live:") else bank.public_inputs(req.puzzle_id))
-        return bank.start_analysis(*inputs, req.n, req.other_idx, base_job_id=req.base_job_id,
-                                   other_id=req.other_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post("/api/puzzle_select_action")
-def api_select_action(req: SelectActionReq):
-    try:
-        if req.other_idx is None and req.other_id is None:
-            raise ValueError("需要指定模拟动作")
-        return get_puzzle_bank().select_action(req.job_id, req.other_idx, req.other_id)
+        return bank.start_analysis(*inputs, req.n, req.other_idx, other_id=req.other_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -286,7 +296,18 @@ def api_puzzle_explain_diff(req: ExplainDiffReq):
 @app.post("/api/puzzle_explain_call")
 def api_puzzle_explain_call(req: ExplainCallReq):
     try:
-        result = call_feedback(req.board, req.first, req.other, req.first)
+        first, other = puzzle_call_options(req.first, req.other,
+                                           req.evidence if req.model_tag in (None, MODEL_TAG) else None)
+        selection = req.selection
+        if req.picked_action_id is not None:
+            matches = [key for key, row in (("first", first), ("other", other))
+                       if row.get("action_id") == req.picked_action_id]
+            matched = matches[0] if matches else "outside"
+            if len(matches) > 1 or (selection and selection != matched):
+                raise ValueError("鸣牌选择不匹配")
+            selection = matched
+        pick = {"first": first, "other": other, "outside": None}[selection or "first"]
+        result = call_feedback(req.board, first, other, pick)
         if not result:
             return {"call": None}
         topic, lead, follow, diagram = result
@@ -307,7 +328,6 @@ def api_puzzle_cancel_analysis(req: JobReq):
 
 @app.post("/api/import_game")
 def api_import_game(req: ImportGameReq):
-    global _session
     sess = GameSession(
         req.game_mode,
         _normalize_diffs(req.difficulties),
@@ -317,9 +337,7 @@ def api_import_game(req: ImportGameReq):
         init_state=req.init_state,
     )
     state = sess.replay_from_steps(req.steps)
-    with _session_lock:
-        _session = sess
-    return state
+    return _replace_session(sess, state, req)
 
 
 @app.post("/api/import_as_puzzle")
@@ -360,9 +378,14 @@ def _review_and_archive_paipu(
     res["paipu_id"] = pid
     entry = None
     try:
-        entry = paipu_store.archive_majsoul(raw_bytes, res, source_uuid=source_uuid, source=source)
-        res["archived_id"] = entry["id"]
+        entry = paipu_store.archive_majsoul(raw_bytes, res, source_uuid=source_uuid,
+                                           source=game.get("source", source))
+        if not entry or not entry.get("id"):
+            raise ValueError("缺少归档编号")
+        res.update(archived_id=entry["id"], archive_ok=True, archive_error=None)
     except Exception as arch_exc:
+        entry = None
+        res.update(archived_id=None, archive_ok=False, archive_error=str(arch_exc) or "归档失败")
         print(f"[牌谱归档] 自动归档跳过: {arch_exc}", flush=True)
     return res, entry
 
@@ -381,9 +404,11 @@ def api_review_all_seats(req: ReviewPaipuReq):
 
 
 @app.post("/api/review_current_play")
-def api_review_current_play():
+def api_review_current_play(req: Optional[SessionRevision] = None):
     sess = get_session()
     with sess.lock:
+        if _stale(req, sess):
+            raise HTTPException(status_code=409, detail="对局已更新，请同步牌面")
         if not sess.env.done():
             raise HTTPException(status_code=400, detail="当前对局尚未终局")
         if sess._full_review_cache is not None:
@@ -404,7 +429,7 @@ def api_review_current_play():
         with _session_lock:
             if _session is sess:
                 with sess.lock:
-                    if sess._state_version == version:
+                    if sess._state_version == version and res["archive_ok"]:
                         sess._full_review_cache = res
         return res
     except Exception as exc:
@@ -420,7 +445,7 @@ def api_paipu_list(category: str = "all"):
 def api_paipu_save(req: SavePaipuReq):
     try:
         entry = paipu_store.import_entry(vars(req), _review_and_archive_paipu)
-        return {"ok": True, "entry": entry}
+        return {"ok": True, "entry": entry, "archived_id": entry["id"], "archive_ok": True, "archive_error": None}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -510,7 +535,9 @@ def api_paipu_import_url(req: ImportPaipuUrlReq):
             source="tenhou",
             pov_override=tw_seat,
         )
-        return {"ok": True, "entry": entry, "review": res}
+        return {"ok": True, "entry": entry, "review": res,
+                "archived_id": res["archived_id"], "archive_ok": res["archive_ok"],
+                "archive_error": res["archive_error"]}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"天凤牌谱复盘失败：{exc}")
 
@@ -526,7 +553,7 @@ def api_review_saved(entry_id: str):
         with get_puzzle_bank().pause_background():
             result = evaluate_all_seats(game, model=SatoriModel.get())
         entry = paipu_store.refresh_review(entry_id, raw, result)
-        return {"ok": True, "entry": entry}
+        return {"ok": True, "entry": entry, "archived_id": entry["id"], "archive_ok": True, "archive_error": None}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="未找到该牌谱记录") from exc
     except ValueError as exc:
@@ -542,7 +569,7 @@ def api_paipu_open_majsoul(req: OpenSavedMajsoulReq):
     if meta.get("category") != "majsoul":
         raise HTTPException(status_code=400, detail="该条目不是雀魂牌谱")
     if meta.get("model_tag") != MODEL_TAG:
-        raise HTTPException(status_code=409, detail="请先用 Satori 重新复盘")
+        raise HTTPException(status_code=409, detail=f"请先用 {MODEL_DISPLAY_NAME} 重新复盘")
     seats = meta.get("seats") or []
     pov = int(req.pov_seat) if req.pov_seat is not None else int(meta.get("pov_seat", 0))
     s_rec = next((s for s in seats if int(s.get("seat", -1)) == pov), seats[0] if seats else None)
@@ -553,7 +580,7 @@ def api_paipu_open_majsoul(req: OpenSavedMajsoulReq):
     if req.item_index is not None:
         idx = int(req.item_index)
         if idx < 0 or idx >= len(bads):
-            raise HTTPException(status_code=400, detail="恶手索引越界")
+            raise HTTPException(status_code=400, detail="未找到这手恶手，请重新选择")
         items = [bads[idx]]
     else:
         items = bads
@@ -599,6 +626,9 @@ def api_majsoul_import_job(req: MajsoulImportJobReq):
     _store_import_job(job)
     return {
         "job_id": jid,
+        "source": game["source"],
+        "is_hanchan": game["is_hanchan"],
+        "wall_provenance": game["wall_provenance"],
         "url": f"http://127.0.0.1:8765/?import_job={jid}",
         "count": len(job["items"]),
     }
@@ -622,13 +652,15 @@ def _public_import_job(job):
         "player_name": job["player_name"],
         "room": job["room"],
         "wall_mode": job["wall_mode"],
+        "source": job["game"]["source"],
+        "wall_provenance": job["game"]["wall_provenance"],
+        "is_hanchan": job["game"]["is_hanchan"],
         "items": job["items"],
     }
 
 
 @app.post("/api/majsoul_load_turn")
 def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
-    global _session
     with _import_lock:
         job = _import_jobs.get(req.job_id)
         game = job["game"] if job else None
@@ -637,7 +669,7 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
     items = job["items"]
     idx = int(req.item_index)
     if idx < 0 or idx >= len(items):
-        raise HTTPException(status_code=400, detail="错题索引越界")
+        raise HTTPException(status_code=400, detail="未找到这道错题，请重新打开错题集")
     it = items[idx]
     w_mode = req.wall_mode if req.wall_mode in ("original", "random") else job["wall_mode"]
     try:
@@ -647,7 +679,6 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
             ev_idx=int(it["ev_idx"]),
             pov_seat=int(job["pov_seat"]),
             wall_mode=w_mode,
-            game_mode=("4p-red-east" if "东风" in str(game.get("room", "")) else "4p-red-half"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -660,6 +691,9 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
         "room": job["room"],
         "player_name": job["player_name"],
         "wall_mode": w_mode,
+        "source": spec["meta"]["source"],
+        "wall_provenance": spec["meta"]["wall_provenance"],
+        "is_hanchan": spec["meta"]["is_hanchan"],
         "label": it.get("label") or spec["meta"].get("round_label") or "",
         "turn": it.get("turn"),
         "actual": it.get("actual"),
@@ -677,10 +711,8 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
             init_state=spec["init_state"],
         )
         state = sess.replay_from_steps(spec["steps"])
-        with _session_lock:
-            _session = sess
         state["majsoul_meta"] = meta
-        return state
+        return _replace_session(sess, state, req)
 
     try:
         pz = get_puzzle_bank().build_puzzle_from_replay(

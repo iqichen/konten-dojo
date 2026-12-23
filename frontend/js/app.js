@@ -464,18 +464,28 @@ async function loadReplayIntoPlay(replayObj, toastMsg) {
     showToast("缺少回放种子，无法进入全局");
     return;
   }
-  stopRollout();
-  clearBotTimer();
-  const res = await fetch("/api/import_game", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(replayObj),
-  });
-  if (!res.ok) throw new Error(await res.text());
-  gState = checkedSatori(await res.json());
-  switchTab("play");
-  await afterStateUpdate();
-  showToast(toastMsg || `已进入全局：${gState.round_label}`);
+  if (await importPlayState("/api/import_game", replayObj)) {
+    showToast(toastMsg || `已进入全局：${gState.round_label}`);
+  }
+}
+
+async function importPlayState(url, payload) {
+  if (busy) throw new Error("操作处理中，请稍后重试");
+  busy = true;
+  try {
+    stopRollout();
+    clearBotTimer();
+    const res = await fetch(url, playPost(payload));
+    if (!res.ok) throw new Error(await res.text());
+    if (!acceptPlayState(await res.json())) return false;
+    msPlayContext = gState.majsoul_meta || null;
+    switchTab("play");
+    renderMajsoulPlayBar();
+    return true;
+  } finally {
+    busy = false;
+    if (gState) await afterStateUpdate();
+  }
 }
 
 async function takeOverPuzzleInPlay() {
@@ -540,7 +550,7 @@ async function applyImportedJson(data, targetTab = null) {
     ["seed", "game_mode", "difficulties", "auto_riichi_tsumogiri", "pov_seat", "init_state", "steps",
       "actual_idx", "actual_id", "actual_label"].filter(k => Object.hasOwn(data.replay, k)).map(k => [k, data.replay[k]]));
   if (replay) replay.steps ??= [];
-  if (!saved && !replay) throw new Error("这份存档缺少有效的 Satori 评分和回放数据，无法重新评估。");
+  if (!saved && !replay) throw new Error(`这份存档缺少有效的 ${SATORI_DISPLAY_NAME} 评分和回放数据，无法重新评估。`);
   const resolvedTab = targetTab || (
     activeTab === "play"
       ? "play"
@@ -550,7 +560,7 @@ async function applyImportedJson(data, targetTab = null) {
   if (resolvedTab === "play") {
     if (replay) {
       await loadReplayIntoPlay(replay);
-      if (legacy) showToast("已还原旧版回放，使用 Satori 3.0 评分");
+      if (legacy) showToast(`已还原旧版回放，使用 ${SATORI_DISPLAY_NAME} 评分`);
       return;
     }
     showToast("缺少回放种子，请在何切中导入");
@@ -559,6 +569,7 @@ async function applyImportedJson(data, targetTab = null) {
 
   // Target tab is "puzzle" (何切)
   stopRollout();
+  if (msJob) exitMajsoulQueue(true);
   if (activeTab !== "puzzle") switchTab("puzzle", false);
   syncCurrentPuzzleHistory();
   if (saved && !replay) {
@@ -642,7 +653,7 @@ async function applyImportedJson(data, targetTab = null) {
   }
 
   const before = pzData;
-  showToast(legacy ? "正在还原旧版回放，由 Satori 3.0 重新评分…" : "正在还原牌局，由 Satori 重新评分…");
+  showToast(legacy ? `正在还原旧版回放，由 ${SATORI_DISPLAY_NAME} 重新评分…` : `正在还原牌局，由 ${SATORI_DISPLAY_NAME} 重新评分…`);
   const res = await fetch("/api/import_as_puzzle", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -662,7 +673,7 @@ async function applyImportedJson(data, targetTab = null) {
   pushPuzzleToHistory();
   renderPuzzle();
 
-  showToast(`Satori 已重评 ${pzData.board.round_label} 第 ${pzData.turn} 巡`);
+  showToast(`${SATORI_DISPLAY_NAME} 已重评 ${pzData.board.round_label} 第 ${pzData.turn} 巡`);
 }
 
 async function importJsonFile(file) {
@@ -744,11 +755,12 @@ document.addEventListener("keydown", (e) => {
 
 /* ===== Majsoul One-Click Import (Play 1: Mistake Queue, Play 2: Original/Random Wall Takeover) ===== */
 let msJob = null;
-let msJobIdx = 0;
+let msJobIdx = -1;
 let msPlayContext = null;
 let msPrewarmed = null; // { jobId, idx, numChoices, data }
 
 function prewarmNextMajsoulMistake(jobId, nextIdx, numChoices) {
+  const token = puzzleRequest;
   if (!msJob || msJob.job_id !== jobId || nextIdx >= msJob.items.length) return;
   if (msPrewarmed && msPrewarmed.jobId === jobId && msPrewarmed.idx === nextIdx && msPrewarmed.numChoices === numChoices) return;
   fetch("/api/majsoul_load_turn", {
@@ -764,7 +776,7 @@ function prewarmNextMajsoulMistake(jobId, nextIdx, numChoices) {
   })
     .then(r => (r.ok ? r.json() : null))
     .then(data => {
-      if (data && msJob && msJob.job_id === jobId) {
+      if (data && token === puzzleRequest && msJob && msJob.job_id === jobId) {
         msPrewarmed = { jobId, idx: nextIdx, numChoices, data };
       }
     })
@@ -795,13 +807,20 @@ function renderMajsoulQueueBar() {
 }
 
 function exitMajsoulQueue(silent = false) {
+  if (msJob) cancelPuzzleRequest();
+  msPrewarmed = null;
   msJob = null;
-  msJobIdx = 0;
+  msJobIdx = -1;
   renderMajsoulQueueBar();
   if (!silent) {
     showToast("已退出错题集，返回何切");
     loadPuzzle(true);
   }
+}
+
+function wallLabel(meta) {
+  if (meta?.wall_mode === "random") return "随机新牌山";
+  return meta?.wall_provenance === "original" ? "原牌山" : "重构牌山";
 }
 
 function renderMajsoulPlayBar() {
@@ -813,11 +832,12 @@ function renderMajsoulPlayBar() {
     return;
   }
   const m = msPlayContext;
-  const modeTag = m.wall_mode === "random" ? "随机新牌山" : "原牌山";
+  const modeTag = wallLabel(m);
+  const source = {tenhou:"天凤", dojo:"道场", majsoul:"雀魂"}[m.source] || "牌谱";
   bar.style.display = "inline-flex";
   bar.innerHTML = `
-    <span>雀魂 · ${m.label || ""} 第${m.turn || "?"}巡（${modeTag}）</span>
-    <button class="ms-q-btn" onclick="reloadMajsoulPlayTurn('original')" title="用雀魂原牌山从本巡重打">原牌山</button>
+    <span>${source} · ${m.label || ""} 第${m.turn || "?"}巡（${modeTag}）</span>
+    <button class="ms-q-btn" onclick="reloadMajsoulPlayTurn('original')">${wallLabel({...m, wall_mode:"original"})}</button>
     <button class="ms-q-btn" onclick="reloadMajsoulPlayTurn('random')" title="洗混剩余未知牌山从本巡重打">新牌山</button>
   `;
 }
@@ -829,19 +849,13 @@ function clearMajsoulPlayBar() {
 
 async function loadMajsoulMistakeItem(idx) {
   if (!msJob || !msJob.items || idx < 0 || idx >= msJob.items.length || pzLoading) return;
-  msJobIdx = idx;
+  const token = ++puzzleRequest;
   const before = pzData;
   stopRollout();
   pzLoading = true;
-  resetPuzzlePicks();
   renderMajsoulQueueBar();
   const btn = document.getElementById("genPuzzleBtn");
   if (btn) { btn.textContent = "还原中…"; btn.disabled = true; }
-  const optsEl = document.getElementById("pzOptions");
-  if (optsEl) {
-    optsEl.className = "pz-options";
-    optsEl.innerHTML = `<span style="grid-column:1/-1;color:#fde68a;font-size:12.5px;">正在还原牌谱并评分…</span>`;
-  }
   try {
     if (
       msPrewarmed &&
@@ -865,18 +879,24 @@ async function loadMajsoulMistakeItem(idx) {
       });
       if (!res.ok) throw new Error(await res.text());
       const next = checkedSatori(await res.json());
-      if (pzData !== before) return;
+      if (token !== puzzleRequest || pzData !== before) return;
       pzData = next;
     }
+    msJobIdx = idx;
+    resetPuzzlePicks();
     pushPuzzleToHistory();
     renderPuzzle();
 
     prewarmNextMajsoulMistake(msJob.job_id, idx + 1, pzNumChoices);
   } catch (e) {
+    if (token !== puzzleRequest) return;
     console.error(e);
     showToast("局面还原失败：" + (e.message || e));
   } finally {
+    if (token !== puzzleRequest) return;
     pzLoading = false;
+    const prev = document.getElementById('prevPzBtn');
+    if (prev) prev.disabled = pzHistIdx <= 0;
     if (btn) {
       btn.textContent = (msJob && msJobIdx + 1 < msJob.items.length) ? "下一错题 →" : "下一题 →";
       btn.disabled = false;
@@ -886,33 +906,13 @@ async function loadMajsoulMistakeItem(idx) {
 }
 
 async function loadMajsoulPlayTurn(jobId, itemIndex, wallMode = "original") {
-  stopRollout();
-  clearBotTimer();
-  const diffs = [
-    document.getElementById("diff1").value || "konten",
-    document.getElementById("diff2").value || "konten",
-    document.getElementById("diff3").value || "konten",
-  ];
-  showToast(wallMode === "random" ? "正在以新牌山还原局面…" : "正在以原牌山还原局面…");
   try {
-    const res = await fetch("/api/majsoul_load_turn", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        job_id: jobId,
-        item_index: itemIndex,
-        target_mode: "play",
-        wall_mode: wallMode,
-        difficulties: diffs,
-      }),
-    });
-    if (!res.ok) throw new Error(await res.text());
-    gState = checkedSatori(await res.json());
-    msPlayContext = gState.majsoul_meta || { job_id: jobId, item_index: itemIndex, wall_mode: wallMode };
-    switchTab("play");
-    renderMajsoulPlayBar();
-    await afterStateUpdate();
-    showToast(`已转入全局：${msPlayContext.label || ""} 第${msPlayContext.turn || "?"}巡（${wallMode === "random" ? "新牌山" : "原牌山"}）`);
+    const difficulties = [1, 2, 3].map(i => document.getElementById("diff" + i).value || "konten");
+    if (await importPlayState("/api/majsoul_load_turn", {
+      job_id: jobId, item_index: itemIndex, target_mode: "play", wall_mode: wallMode, difficulties,
+    })) {
+      showToast(`已转入全局：${msPlayContext?.label || ""}（${wallLabel(msPlayContext)}）`);
+    }
   } catch (e) {
     console.error(e);
     showToast("转全局失败：" + (e.message || e));
@@ -925,9 +925,10 @@ function reloadMajsoulPlayTurn(wallMode) {
 }
 
 async function startMajsoulMistakeJob(job) {
-  msJob = job;
-  msJobIdx = 0;
+  cancelPuzzleRequest();
   msPrewarmed = null;
+  msJobIdx = -1;
+  msJob = job;
   activeTab = "puzzle";
   _applyDockModeUi("puzzle");
   renderPuzzleStats();

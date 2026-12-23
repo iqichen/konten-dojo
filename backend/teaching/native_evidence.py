@@ -47,7 +47,7 @@ def _main_threat(row):
         seat = seats.get(str(opp.get("relative")))
         p, loss = opp.get("deal_in_prob"), opp.get("cond_loss_points")
         if seat and _number(p) and .001 <= p <= 1 and _number(loss) and loss > 0:
-            risks.append((p * loss, f"打给{seat}的概率为{p:.1%}，铳时均损约 {loss:.0f} 点"))
+            risks.append((p * loss, f"打给{seat}的概率为{p:.1%}，放铳均损约 {loss:.0f} 点"))
     return max(risks)[1] if risks else ""
 
 

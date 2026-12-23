@@ -20,6 +20,17 @@ def discard(name, agreed=True):
 
 
 class RoundLessonTests(unittest.TestCase):
+    def test_agreed_lesson_keeps_a_distinct_contrast(self):
+        events, seat, m = discard("paired-eight")
+        result = dict(actions=[m.pick, m.other], best_action_id=m.pick["action_id"])
+        for feedback in (None, dict(pick=m.pick, other=m.pick)):
+            moment = record_choice(m.end, m.turn, m.pick, result, feedback)
+            note = round_lesson(events, seat, [moment])
+            self.assertTrue(note["agreed"])
+            self.assertEqual(note["actual"], note["best"])
+            self.assertEqual(note["other"]["action_id"], m.other["action_id"])
+            self.assertNotEqual(note["actual"]["action_id"], note["other"]["action_id"])
+
     def test_same_visible_position_even_if_result_and_hidden_tiles_change(self):
         events, seat, m = discard("paired-eight")
         note = round_lesson(events, seat, [m])

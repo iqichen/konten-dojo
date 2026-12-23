@@ -30,13 +30,14 @@ from typing import List, Optional, Tuple
 
 
 from backend.ai.satori_state import TurnCounter
-from backend.ai.satori_scoring import EXCELLENT_MAX_PT, PT_TO_DELTA_Q
+from backend.ai.satori_scoring import decision_eligible, weighted_loss
 from backend.ai.satori_actions import menu_label
 from backend.engine.board_utils import (
     aggregate_game_luck,
     compute_kyoku_luck,
     compute_macro_play_bonus,
     compute_play_score,
+    aggregate_play_score,
     menu_weight,
     LUCK_VERSION,
 )
@@ -340,8 +341,17 @@ def _convert_majsoul(data: dict) -> dict:
             "events": mjai_evs,
         })
 
+    config = head.get("config") or {}
+    mode = config.get("mode")
+    if isinstance(mode, dict):
+        mode = mode.get("mode")
+    meta = config.get("meta") or {}
+    mode_id = meta.get("modeId", meta.get("mode_id"))
+    half = str(mode) != "1" if str(mode) in ("1", "2") else str(mode_id) not in ("2", "5", "8", "11", "15")
     return {
-        "source": "雀魂",
+        "source": "majsoul",
+        "is_hanchan": head.get("is_hanchan", half),
+        "wall_provenance": "original" if rounds_out and all(r["paishan"] for r in rounds_out) else "reconstructed",
         "room": head.get("roomName") or "雀魂四麻",
         "players": players,
         "pov_seat": pov_seat,
@@ -522,8 +532,11 @@ def _convert_tenhou_xml(raw_bytes: bytes) -> dict:
         last_r = rounds_out[-1]
         final_scores = [last_r["scores_start"][i] + last_r["deltas"][i] for i in range(4)]
 
+    go = root.find("GO")
     return {
-        "source": "天凤",
+        "source": "tenhou",
+        "is_hanchan": go is None or bool(int(go.get("type", "8")) & 8),
+        "wall_provenance": "reconstructed",
         "room": "天凤四麻",
         "players": players,
         "pov_seat": 0,
@@ -711,8 +724,13 @@ def _convert_tenhou_json(data: dict) -> dict:
             "events": mjai_evs,
         })
 
+    rule = data.get("rule") or {}
+    display = str(rule.get("disp", "") if isinstance(rule, dict) else rule)
+    half = "南" in display or "東" not in display
     return {
-        "source": "天凤",
+        "source": "tenhou",
+        "is_hanchan": data.get("is_hanchan", half),
+        "wall_provenance": "reconstructed",
         "room": room,
         "players": players,
         "pov_seat": 0,
@@ -757,7 +775,10 @@ def _convert_dojo_mjai(data: dict) -> dict:
     if len(final_scores) < 4:
         final_scores = (final_scores + [25000] * 4)[:4]
     return {
-        "source": str(data.get("source") or "道场"),
+        "source": "dojo",
+        "is_hanchan": data.get("is_hanchan", data.get("game_mode") != "4p-red-east"
+                               if data.get("game_mode") else data.get("room") != "道场·东风"),
+        "wall_provenance": "reconstructed",
         "room": str(data.get("room") or "道场全局"),
         "players": players[:4],
         "pov_seat": int(data.get("pov_seat", 0)) % 4,
@@ -852,13 +873,8 @@ def _score_decision(rd, i, pov, turn, decision):
         choice = resolve_actual(move, rows, following)
     except ValueError as exc:
         raise _UnmatchedAction(offset, exc) from exc
-    if trigger["type"] == "dahai" and move["type"] == "hora" and choice is rows[0]:
-        passed = next((a for a in rows if a["idx"] == 45), None)
-        if passed is not None:
-            pt = passed.get("relative_pt")
-            gap = -pt if pt is not None else (choice["q"] - passed["q"]) / PT_TO_DELTA_Q
-            if gap > EXCELLENT_MAX_PT:
-                return None
+    if not decision_eligible(rows, choice, trigger["type"]):
+        return None
     best = rows[0]
     loss, grade = grade_q(best["q"], choice["q"], choice.get("relative_pt"))
     if loss is None:
@@ -915,8 +931,7 @@ def _summarize_game(game, pov, decisions_by_round):
     tot_decs = 0
     tot_best = 0
     tot_bad = 0
-    tot_q = 0.0
-    tot_w = 0.0
+    round_totals = []
     tot_wins = 0
     tot_deal_ins = 0
     score_curve = []
@@ -924,11 +939,9 @@ def _summarize_game(game, pov, decisions_by_round):
     for rd, decs in zip(game["rounds"], decisions_by_round):
         evs = rd["events"]
         n_dec = len(decs)
-        # Only the historical play-score curve needs the converted scale.
-        q_sum = sum(min(max(0., -d["relative_pt"]) * PT_TO_DELTA_Q
-                        if d.get("relative_pt") is not None else d["q_loss"], 2.2)
-                    * d.get("weight", 1.0) for d in decs)
+        q_sum = sum(weighted_loss(d["q_loss"], d.get("weight", 1.0)) for d in decs)
         w_sum = sum(d.get("weight", 1.0) for d in decs)
+        round_totals.append((q_sum, w_sum))
         play_sc = compute_play_score(q_sum, w_sum)
         bads = [d for d in decs if d["is_bad"]]
 
@@ -946,8 +959,6 @@ def _summarize_game(game, pov, decisions_by_round):
         tot_decs += n_dec
         tot_best += sum(1 for d in decs if d["is_best"])
         tot_bad += len(bads)
-        tot_q += q_sum
-        tot_w += w_sum
         score_curve.append(rd["scores_start"][pov])
 
         round_reports.append({
@@ -975,14 +986,15 @@ def _summarize_game(game, pov, decisions_by_round):
 
     game_luck = aggregate_game_luck(round_reports)
     overall_luck = game_luck["score"]
-    base_play = compute_play_score(tot_q, tot_w)
     macro_bonus, macro_tag = compute_macro_play_bonus(overall_luck, pov_rank, game["final_scores"][pov], tot_deal_ins)
-    overall_play = max(0, min(100, base_play + macro_bonus))
+    overall_play = aggregate_play_score(round_totals, macro_bonus)
     match_rate = round(100.0 * tot_best / tot_decs, 1) if tot_decs else 0.0
 
     return {
         "model_tag": MODEL_TAG,
         "source": game["source"],
+        "is_hanchan": game.get("is_hanchan", True),
+        "wall_provenance": game.get("wall_provenance", "reconstructed"),
         "room": game["room"],
         "pov_seat": pov,
         "pov_name": game["players"][pov],
@@ -1041,6 +1053,8 @@ def evaluate_all_seats(raw_or_game, model: Optional[SatoriModel] = None) -> dict
     return {
         "model_tag": MODEL_TAG,
         "source": game["source"],
+        "is_hanchan": game.get("is_hanchan", True),
+        "wall_provenance": game.get("wall_provenance", "reconstructed"),
         "room": game["room"],
         "pov_seat": game["pov_seat"],
         "num_rounds": len(game["rounds"]),
@@ -1070,7 +1084,7 @@ def main() -> int:
     )
     for r in report["rounds"]:
         dt = f"{r['delta']:+d}" if r["delta"] != 0 else "±0"
-        print(f"  {r['label']:<8} {dt:>7} | 操作 {r['play_score']:>3} | 运气 {r['luck_score']:>2}（{r['luck_tag']}） | 恶手 {len(r['bad_moves'])}")
+        print(f"  {r['label']:<8} {dt:>7} | 操作 {str(r['play_score']):>3} | 运气 {r['luck_score']:>2}（{r['luck_tag']}） | 恶手 {len(r['bad_moves'])}")
     return 0
 
 

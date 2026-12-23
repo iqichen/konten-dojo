@@ -11,7 +11,7 @@ from weakref import WeakSet
 import numpy as np
 
 from .bundle import load_bundle
-from .satori_identity import DEFAULT_BOT, MODEL_TAG
+from .satori_identity import DEFAULT_BOT, MODEL_DISPLAY_NAME, MODEL_TAG
 from .satori_actions import (
     ACTION_SPACE, TILE_CN, TILE_NAMES_37, action_idx_to_label, action_idx_to_mjai,
     akaize_if_5, decode_actions, match_idx_to_legal, match_mjai_to_legal,
@@ -27,28 +27,28 @@ from .satori_state import PlayerState, visible_event
 
 DIFFICULTY_PRESETS = {
     "konten": {
-        "label": f"魂天 (满血 {MODEL_TAG})",
+        "label": f"魂天（{MODEL_DISPLAY_NAME}）",
         "short": "魂天",
         "epsilon": 0.0,
         "temp": 0.15,
         "top_p": 1.0,
     },
     "saint": {
-        "label": "雀圣 (微扰动)",
+        "label": "雀圣（微扰动）",
         "short": "雀圣",
         "epsilon": 0.30,
         "temp": 0.60,
         "top_p": 0.88,
     },
     "master": {
-        "label": "雀豪 (中等难度)",
+        "label": "雀豪（中等难度）",
         "short": "雀豪",
         "epsilon": 0.55,
         "temp": 1.20,
         "top_p": 0.90,
     },
     "expert": {
-        "label": "雀杰 (入门难度)",
+        "label": "雀杰（入门难度）",
         "short": "雀杰",
         "epsilon": 0.80,
         "temp": 2.10,

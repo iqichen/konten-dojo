@@ -130,11 +130,11 @@ test("4.2 mounts a compact panel with Pages update URL, inline settings tray and
   assert.equal(api.nodes["#menu"].hidden,true);
   assert.equal(api.nodes.section.style.width,"");
   assert.equal(api.nodes.section.style.height,"");
-  assert.equal(api.nodes["#status"].textContent,"等待抓谱");
+  assert.equal(api.nodes["#status"].textContent,"等待打开牌谱");
   api.state.pbRoot = {};
   api.renderUi();
-  assert.match(api.nodes["#meta"].innerHTML,/抓谱就绪/);
-  assert.equal(api.nodes["#status"].textContent,"等待抓谱");
+  assert.match(api.nodes["#meta"].innerHTML,/牌谱监听就绪/);
+  assert.equal(api.nodes["#status"].textContent,"等待打开牌谱");
   assert.match(api.renderActionPill(45,"跳过"),/>过</);
   assert.match(api.renderActionPill(13,"切五筒（手切）"),/>5筒（手切）</);
   assert.match(api.renderActionPill(113,"立直·切五筒（摸切）"),/>立直切5筒（摸切）</);
@@ -164,10 +164,10 @@ test("overview, seat switch, detail actions, selected review URL and collapse",a
   nodes["#pill"].onclick({});
   assert.equal(nodes["#status"].textContent,"本地在线");
   assert.equal(api.host.dataset.loading,"false");
-  assert.match(nodes["#meta"].innerHTML,/select[^]*1位 · 85分 · 玉半[^]*satori-3.0/);
+  assert.match(nodes["#meta"].innerHTML,/select[^]*1位 · 85分 · 玉半[^]*Satori 3\.0/);
   assert.match(nodes.main.innerHTML,/操作分[^]*运气分[^]*妙手率[^]*恶手[^]*玩家&lt;2&gt;[^]*本家[^]*91%/);
   assert.equal(nodes.main.innerHTML.match(/data-seat=/g).length,4);
-  assert.match(nodes.footer.innerHTML,/错题集\(1\)[^]*导出JSON[^]*在道场打开/);
+  assert.match(nodes.footer.innerHTML,/错题集（1）[^]*导出 JSON[^]*在道场打开/);
   click({act:"mistakes"});
   assert.equal(api.requests.at(-1)[1].mode,"mistakes");
   assert.equal(api.requests.at(-1)[1].pov_seat,2);
@@ -185,7 +185,8 @@ test("overview, seat switch, detail actions, selected review URL and collapse",a
   click({act:"open"});
   assert.equal(api.opened.pop(),`http://127.0.0.1:8765/?review=${encodeURIComponent(review.archived_id)}&seat=0`);
   api.openReview({paipu_id:"a&b"},2);
-  assert.equal(api.opened.pop(),"http://127.0.0.1:8765/?review=a%26b&seat=2");
+  api.openReview({...review,archive_ok:false},2);
+  assert.equal(api.opened.length,0);
   click({act:"back"});
   click({act:"collapse"});
   assert.equal(nodes.section.hidden,true);
@@ -332,7 +333,7 @@ test("no network retry, honest offline state, blocked popups and model mismatch"
   assert.equal(api.requests.length,1);
   await api.requestDojoAllSeats(rep);
   api.renderUi();
-  assert.equal(api.nodes["#status"].textContent,"已抓谱·道场离线");
+  assert.equal(api.nodes["#status"].textContent,"已读取牌谱 · 道场离线");
   const blocked = browser({blocked:true});
   await blocked.sendToDojo(rep,review,seat,"play",[{}]);
   assert.equal(blocked.toast.textContent,"浏览器拦截了新标签页，请允许弹出窗口");
@@ -341,7 +342,7 @@ test("no network retry, honest offline state, blocked popups and model mismatch"
   assert.equal(blocked.toast.className,"show");
   const stale = browser({reply:{...review,model_tag:"Satori 1.0"}});
   await stale.requestDojoAllSeats(rep);
-  assert.match(stale.state.aiScores.get(rep.uuid).error,/satori-3\.0/);
+  assert.match(stale.state.aiScores.get(rep.uuid).error,/Satori 3\.0/);
 });
 
 test("queued WebSocket frames retain socket identity, consume once and expire",()=>{

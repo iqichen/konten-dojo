@@ -9,7 +9,10 @@ from backend.ai.satori_state import TurnCounter, _Hand
 from backend.analysis.rollout_driver import advance_tables
 from backend.analysis.sim_turn import extract_turn_snapshot, run_paired_simulation
 from backend.engine import board_utils
+from backend.engine.session import GameSession
+from backend.puzzle import puzzle_gen
 from backend.puzzle.puzzle_gen import PuzzleBank
+from backend.replay.majsoul_bridge import build_majsoul_replay_spec
 from backend.replay import review_paipu as review
 from backend.teaching import live_coach, radar
 from tests.lesson_fixtures import native_cut
@@ -55,7 +58,72 @@ class TurnTests(TestCase):
                 run_paired_simulation(None, {}, [], trials=n)
 
 
+class ReplayApiTests(TestCase):
+    def test_stale_actions_and_import_cannot_change_current_session(self):
+        from backend.api import server
+        current = Mock(_match_uid="current", _state_version=4)
+        current.get_ui_state.return_value = dict(session_id="current", rev=4)
+        with patch.object(server, "_session", current):
+            for sid, rev in (("old", 4), ("current", 3)):
+                req = server.ActionReq(action_idx=0, session_id=sid, rev=rev)
+                for call in (server.api_action, server.api_step_bot, server.api_undo):
+                    self.assertEqual(call(req), dict(session_id="current", rev=4, stale=True))
+                self.assertTrue(server._replace_session(Mock(), {}, req)["stale"])
+                self.assertIs(server.get_session(), current)
+            current.apply_human_action.assert_not_called()
+            current.step_one_bot.assert_not_called()
+            current.undo_last_human_action.assert_not_called()
+            server.api_undo()
+            current.undo_last_human_action.assert_called_once()
+
+    def test_archive_failure_preserves_temporary_review_only(self):
+        from backend.api import server
+        with (patch.object(server, "load_paipu_bytes", return_value=dict(source="tenhou")),
+              patch.object(server, "_cache_paipu_game", return_value="temporary"),
+              patch.object(server, "get_puzzle_bank"), patch.object(server.SatoriModel, "get"),
+              patch.object(server, "evaluate_all_seats", return_value=dict(seats=[])),
+              patch.object(server.paipu_store, "archive_majsoul", side_effect=OSError("disk full"))):
+            result, entry = server._review_and_archive_paipu(b"test")
+        self.assertIsNone(entry)
+        self.assertEqual(result["paipu_id"], "temporary")
+        self.assertIsNone(result["archived_id"])
+        self.assertFalse(result["archive_ok"])
+        self.assertEqual(result["archive_error"], "disk full")
+
+
 class ScoringTests(TestCase):
+    def test_weighted_live_and_review_scores(self):
+        session = GameSession.__new__(GameSession)
+        session.human_seat = 0
+        session._match_eval = [dict(play=[], luck=[]) for _ in range(4)]
+        luck = dict(score=50, tag="", init_shanten=2, luck_factors={}, luck_summary="")
+        scores = [25000] * 4
+        game = dict(source="dojo", room="", players=list("ABCD"), final_scores=scores, rounds=[])
+        reports, live = [], []
+        for idx, losses in enumerate(([.8], [], [0.] * 8)):
+            rd = dict(idx=idx, label=str(idx), scores_start=scores, deltas=[0]*4, hora_info=[],
+                      events=[dict(type="tsumo", actor=1, pai="1m"),
+                              dict(type="dahai", actor=1, pai="2m", tsumogiri=False)])
+            game["rounds"].append(rd)
+            session._round_eval = session._make_empty_round_eval()
+            decisions = []
+            for loss in losses:
+                rows = [native_cut("1m"), native_cut("2m", -loss)]
+                result = dict(actions=rows, best_q=0., num_legal=2)
+                session._record_eval(1, result, rows[1])
+                decisions.append(review._score_decision(rd, 0, 1, 1, result))
+            reports.append(decisions)
+            with (patch("backend.engine.session.compute_kyoku_luck", return_value=luck),
+                  patch("backend.engine.session.round_lesson", return_value=None)):
+                live.append(session._compute_round_ratings([], {}, [], [0]*4)["play_scores"][1])
+        with (patch.object(review, "compute_kyoku_luck", return_value=luck),
+              patch.object(review, "aggregate_game_luck", return_value=luck)):
+            report = review._summarize_game(game, 1, reports)
+        self.assertIsNone(live[1])
+        self.assertEqual(live, [r["play_score"] for r in report["rounds"]])
+        self.assertEqual(report["overall_play"], board_utils.aggregate_play_score(session._match_eval[1]["play"]))
+        self.assertNotEqual(report["overall_play"], round((live[0] + live[2]) / 2))
+
     def test_ron_exclusion(self):
         def score(gap, trigger="dahai", decline=False):
             win = dict(type="hora", actor=0, target=1)
@@ -67,7 +135,16 @@ class ScoringTests(TestCase):
             if gap < 0:
                 rows.reverse()
                 rows[0]["relative_pt"], rows[1]["relative_pt"] = 0., gap
-            return review._score_decision(dict(events=events, idx=1), 0, 0, 4, dict(actions=rows))
+            result = dict(actions=rows, best_q=rows[0]["q"], num_legal=2)
+            scored = review._score_decision(dict(events=events, idx=1), 0, 0, 4, result)
+            session = GameSession.__new__(GameSession)
+            session.env = SimpleNamespace(mjai_log=events[:1])
+            session.human_seat = 1
+            session._round_eval = session._make_empty_round_eval()
+            choice = next(r for r in rows if r["idx"] == (45 if decline else 43))
+            session._record_eval(0, result, choice)
+            self.assertEqual(session._round_eval["decisions"][0], int(scored is not None))
+            return scored
 
         self.assertIsNone(score(.014001))
         self.assertEqual(score(.2, decline=True)["actual_idx"], 45)
@@ -102,6 +179,44 @@ class ScoringTests(TestCase):
 
 
 class TeachingTests(TestCase):
+    def test_replay_menu_retains_weaker_native_origin(self):
+        bank = PuzzleBank.__new__(PuzzleBank)
+        bank.model = Mock(tag="test")
+        bank._store_job_meta = Mock()
+        for drawn in (False, True):
+            best = native_cut("5p", drawn=not drawn)
+            actual = native_cut("5p", -2., drawn=drawn)
+            other = native_cut("6p", -.1)
+            rows = [best, other, actual]
+            with (patch.object(puzzle_gen, "count_visible_tiles", return_value=[]),
+                  patch.object(puzzle_gen, "discard_maps", return_value=({"5p": {}, "6p": {}}, {})),
+                  patch.object(puzzle_gen, "puzzle_trigger_cue", return_value=None),
+                  patch.object(puzzle_gen, "is_counter_intuitive", return_value=False),
+                  patch.object(puzzle_gen, "build_teaching_axes",
+                               side_effect=lambda b, c, *args: dict(action_id=c["action_id"]))):
+                puzzle, _ = bank._finalize_puzzle_obj(
+                    stage="all", turn=1, shanten=1, waits=[], at_furiten=False, state=None,
+                    board=dict(human_hand=["5p", "6p"]), all_cands=rows, selected=rows[:2],
+                    num_choices=2, env_snap=None, kyoku_events=[], pov_seat=0, replay_info={},
+                    imported=True, must_include_id=actual["action_id"])
+            self.assertEqual([o["action_id"] for o in puzzle["options"]], [r["action_id"] for r in rows])
+            picked, = [o for o in puzzle["options"] if o["is_actual"]]
+            self.assertEqual(picked["native_mjai"]["tsumogiri"], drawn)
+
+    def test_tenhou_east_takeover(self):
+        hands = " ".join(f'hai{s}="{",".join(str(i) for i in range(s, 52, 4))}"' for s in range(4))
+        raw = (f'<mjloggm><GO type="161"/><INIT seed="0,0,0,1,2,54" oya="0" '
+               f'ten="250,250,250,250" {hands}/><T53/></mjloggm>').encode()
+        game = review.load_paipu_bytes(raw)
+        self.assertFalse(game["is_hanchan"])
+        self.assertTrue(review.load_paipu_bytes(raw.replace(b"161", b"169"))["is_hanchan"])
+        spec = build_majsoul_replay_spec(game, round_idx=1, ev_idx=2, pov_seat=0)
+        self.assertEqual(spec["game_mode"], "4p-red-east")
+        self.assertFalse(spec["meta"]["is_hanchan"])
+        self.assertEqual(spec["meta"]["source"], "tenhou")
+        self.assertEqual(spec["meta"]["wall_provenance"], "reconstructed")
+        self.assertEqual(sorted(spec["init_state"]["wall"]), list(range(136)))
+
     def test_same_tile_origins(self):
         for reach in [False, True]:
             pair = [native_cut("5p", reach=reach, drawn=d) for d in (False, True)]

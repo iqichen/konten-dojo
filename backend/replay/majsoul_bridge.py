@@ -172,7 +172,7 @@ def build_majsoul_replay_spec(
     ev_idx: int,
     pov_seat: int,
     wall_mode: str = "original",
-    game_mode: str = "4p-red-half",
+    game_mode: Optional[str] = None,
 ) -> dict:
     """Build a unified Dojo replay spec (`seed`, `game_mode`, `pov_seat`, `init_state`, `steps`)
     for a specific Majsoul round and exact MJAI event index `ev_idx`.
@@ -208,7 +208,9 @@ def build_majsoul_replay_spec(
     kyotaku = _first_int(rd.get("kyotaku"), rd.get("liqibang"), sk.get("kyotaku"))
     pov = int(pov_seat) % 4
 
-    mode = game_mode if game_mode in ("4p-red-half", "4p-red-east") else "4p-red-half"
+    mode = "4p-red-half" if game.get("is_hanchan", True) else "4p-red-east"
+    if game_mode in ("4p-red-half", "4p-red-east"):
+        mode = game_mode
     env = riichienv.RiichiEnv(game_mode=mode, seed=0)
     obs_map = env.reset(
         oya=oya,
@@ -318,7 +320,9 @@ def build_majsoul_replay_spec(
         "init_state": init_state,
         "steps": steps,
         "meta": {
-            "source": "majsoul",
+            "source": game.get("source", "majsoul"),
+            "wall_provenance": "original" if ps_str else "reconstructed",
+            "is_hanchan": mode == "4p-red-half",
             "room": game.get("room") or "雀魂",
             "round_idx": rd.get("idx"),
             "round_label": rd.get("label") or "",

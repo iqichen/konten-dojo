@@ -9,12 +9,17 @@ class NewGameReq(BaseModel):
     auto_riichi_tsumogiri: bool = True
 
 
-class ActionReq(BaseModel):
+class SessionRevision(BaseModel):
+    session_id: Optional[str] = None
+    rev: Optional[int] = None
+
+
+class ActionReq(SessionRevision):
     action_idx: int
     action_id: Optional[int] = Field(default=None, ge=0, le=681)
 
 
-class DiffReq(BaseModel):
+class DiffReq(SessionRevision):
     difficulties: List[str]
 
 
@@ -24,12 +29,15 @@ class PuzzleReq(BaseModel):
     level: Literal["silver", "gold", "jade", "throne", "guided", "standard", "challenge"] = "gold"
 
 
-class ExplainDiffReq(BaseModel):
+class TeachingReq(BaseModel):
     model_tag: Optional[str] = None
     # Keep the full native attack distributions and action-local rule metrics.
     evidence: Optional[List[dict]] = Field(
         default=None, validation_alias=AliasChoices("evidence", "teachingEvidence"))
     board: dict
+
+
+class ExplainDiffReq(TeachingReq):
     ai_pai: str
     user_pai: str
     ai_reach: bool = False
@@ -37,10 +45,11 @@ class ExplainDiffReq(BaseModel):
     draws: Optional[List[str]] = None
 
 
-class ExplainCallReq(BaseModel):
-    board: dict
+class ExplainCallReq(TeachingReq):
     first: dict
     other: dict
+    picked_action_id: Optional[int] = Field(default=None, ge=0, le=681)
+    selection: Optional[Literal["first", "other", "outside"]] = None
 
 
 class PublicRolloutReq(BaseModel):
@@ -48,8 +57,7 @@ class PublicRolloutReq(BaseModel):
     puzzle_id: str = Field(min_length=1)
     other_idx: Optional[int] = None
     other_id: Optional[int] = Field(default=None, ge=0, le=681)
-    base_job_id: Optional[str] = None
-    n: Literal[80, 500] = 80
+    n: Literal[500] = 500
 
 
 class JobReq(BaseModel):
@@ -57,12 +65,7 @@ class JobReq(BaseModel):
     job_id: str = Field(min_length=1)
 
 
-class SelectActionReq(JobReq):
-    other_idx: Optional[int] = None
-    other_id: Optional[int] = Field(default=None, ge=0, le=681)
-
-
-class ImportGameReq(BaseModel):
+class ImportGameReq(SessionRevision):
     seed: int
     game_mode: str = "4p-red-half"
     difficulties: List[str] = ["saint", "saint", "saint"]
@@ -92,7 +95,7 @@ class MajsoulImportJobReq(BaseModel):
     items: List[dict] = []
 
 
-class MajsoulLoadTurnReq(BaseModel):
+class MajsoulLoadTurnReq(SessionRevision):
     job_id: str
     item_index: int = 0
     target_mode: str = "puzzle"  # "puzzle" | "play"

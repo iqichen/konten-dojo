@@ -3,7 +3,7 @@ from copy import deepcopy
 import math
 from numbers import Real
 
-from .satori_actions import decode_actions
+from .satori_actions import TILE_NAMES_37, decode_actions, mjai_to_deaka
 from .satori_identity import MODEL_TAG
 
 DISP_TEMP = 0.85
@@ -14,6 +14,22 @@ Q_BAD_MIN = 1.25
 EXCELLENT_MAX_PT = .014
 BAD_MIN_PT = .070
 PT_TO_DELTA_Q = 17.76328491467708
+
+
+def decision_eligible(rows, choice, trigger):
+    if len(rows) <= 1:
+        return False
+    if trigger == "dahai" and choice["idx"] == 43 and choice["action_id"] == rows[0]["action_id"]:
+        passed = next((a for a in rows if a["idx"] == 45), None)
+        if passed is not None:
+            pt = passed.get("relative_pt")
+            gap = -pt if pt is not None else (choice["q"] - passed["q"]) / PT_TO_DELTA_Q
+            return gap <= EXCELLENT_MAX_PT
+    return True
+
+
+def weighted_loss(loss, weight):
+    return min(loss, 2.2) * weight
 
 
 def grade_q(best_q, chosen_q, relative_pt=None):
@@ -46,6 +62,50 @@ def decision_loss(action):
     return float(delta)
 
 
+def build_table_danger(decision, riichi_declared=None, hand_tiles=None):
+    """Summarize native defense in POV order, using all rows for seat pressure."""
+    defense = (decision or {}).get("defense")
+    threats = (decision or {}).get("opponent_threats")
+    if not defense or not threats or len(threats) != 3:
+        return None
+
+    seats = [None]
+    for j, th in enumerate(threats):
+        s = j + 1
+        mass = sum(row["opponents"][j]["deal_in_prob"] for row in defense)
+        riichi = bool(riichi_declared and len(riichi_declared) > s and riichi_declared[s])
+        meter = min(100, round(mass / 1.2 * 100))
+        if riichi:
+            meter = max(55, meter)
+        seats.append(dict(
+            seat=s, relative=th.get("relative"), meter=meter,
+            level="hi" if meter >= 45 else "mid" if meter >= 12 else "low",
+            mean_loss=round(th.get("mean_cond_loss_points") or 0),
+            mangan_prob=round(float(th.get("mangan_plus_prob") or 0), 3),
+            mangan_threat=bool(th.get("mangan_threat")),
+            top3=[dict(pai=t["pai"], p=round(float(t["deal_in_prob"]), 4))
+                  for t in (th.get("top5") or [])[:3] if (t.get("deal_in_prob") or 0) >= .005],
+        ))
+
+    rows = {row.get("pai") or TILE_NAMES_37[row.get("tile", i)]: row
+            for i, row in enumerate(defense)}
+    tiles = {}
+    for pai in rows if hand_tiles is None else dict.fromkeys(hand_tiles):
+        row = rows.get(pai) or rows.get(mjai_to_deaka(pai))
+        if not row:
+            continue
+        p = row.get("calibrated_deal_in_prob", row.get("joint_deal_in_prob", 0.))
+        if p is None or p < .03:
+            continue
+        opponents = [dict(relative=o["relative"], p=round(float(o["deal_in_prob"]), 4),
+                          loss=round(float(o.get("cond_loss_points") or 0)))
+                     for o in row["opponents"] if o["deal_in_prob"] >= .005]
+        opponents.sort(key=lambda o: o["p"], reverse=True)
+        tiles[pai] = dict(p=round(float(p), 4), opponents=opponents,
+                          tier="max" if p >= .15 else "hi" if p >= .08 else "mid")
+    return dict(seats=seats, tiles=tiles)
+
+
 def normalize_decision(analysis):
     if analysis is None:
         return None
@@ -68,7 +128,7 @@ def normalize_decision(analysis):
                    prob=100 * p, relative_pt=row.get("relative_pt"), p_deal_in_now=immediate,
                    conditional_loss=conditional, opponents=d.get("opponents", []),
                    attack=row.get("attack"), model_axes=row.get("model_axes"),
-                   ledger_vs_best=row.get("ledger_vs_best"), attribution_available=False)
+                   ledger_vs_best=row.get("ledger_vs_best"))
         row["p_win"] = (row["attack"] or {}).get("total_win_prob")
     best = rows[0]
     if best["q_loss"] not in (None, 0.):

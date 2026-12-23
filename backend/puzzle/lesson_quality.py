@@ -86,11 +86,15 @@ def rating(row):
             q if q is not None and isfinite(q) else float("-inf"))
 
 
-def ranked_unique(rows):
+def ranked_unique(rows, *, actual=None):
     distinct = {}
     for row in sorted(rows, key=rating, reverse=True):
         distinct.setdefault(move_key(row), row)
-    return list(distinct.values())
+    ranked = list(distinct.values())
+    if actual is not None and all(r["action_id"] != actual["action_id"] for r in ranked):
+        ranked.append(actual)
+        ranked.sort(key=rating, reverse=True)
+    return ranked
 
 
 def level_fit_score(level, topic, ranked_rows, contrast_pair, *, relaxed=False):

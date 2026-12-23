@@ -7,7 +7,14 @@ const DIFF_OPTS = [
 ];
 
 let gState = null;
-const SATORI_MODEL_TAG = "satori-3.0";
+const SATORI_MODEL_VERSION = "3.0";
+const SATORI_MODEL_TAG = `satori-${SATORI_MODEL_VERSION}`;
+const SATORI_DISPLAY_NAME = `Satori ${SATORI_MODEL_VERSION}`;
+function formatModelName(tag) {
+  if (!tag || tag === SATORI_MODEL_TAG || tag === SATORI_DISPLAY_NAME) return SATORI_DISPLAY_NAME;
+  const m = String(tag).match(/^satori[-\s]?(\d+(?:\.\d+)*)$/i);
+  return m ? `Satori ${m[1]}` : String(tag);
+}
 function checkedSatori(data) {
   if (data?.model_tag !== SATORI_MODEL_TAG) throw new Error("模型版本不匹配，请刷新后重试。");
   return data;
@@ -53,7 +60,7 @@ function showToast(msg) {
 
 function deaka(p) { return p && p.endsWith("r") ? p.slice(0, -1) : p; }
 
-function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", skipDoraGlow=false) {
+function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", skipDoraGlow=false, detail="") {
   if (!pai) return "";
   const isRed = pai.endsWith("r");
   const d = deaka(pai);
@@ -64,7 +71,38 @@ function tileHtmlForBoard(pai, doraTiles, size="sm", extraCls="", onClickJs="", 
   cls += extraCls;
   const clickAttr = onClickJs ? `onclick="${onClickJs}"` : "";
   const previewAttr = extraCls.includes("play-discard") ? `data-pai="${pai}" tabindex="0"` : "";
-  return `<div class="${cls}" data-tile-key="${d}" ${clickAttr} ${previewAttr} title="${pai}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${pai}" /></div>`;
+  const tileName = previewTileName(pai) || pai;
+  return `<div class="${cls}" data-tile-key="${d}" ${clickAttr} ${previewAttr} title="${tileName}${detail ? " · " + detail : ""}"><img src="/static/tiles/${tileSvgName(pai)}" alt="${tileName}" /></div>`;
+}
+
+const dangerSeats = {shimocha:"下家", toimen:"对家", kamicha:"上家"};
+const dangerPct = p => (p * 100).toFixed(1) + "%";
+
+function seatThreatParts(threat, seat) {
+  if (!threat) return {cls:"", title:"", loss:"", bar:""};
+  const level = ["hi", "mid"].includes(threat.level) ? threat.level : "low";
+  const name = ["", "下家", "对家", "上家"][seat];
+  const top = (threat.top3 || []).map(t => `${previewTileName(t.pai)} ${dangerPct(t.p)}`).join(" / ");
+  const lossVal = Number(threat.mean_loss);
+  const title = `${name} · 放铳均损 ${lossVal} 点 · 满贯+ ${Math.round(threat.mangan_prob * 100)}%`
+    + (top ? ` · 高危牌：${top}` : "");
+  const loss = level === "low" ? "" : `<span class="seat-threat-loss ${level}${threat.mangan_threat ? " mangan" : ""}">${(lossVal / 1000).toFixed(1)}k</span>`;
+  const bar = `<span class="seat-threat-track"><i class="seat-threat-fill ${level}" style="width:${Math.max(8, threat.meter)}%"></i></span>`;
+  return {cls:` has-threat threat-${level}`, title, loss, bar};
+}
+
+function handTileHtml(pai, board, extra, clickJs, tagHtml="") {
+  const tiles = board.table_danger?.tiles;
+  const risk = tiles?.[pai] || tiles?.[deakaPai(pai)];
+  let title = "", bar = "";
+  if (risk && ["mid", "hi", "max"].includes(risk.tier)) {
+    const details = (risk.opponents || []).map(o =>
+      `${dangerSeats[o.relative]} ${dangerPct(o.p)} · 均损 ${Number(o.loss)} 点`).join(" / ");
+    title = `总即铳 ${dangerPct(risk.p)}` + (details ? `（${details}）` : "");
+    bar = `<i class="tile-danger-bar ${risk.tier}" title="${title}"></i>`;
+  }
+  const tile = tileHtmlForBoard(pai, board.dora_tiles, "lg", extra, clickJs, false, title);
+  return `<div class="hand-slot">${tagHtml}${tile}<span class="tile-danger-slot">${bar}</span></div>`;
 }
 
 const handHighlights = new WeakMap();
@@ -409,9 +447,11 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       const diff = selfScore - Number(board.scores[s] || 0);
       const diffTxt = diff > 0 ? `+${diff.toLocaleString("en-US")}` : (diff < 0 ? diff.toLocaleString("en-US") : "±0");
       const diffCol = diff > 0 ? "#86efac" : (diff < 0 ? "#fca5a5" : "#9ec4b6");
-      const chipCls = "seat-chip" + (isRiichi ? " riichi-on" : "") + (board.last_actor === s ? " active-turn" : "");
+      const threat = seatThreatParts(board.table_danger?.seats?.[s], s);
+      const chipCls = "seat-chip" + (isRiichi ? " riichi-on" : "") + (board.last_actor === s ? " active-turn" : "") + threat.cls;
       const rTxt = isRiichi ? ` <span class="riichi-tag">立直</span>` : "";
-      document.getElementById(id("seatInfo") + s).innerHTML = `<div class="${chipCls}" title="${board.names[s]} · ${board.scores[s]}点"><span>${seatRanks[s]}位</span> <span style="color:${diffCol};font-weight:700;">${diffTxt}</span>${rTxt}</div>`;
+      const tip = `${board.names[s]} · ${board.scores[s]}点` + (threat.title ? `｜${threat.title}` : "");
+      document.getElementById(id("seatInfo") + s).innerHTML = `<div class="${chipCls}" title="${tip}"><span>${seatRanks[s]}位</span> <span style="color:${diffCol};font-weight:700;">${diffTxt}</span>${rTxt}${threat.loss}${threat.bar}</div>`;
     }
 
     // Melds
@@ -514,6 +554,12 @@ function mountTableStage(wrapId, prefix = "") {
     <div class="table-stage">
       <div class="corner-dora" id="${id("doraBox")}" title="宝牌指示牌（共5枚槽位）"></div>
       <div class="corner-back" title="切换牌背颜色（红 / 绿 / 黄 / 蓝 / 黑）"></div>
+      <div class="corner-danger-legend" title="手牌底部危条：按三家合计即铳率分级（低于 3% 不显示）">
+        <span class="danger-legend-lbl">即铳</span>
+        <span class="danger-legend-item"><i class="tile-danger-bar mid"></i>3%</span>
+        <span class="danger-legend-item"><i class="tile-danger-bar hi"></i>8%</span>
+        <span class="danger-legend-item"><i class="tile-danger-bar max"></i>15%</span>
+      </div>
 
       <div class="opp-top-wrap">
         <div class="opp-top-center">

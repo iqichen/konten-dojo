@@ -1,6 +1,7 @@
 /* ===== Unified Right-Dock Paipu Manager ===== */
 let paipuLibFilter = "all";
 let paipuLibEntries = [];
+let paipuRefreshVersion = 0;
 let paipuLibSelectedId = null;
 let paipuLibExpandedId = null;
 let paipuLibTagEditId = null;
@@ -171,6 +172,7 @@ async function managePaipuTag(event, value) {
     if (!res.ok) throw new Error("保存失败");
     const {updated, new_tag} = await res.json();
     if (!Number.isInteger(updated) || new_tag !== next) throw new Error("标签更新响应无效");
+    ++paipuRefreshVersion;
     for (const row of paipuLibEntries) {
       if (!row.tags?.includes(tag)) continue;
       row.tags = [...new Set(row.tags.map(t => t === tag ? new_tag : t).filter(Boolean))];
@@ -256,6 +258,7 @@ async function patchPaipu(id, changes) {
       method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(changes)
     });
     if (!res.ok) throw new Error("保存失败");
+    ++paipuRefreshVersion;
     const current = paipuLibEntries.find(e => e.id === id);
     if (current) Object.assign(current, changes);
     return true;
@@ -362,7 +365,7 @@ async function importPaipuFromUrl() {
     return;
   }
 
-  if (btn) { btn.disabled = true; btn.textContent = "解析中..."; }
+  if (btn) { btn.disabled = true; btn.textContent = "解析中…"; }
   try {
     const res = await fetch("/api/paipu/import_url", {
       method: "POST",
@@ -371,13 +374,15 @@ async function importPaipuFromUrl() {
     });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+    if (!d.entry?.id || d.archive_ok === false || d.review?.archive_ok === false) {
+      showToast("复盘已完成，牌谱保存失败");
+      return;
+    }
     clearPaipuFilters();
     await refreshPaipuLibrary();
-    if (d.entry && d.entry.id) {
-      paipuLibExpandedId = d.entry.id;
-      renderPaipuLibrary();
-    }
-    showToast(`Satori 已复盘天凤牌谱 · 操作分 ${d.entry?.overall_play ?? "-"} · 恶手 ${d.entry?.bad_count ?? 0}`);
+    paipuLibExpandedId = d.entry.id;
+    renderPaipuLibrary();
+    showToast(`${SATORI_DISPLAY_NAME} 已复盘天凤牌谱 · 操作分 ${d.entry?.overall_play ?? "-"} · 恶手 ${d.entry?.bad_count ?? 0}`);
   } catch (e) {
     console.error("importPaipuFromUrl failed:", e);
     showToast(e.message || "拉取天凤牌谱失败");
@@ -388,7 +393,9 @@ async function importPaipuFromUrl() {
 
 async function openPaipuReview(entryId, seat) {
   _applyDockModeUi("paipu");
-  if (!await refreshPaipuLibrary()) return showToast("牌谱读取失败");
+  const refreshed = await refreshPaipuLibrary();
+  if (refreshed === false) return;
+  if (!refreshed) return showToast("牌谱读取失败");
   const entry = paipuLibEntries.find(e => e.id === entryId && e.category === "majsoul");
   if (!entry) return showToast("未找到对应牌谱");
   if (seat !== null && entry.seats?.some(s => s.seat === Number(seat))) {
@@ -401,14 +408,18 @@ async function openPaipuReview(entryId, seat) {
 }
 
 async function refreshPaipuLibrary() {
+  const version = ++paipuRefreshVersion;
   try {
     const res = await fetch("/api/paipu/list?category=all");
+    if (version !== paipuRefreshVersion) return false;
     if (!res.ok) return;
     const d = await res.json();
+    if (version !== paipuRefreshVersion) return false;
     paipuLibEntries = Array.isArray(d.entries) ? d.entries : [];
     renderPaipuLibrary();
     return true;
   } catch (e) {
+    if (version !== paipuRefreshVersion) return false;
     console.error("refreshPaipuLibrary failed:", e);
   }
 }
@@ -541,7 +552,7 @@ async function reviewSavedPaipu(entryId) {
     const entry = checkedSatori(data.entry);
     paipuLibEntries = paipuLibEntries.map(e => e.id === entryId ? entry : e);
     paipuLibExpandedId = entry.id;
-    showToast(`Satori 重评完成 · 操作分 ${entry.overall_play} · 恶手 ${entry.bad_count}`);
+    showToast(`${SATORI_DISPLAY_NAME} 重评完成 · 操作分 ${entry.overall_play} · 恶手 ${entry.bad_count}`);
     await refreshPaipuLibrary();
   } catch (e) {
     showToast(e.message || "重评失败，请稍后重试。");
@@ -567,6 +578,7 @@ async function openSavedMajsoulEntry(entryId, mode, povSeat = null, itemIndex = 
     const job = await res.json();
     if (!res.ok) throw new Error(job.detail || "无法创建复盘任务");
     if (mode === "play") {
+      showToast(`正在还原局面（${wallLabel(job)}）`);
       await loadMajsoulPlayTurn(job.job_id, 0, "original");
       return;
     }
@@ -655,9 +667,9 @@ function paipuAverages(shown) {
   return `<div class="pl-averages">
     <div class="pl-average-rank"><b>${rank === null ? "—" : rank.toFixed(2)}</b><span>均顺 · ${games.length}场</span></div>
     <div class="pl-average-grid">
-      ${metric("均妙手", rate, paipuRateTone(rate), true)}
-      ${metric("均操作", play, "play-" + paipuPlayTone(play))}
-      ${metric("均运气", luck, paipuLuckTone("", luck))}
+      ${metric("平均妙手", rate, paipuRateTone(rate), true)}
+      ${metric("平均操作", play, "play-" + paipuPlayTone(play))}
+      ${metric("平均运气", luck, paipuLuckTone("", luck))}
     </div>
   </div>`;
 }
@@ -764,11 +776,11 @@ function renderPaipuLibrary() {
             <div class="pl-row-main">
               ${columns}
               <span class="pl-item-btns">${star}
-                <button class="pl-mini-btn main-action" title="用 satori-3.0 重新复盘" onclick="reviewSavedPaipu('${e.id}')" ${pending ? "disabled" : ""}>
+                <button class="pl-mini-btn main-action" title="用 ${SATORI_DISPLAY_NAME} 重新复盘" onclick="reviewSavedPaipu('${e.id}')" ${pending ? "disabled" : ""}>
                   ${pending ? "复盘中…" : "重评"}</button>
               </span>
             </div>
-            <div class="pl-review-note">旧版模型记录 · 请点击『重评』使用 Satori 3.0 更新</div>
+            <div class="pl-review-note">旧版模型记录 · 请点击「重评」使用 ${SATORI_DISPLAY_NAME} 更新</div>
             ${paipuChips(e)}
           </div>
           ${editor}
@@ -791,7 +803,7 @@ function renderPaipuLibrary() {
           ? bads.map((b, bi) => `
               <div class="pl-bad-row">
                 <b class="pl-bad-txt" title="${evidenceText(b.label)} ${b.turn}巡">${evidenceText(b.label)} ${b.turn}巡</b>
-                <span class="pl-bad-txt" title="实打 ${evidenceText(replayActionLabel(b,"actual"))} → Satori ${evidenceText(replayActionLabel(b,"best"))}">${evidenceText(replayActionLabel(b,"actual"))}→${evidenceText(replayActionLabel(b,"best"))}</span>
+                <span class="pl-bad-txt" title="实打 ${evidenceText(replayActionLabel(b,"actual"))} → ${SATORI_DISPLAY_NAME} ${evidenceText(replayActionLabel(b,"best"))}">${evidenceText(replayActionLabel(b,"actual"))}→${evidenceText(replayActionLabel(b,"best"))}</span>
                 <span class="pl-loss" title="相对首选的顺位分差">${b.relative_pt.toFixed(3)} pt</span>
                 <button class="pl-mini-btn main-action" onclick="openSavedMajsoulEntry('${e.id}','puzzle',${sObj.seat},${bi})">何切</button>
                 <button class="pl-mini-btn" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">转全局</button>
@@ -799,7 +811,7 @@ function renderPaipuLibrary() {
           : `<div style="font-size:11px;color:#7fa699;padding:4px 2px;">该视角本场无恶手</div>`;
         badsHtml = `<div class="pl-bads-box">${editor}<div class="pl-seat-pills">${seatPills}</div>${paipuMetrics(sObj)}${rows}</div>`;
       }
-      const fullTip = `${e.room || badgeTxt} · ${e.rank}位 ${e.score} · Satori 操作分 ${e.overall_play} · 恶手 ${e.bad_count} · ${e.time_str || ""}`;
+      const fullTip = `${e.room || badgeTxt} · ${e.rank}位 ${e.score} · ${SATORI_DISPLAY_NAME} 操作分 ${e.overall_play} · 恶手 ${e.bad_count} · ${e.time_str || ""}`;
       return `<div class="pl-item pl-item-row" ${isOpen ? "data-expanded" : ""}>
         ${card}
           <div class="pl-row-main" title="${evidenceText(fullTip)}">

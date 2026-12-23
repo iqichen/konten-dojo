@@ -1160,7 +1160,6 @@
 .pz-score-head b { color:#d7e9de; font-size:12px; }
 #playCoach .pz-score-head { align-items:center; gap:6px; }
 #playCoach .pz-score-head b { margin-right:auto; }
-#playCoach > .pz-score-head { padding-bottom:0; }
 .live-fold {
   width:24px; height:22px; padding:0; border:0; border-radius:5px;
   background:transparent; color:#8ab3a3; font-size:14px;

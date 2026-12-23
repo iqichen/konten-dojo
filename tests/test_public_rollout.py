@@ -229,7 +229,7 @@ class RolloutPolicyTests(ActorTests):
         b = dict(a, action_idx=1, paired_n=64, paired_ev_diff=-500, paired_ev_ci95=100)
         for move in (a, b):
             report = compare_rollouts(a, move, 64, complete=True)
-            self.assertIn(a["model_tag"], report["summary"])
+            self.assertIn("Satori 3.0", report["summary"])
         other = dict(b, model_tag="other")
         self.assertEqual(compare_rollouts(a, other, 64, complete=True)["status"], "unavailable")
 
@@ -406,11 +406,13 @@ class PublicWorldTests(unittest.TestCase):
             PublicRolloutReq(puzzle_id="")
         with self.assertRaises(ValidationError):
             PublicRolloutReq(puzzle_id=DEMO,other_idx=1,n=4096)
-        for n in (64, 256, 40, 100, 200):
+        for n in (64, 80, 256, 40, 100, 200):
             with self.assertRaises(ValidationError):
                 PublicRolloutReq(puzzle_id=DEMO, n=n)
         req = PublicRolloutReq(puzzle_id=PRESSURE)
-        self.assertEqual(req.n, 80)
+        self.assertEqual(req.n, 500)
+        with self.assertRaises(ValidationError):
+            PublicRolloutReq(puzzle_id=PRESSURE, base_job_id="preview")
         h,s,options = example(req.puzzle_id)
         self.assertEqual(h,public_history(h,s))
         self.assertEqual(options[1]["pai"],"9m")
@@ -489,11 +491,10 @@ class PublicJobs(ActorTests):
 
     def test_pair_key_is_native_even_for_same_face(self):
         hand, draw = native_cut("7m"), native_cut("7m", drawn=True)
-        job = SimpleNamespace(options=[native_cut("2m"), hand, draw], other=None, status="ready")
+        options = [native_cut("2m"), hand, draw]
         with self.assertRaises(ValueError):
-            self.bank._select(job, 6)
-        self.bank._select(job, 6, 122)
-        self.assertEqual(job.other["action_id"], 122)
+            self.bank._select(options, 6)
+        self.assertIs(self.bank._select(options, 6, 122), draw)
 
     def test_first_then_only_pick_with_identical_worlds(self):
         from backend.analysis.public_rollout import PublicRun
@@ -511,76 +512,52 @@ class PublicJobs(ActorTests):
         self.assertIs(a.kwargs["public_worlds"], b.kwargs["public_worlds"])
         self.assertEqual(a.args[0], seat)
 
-    def test_no_second_prewarm_and_deep_job_reuse(self):
+    def test_jobs_require_a_fixed_pair(self):
         bank = self.bank
-        bank.model = FlatPolicy()
-        h, seat, options = self.inputs
-        second = options[1]["action_idx"]
-        env, history, _ = PublicPosition.from_events(h, seat).sample(51423)
-        worlds = [(env, history)] * 80
-        diagnostics = dict(attempts=80, accepted=80, selected=80, sites=0)
-        with (patch("backend.analysis.public_rollout.sample_worlds", return_value=(worlds, diagnostics)),
-              patch("backend.analysis.public_rollout.analyze_puzzle_options", wraps=analyze_puzzle_options) as sim):
-            job_id = bank.start_analysis(*self.inputs, 80)["job_id"]
-            with bank._worker_cv:
+        history, seat, options = self.inputs
+        with self.assertRaises(ValueError):
+            bank.start_analysis(*self.inputs, 80)
+        with self.assertRaises(ValueError):
+            bank.start_analysis(history, seat, options[:1], 500)
+        with self.assertRaises(ValueError):
+            bank.start_analysis(*self.inputs, 500, options[0]["action_idx"])
+        with bank.pause_background():
+            job_id = bank.start_analysis(*self.inputs, 500)["job_id"]
+            try:
                 job = bank._jobs[job_id]
-                self.assertTrue(bank._worker_cv.wait_for(lambda: job.status != "computing", 30))
-                self.assertEqual(job.status, "ready", job.result)
-                self.assertIsNone(job.run.other)
-                self.assertNotIn(second, job.run.raw_stats)
-                self.assertNotIn(str(second), job.result["data"])
-            self.assertEqual([call.args[2] for call in sim.call_args_list], [[options[0]]])
-            bank.select_action(job_id, second)
-            with bank._worker_cv:
-                self.assertTrue(bank._worker_cv.wait_for(lambda: job.status != "computing", 30))
-                self.assertEqual(job.status, "ready", job.result)
-                self.assertEqual(job.result["data"][str(second)]["paired_n"], 80)
-            self.assertEqual(sim.call_count, 2)
-            with bank.pause_background():
-                deep = bank.start_analysis(*self.inputs, 500, second, base_job_id=job_id)["job_id"]
-                try:
-                    self.assertEqual(bank.get_analysis(deep)["completed"], 80)
-                    run = bank._jobs[deep].run
-                    self.assertEqual(run._base_n, 80)
-                    self.assertEqual(run._base_raw_stats, job.run.raw_stats)
-                    self.assertIsNot(run._base_raw_stats, job.run.raw_stats)
-                finally:
-                    bank.cancel_analysis(deep)
+                self.assertIs(job.first, options[0])
+                self.assertIs(job.other, options[1])
+                self.assertEqual(bank.get_analysis(job_id)["completed"], 0)
+            finally:
+                bank.cancel_analysis(job_id)
 
-    def test_pick_during_first_and_scoped_cancel(self):
+    def test_paired_progress_and_scoped_cancel(self):
         bank = self.bank
-        entered, resume, done = threading.Event(), threading.Event(), threading.Event()
+        entered, resume = threading.Event(), threading.Event()
         calls = []
 
         def compute(run, first, other, cancelled):
-            calls.append((run.n, first["action_idx"], other and other["action_idx"]))
+            calls.append((run.n, first["action_idx"], other["action_idx"]))
             run._progress(20)
             entered.set()
             resume.wait(2)
-            if other:
-                done.set()
-            return {"n":run.n}
+            return {"n": run.n, "report": {"comparison": {"status": "close"}}}
 
         with patch("backend.analysis.public_rollout.PublicRun.compute", compute):
-            job = bank.start_analysis(*self.inputs, 80)["job_id"]
+            job = bank.start_analysis(*self.inputs, 500, 8)["job_id"]
             self.assertTrue(entered.wait(2))
-            self.assertEqual(bank.get_analysis(job), dict(job_id=job, model_tag=bank.model.tag, status="computing", completed=20, n=80))
-            with self.assertRaises(ValueError):
-                bank.select_action(job, 20)
-            bank.select_action(job, 8)
-            self.assertEqual(bank.get_analysis(job)["completed"], 0)
-            with self.assertRaises(ValueError):
-                bank.select_action(job, 15)
-            resume.set()
-            self.assertTrue(done.wait(2))
-            done.clear()
+            self.assertEqual(bank.get_analysis(job), dict(job_id=job, model_tag=bank.model.tag,
+                                                          status="computing", completed=20, n=500))
             deep = bank.start_analysis(*self.inputs, 500, 8)["job_id"]
             self.assertNotEqual(job, deep)
             self.assertTrue(bank.cancel_analysis(job)["ok"])
             self.assertFalse(bank.cancel_analysis(job)["ok"])
-            self.assertTrue(done.wait(2))
+            resume.set()
+            with bank._worker_cv:
+                self.assertTrue(bank._worker_cv.wait_for(lambda: bank._jobs[deep].status == "ready", 5))
             self.assertFalse(bank._jobs[deep].stop.is_set())
-            self.assertEqual(calls, [(80,20,None), (80,20,8), (500,20,8)])
+            self.assertEqual(bank.get_analysis(deep)["report"]["comparison"]["status"], "close")
+            self.assertEqual(calls, [(500, 20, 8), (500, 20, 8)])
         with self.assertRaises(ValidationError):
             JobReq()
 

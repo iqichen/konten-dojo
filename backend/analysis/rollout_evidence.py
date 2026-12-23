@@ -1,5 +1,7 @@
 """Report the engine's paired, soft-winsorized point differences without rerunning it."""
 
+from backend.ai.satori_identity import format_model_name
+
 
 # A display guard against reading a direction into short batches, not a coverage guarantee.
 _MIN_PAIRS = 30
@@ -36,7 +38,7 @@ def compare_rollouts(
         return result("unavailable", "缺少配对模拟，无法比较收支。")
     if baseline.get("model_tag") != selected.get("model_tag"):
         return result("unavailable", "两手的模拟模型不一致，无法比较收支。")
-    label = baseline.get("model_tag") or "模型"
+    label = format_model_name(baseline.get("model_tag")) if baseline.get("model_tag") else "模型"
     key = "action_id" if all(r.get("action_id") is not None for r in (baseline, selected)) else "action_idx"
     if baseline.get(key) is not None and baseline[key] == selected.get(key):
         return result("same", f"所选与 {label} 首选相同，无需比较收支。")
@@ -65,7 +67,7 @@ def compare_rollouts(
     delta = selected["paired_ev_diff"]
     half_width = _count(selected.get("paired_ev_ci95"))
     signed = f"{delta:+d}" if delta else "0"
-    detail = f"同起点配对 {n} 盘，软截尾收支差（所选减首选）{signed} 点/局。"
+    detail = f"同起点配对 {n} 盘，去极值平均收支差（所选减首选）{signed} 点/局。"
     if half_width:
         detail += f"单次近似 95% 区间 [{delta - half_width}, {delta + half_width}] 点/局。"
     if not complete:

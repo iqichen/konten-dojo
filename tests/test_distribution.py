@@ -7,7 +7,7 @@ import unittest
 
 from backend import APP_VERSION, ROOT
 from backend.ai.bundle import validate_metadata
-from backend.ai.satori_identity import BUNDLE_SHA256, MODEL_DIR, MODEL_TAG
+from backend.ai.satori_identity import BUNDLE_SHA256, MODEL_DIR, MODEL_DISPLAY_NAME, MODEL_TAG
 from backend.api.server import api_health, app, index, userscript_file
 from backend.api.schemas import MajsoulImportJobReq
 
@@ -15,9 +15,9 @@ from backend.api.schemas import MajsoulImportJobReq
 class Distribution(unittest.TestCase):
     def test_release_identity(self):
         html = index().body.decode()
-        self.assertEqual((APP_VERSION, MODEL_TAG), ("4.9.0", "satori-3.0"))
+        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.0.0", "satori-3.0"))
         self.assertEqual(app.version, APP_VERSION)
-        self.assertIn(f"魂天道场 v{APP_VERSION} · {MODEL_TAG}", html)
+        self.assertIn(f"魂天道场 v{APP_VERSION} · {MODEL_DISPLAY_NAME}", html)
         self.assertEqual(MajsoulImportJobReq(model_tag=MODEL_TAG).model_tag, MODEL_TAG)
         self.assertEqual(Path(userscript_file().path), ROOT / "integrations/konten-dojo.user.js")
         self.assertIn(MODEL_TAG, Path(userscript_file().path).read_text(encoding="utf-8"))

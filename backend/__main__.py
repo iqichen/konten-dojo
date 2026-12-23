@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 import webbrowser
-from backend.ai.satori_identity import MODEL_TAG
+from backend.ai.satori_identity import MODEL_DISPLAY_NAME
 from backend import APP_VERSION
 from backend.api.server import app
 
@@ -42,7 +42,7 @@ def main():
     print(f"  魂天道场 v{APP_VERSION}  |  作者：B站UP主 忆灬曾经的过去", flush=True)
     print("  开源地址：https://github.com/iqichen/konten-dojo", flush=True)
     print("=" * 62, flush=True)
-    print(f"魂天道场 v{APP_VERSION} · {MODEL_TAG} · http://127.0.0.1:8765", flush=True)
+    print(f"魂天道场 v{APP_VERSION} · {MODEL_DISPLAY_NAME} · http://127.0.0.1:8765", flush=True)
     if "--open" in sys.argv:
         threading.Thread(target=_open_browser_when_ready, args=("127.0.0.1", 8765), daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=8765)

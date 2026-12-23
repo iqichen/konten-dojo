@@ -134,8 +134,10 @@ class DecisionGradeTests(unittest.TestCase):
                 self.assertTrue(puzzle_id.startswith("live:"))
                 self.assertEqual(final, dict(feedback, puzzle_id=puzzle_id, summary_label="本局末次决策 · 第6巡"))
                 actions = [pick, first] if agreed else [first, pick]
-                for n, idx in ((80, None), (500, actions[1]["action_idx"])):
-                    self.assertEqual(session.live_public_inputs(puzzle_id, n, idx), (history, 0, actions))
+                self.assertEqual(session.live_public_inputs(puzzle_id, 500, actions[1]["action_idx"]),
+                                 (history, 0, actions))
+                with self.assertRaises(ValueError):
+                    session.live_public_inputs(puzzle_id, 80, None)
                 with self.assertRaises(ValueError):
                     session.live_public_inputs(puzzle_id, 500, actions[0]["action_idx"])
                 session._advance_round_unlocked()
