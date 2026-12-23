@@ -702,6 +702,7 @@ function renderPaipuLibrary() {
   }
   const summary = document.getElementById("plFabSummary");
   if (summary) {
+    summary.hidden = !cntAll && !filtered;
     summary.textContent = paipuLibSelectedId ? "已选 1 份" : filtered ? `命中 ${shown.length} / ${cntAll} 场` : !cntAll ? "暂无牌谱"
       : cntPz && cntPz < cntAll ? `${cntAll - cntPz} 局 · ${cntPz} 题`
       : `共 ${cntAll} 份`;

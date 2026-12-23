@@ -358,25 +358,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 4.6.1 and userscript 4.1 share the Satori model", () => {
+test("dojo 4.6.2 and userscript 4.1 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v4.6.1 · " + MODEL));
-  assert.match(page, /id="brandVer"[^>]*>v4\.6\.1<\/span>/);
+  assert.ok(page.includes("魂天道场 v4.6.2 · " + MODEL));
+  assert.match(page, /id="brandVer"[^>]*>v4\.6\.2<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 4\.6\.1，/);
+    assert.match(plugin, /@description.*魂天道场 4\.6\.2，/);
     assert.match(plugin, /@version\s+4\.1\s*$/m);
     assert.ok(plugin.includes("const VERSION = '4.1'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=4.6.1"));
+  assert.ok(assets.includes("js/table.js?v=4.6.2"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=4.6.1", file);
+    assert.equal(query, "v=4.6.2", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -875,6 +875,7 @@ test("Paipu ledger shows dated rows and a library summary, hiding headers for em
   ui.document.getElementById = id => id === "plFabSummary" ? summary : id === "paipuLibList" ? list : null;
   run("paipuLibEntries=[];renderPaipuLibrary()");
   assert.equal(summary.textContent,"暂无牌谱");
+  assert.equal(summary.hidden,true);
   ui.rows = [
     {category:"majsoul",source:"tenhou",id:"t",rank:4,score:-1100,time_str:"2026-12-21 10:30"},
     {category:"puzzle",id:"p",title:"南4局 · 第10巡"},
@@ -882,6 +883,7 @@ test("Paipu ledger shows dated rows and a library summary, hiding headers for em
   ];
   run("paipuLibEntries=rows;renderPaipuLibrary()");
   assert.equal(summary.textContent,"2 局 · 1 题");
+  assert.equal(summary.hidden,false);
   assert.match(list.innerHTML,/日期[^]*来源[^]*顺位[^]*终局点[^]*操作[^]*12-21[^]*天凤[^]*4位[^]*-1,100/);
   assert.match(list.innerHTML,/何切[^]*南4 10巡[^]*重做[^]*转全局[^]*续局/);
   run("paipuLibFilter='majsoul';renderPaipuLibrary()");

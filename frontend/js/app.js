@@ -111,13 +111,6 @@ function _applyDockModeUi(dockMode) {
   document.getElementById("puzzleSideBody").style.display = isPz ? "flex" : "none";
   document.getElementById("playSideBody").style.display = isPl ? "flex" : "none";
   document.getElementById("paipuSideBody").style.display = isPp ? "flex" : "none";
-
-  const fabPz = document.getElementById("fabPuzzle");
-  if (fabPz) fabPz.style.display = isPz ? "inline-flex" : "none";
-  const fabPl = document.getElementById("fabPlay");
-  if (fabPl) fabPl.style.display = isPl ? "inline-flex" : "none";
-  const fabPp = document.getElementById("fabPaipu");
-  if (fabPp) fabPp.style.display = isPp ? "inline-flex" : "none";
 }
 
 function onMainModeChange(val) {
