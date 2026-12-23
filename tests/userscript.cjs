@@ -6,7 +6,7 @@ const script = fs.readFileSync(require.resolve("../integrations/konten-dojo.user
 const noop = () => {};
 const rep = {uuid:"demo", head:{accountId:9, players:[{accountId:9,seat:2}],roomName:"玉之间·半庄"}};
 const seat = {seat:2, name:"玩家<2>", rank:1, overall_play:85, overall_luck:60, bad_moves:1, match_rate:91,
-  rounds:[{idx:1,label:"东一局",bad_moves:[{turn:3,ev_idx:12,actual_idx:126,actual_id:524,best_idx:135,best_id:265,q_loss:0.57}]}]};
+  rounds:[{idx:1,label:"东一局",bad_moves:[{turn:3,ev_idx:12,actual_idx:126,actual_id:524,best_idx:135,best_id:265,relative_pt:-.085,q_loss:0.57}]}]};
 const review = {model_tag:"satori-3.0", seats:[seat,...[0,1,3].map((seat,i)=>({seat,rank:i+2,name:`玩家${seat}`,bad_moves:0}))],
   paipu_id:"cached", archived_id:"存档 /+?"};
 const job = {url:"http://127.0.0.1:8765/?import_job=demo"};
@@ -172,7 +172,7 @@ test("overview, seat switch, detail actions, selected review URL and collapse",a
   assert.equal(api.requests.at(-1)[1].mode,"mistakes");
   assert.equal(api.requests.at(-1)[1].pov_seat,2);
   click({seat:"2"});
-  assert.match(nodes.main.innerHTML,/← 四家[^]*det-rk">1<[^]*操作分[^]*85[^]*恶手[^]*1[^]*东一局[^]*立直切9索[^]*立直切赤5筒[^]*-0.57[^]*何切[^]*转全局/);
+  assert.match(nodes.main.innerHTML,/← 四家[^]*det-rk">1<[^]*操作分[^]*85[^]*恶手[^]*1[^]*东一局[^]*立直切9索[^]*立直切赤5筒[^]*-0\.085 pt[^]*何切[^]*转全局/);
   click({mode:"play",index:"0"});
   const [path,payload] = api.requests.at(-1);
   assert.equal(path,"/api/majsoul_import_job");
@@ -422,4 +422,19 @@ test("both FIFO caches protect the active entry even with late review responses"
   await api.requestDojoAllSeats({uuid:"22"});
   assert.equal(api.state.aiScores.size,20);
   assert.ok(api.state.aiScores.has("1") && !api.state.aiScores.has("3"));
+});
+
+test("published copies match and missing pt explicitly requests a rescore", async () => {
+  for (const dir of ["docs","scripts"]) {
+    assert.equal(fs.readFileSync(__dirname+"/../"+dir+"/konten-dojo.user.js","utf8"),script);
+  }
+  const reply = structuredClone(review);
+  delete reply.seats[0].rounds[0].bad_moves[0].relative_pt;
+  const api = browser({reply});
+  api.cacheReplay(rep);
+  await api.requestDojoAllSeats(rep);
+  api.nodes["#pill"].onclick({});
+  api.click({seat:"2"});
+  assert.match(api.nodes.main.innerHTML,/请用 Satori 3.0 重评/);
+  assert.doesNotMatch(api.nodes.main.innerHTML,/ΔQ|-0\.57/);
 });

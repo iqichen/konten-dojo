@@ -25,6 +25,8 @@ const move = (pai, label, score, mjai_type = "dahai") =>
     action_id:({none:680,pon:611})[mjai_type] ?? ({"1s":362,"2m":20,"9s":520})[pai],
     radar_v:3, teaching_axes:{speed:55,shape:45,win:62,value:60,safety:70,control:50},
     conditional_loss:4900, opponents:["shimocha","toimen","kamicha"].map(relative=>({relative,deal_in_prob:.004})),
+    relative_pt:Math.log(score / 100)*.85/17.76328491467708,
+    attack:{total_win_prob:.31,expected_win_points:5200},shanten:1,ukeire:11,avg_tenpai_waits:5.1,
     q:Math.log(score / 100) * .85, p_deal_in_now:mjai_type==="dahai" ? .012 : null});
 const bad = {
   puzzle_id:"live:bad", turn: 1, grade: "bad", defensive_ok: true, agreed: false, topic: "手牌路线", dora: ["2m"],
@@ -73,12 +75,12 @@ const accepted = {
   discards: [[{pai:"1s"}],[{pai:"3s"}],[{pai:"2p"}],[{pai:"3p"}]],
 };
 const settlement = {
-  // The live card has already cleared. The modal must use final_decision.
+  // The selected lesson precedes the last decision.
   ...accepted, legal_actions: [], last_decision: null,
   pending_round_summary: {
     round_label: start.round_label, is_ryukyoku: true, scores: start.scores, deltas: [0,0,0,0],
     ratings: {play_scores: [80,70,89,91], match_rates: [60,62,78,83], luck_scores: [42,48,61,68],
-      luck_tags: ["","","",""], lesson: {turn: 1, tile:"2m", text:"旧结算建议"}},
+      luck_tags: ["","","",""], lesson: {...bad, summary_label:"本局一课 · 第1巡", actual:bad.pick, best:bad.other}},
     final_decision: final,
   },
 };
@@ -149,7 +151,8 @@ async function run(browser) {
     assert.equal(await coach.locator(".pz-score-head b").innerText(), "satori-3.0 推荐度");
     assert(await coach.locator(".pz-diff-card").evaluate(el =>
       getComputedStyle(el).borderLeftWidth === "0px" && el.querySelector(".pz-scores").clientWidth === el.clientWidth));
-    assert.equal(await coach.locator(".pz-comparison").count(), ok ? 0 : 1);
+    assert.equal(await coach.locator(".pz-comparison").count(), 1);
+    assert.equal(await coach.locator(".pz-public-metric").count(),4);
     assert.equal(await coach.locator("#playDeepBtn").count(), ok ? 0 : 1);
     const overflow = await coach.evaluate(root => [root, ...root.querySelectorAll(
       ".pz-score-row,.pz-diagram-row"
@@ -217,8 +220,8 @@ async function run(browser) {
   const recap = modal.locator(".round-lesson");
   await recap.waitFor();
   const detail = await recap.innerText();
-  for (const part of ["本手", final.pick.label, final.text, final.plan]) assert(detail.includes(part), detail);
-  assert.doesNotMatch(detail, /旧结算建议|碰北|保住这对宝牌/);
+  for (const part of ["本局一课", "实打", "建议", bad.pick.label, bad.other.label, bad.text, bad.plan, "31.0%", "1.2%", " pt"]) assert(detail.includes(part), detail);
+  assert.doesNotMatch(detail, /切九索|碰北|两种切法/);
   mock("/api/next_round", {...start, round_label:"东2局"});
   await modal.locator(".round-footer .primary").click();
   await modal.waitFor({state:"hidden"});
@@ -227,7 +230,7 @@ async function run(browser) {
   assert.deepEqual(calls.filter(([p]) => p === "/api/action").map(([,idx]) => idx), [0,28,13,7]);
   assert.equal(replies.length, 0);
   assert.deepEqual(errors, []);
-  console.log("PASS settlement prefers final action, new round clears, all game APIs mocked");
+  console.log("PASS settlement prefers the selected lesson, new round clears, all game APIs mocked");
 }
 
 (async () => {

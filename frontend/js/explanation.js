@@ -1,4 +1,5 @@
 // Display weights only. Native grades use unrounded relative_pt.
+const DISPLAY_UNITS_PER_PT = 17.76328491467708;
 function puzzleDisplayWeight(loss) {
   return Math.exp(-loss / 0.85);
 }
@@ -9,9 +10,11 @@ function puzzleWeightedOptions(target, pick) {
   if (extra) list.push(pick);
   // A free discard outside the top four changes the pool. Some old saves only have Q.
   if (!extra && list.every(o => Number.isFinite(o.rel_prob))) return list;
-  if (!list.length || !list.every(o => Number.isFinite(o.q))) return list;
-  const maxQ = Math.max(...list.map(o => o.q));
-  const weights = list.map(o => puzzleDisplayWeight(maxQ - o.q));
+  const values = list.every(o => Number.isFinite(o.q)) ? list.map(o => o.q)
+    : list.map(o => Number.isFinite(o.relative_pt) ? o.relative_pt * DISPLAY_UNITS_PER_PT : NaN);
+  if (!values.length || !values.every(Number.isFinite)) return list;
+  const max = Math.max(...values);
+  const weights = values.map(value => puzzleDisplayWeight(max - value));
   const total = weights.reduce((a, b) => a + b, 0);
   return list.map((o, i) => ({ ...o, rel_prob: +(100 * weights[i] / total).toFixed(1) }));
 }
@@ -60,54 +63,36 @@ function moveEvidence(o, expanded = false) {
 
 function puzzleRadar(target, choices, other) {
   const first = choices[0];
-  const modern = first?.radar_v === 3 && other?.radar_v === 3;
-  const legacy = ["Satori 2.0", "satori-2.0"].includes(target.model_tag);
-  if (modern ? target.model_tag !== SATORI_MODEL_TAG : !legacy) return "";
-  const axes = modern ? ["speed","shape","win","value","safety","control"] : ["speed", "shape", "residual", "risk", "value"];
-  const valid = o => {
-    if (modern) return o?.radar_v === 3 && axes.every(k => {
-      const v = o.teaching_axes?.[k];
-      return Number.isFinite(v) && v >= 0 && v <= 100;
-    });
-    if (o?.radar_v === 3 || o?.mjai_type !== "dahai" || o.attribution_available === false) return false;
-    const parts = axes.map(key => o.components?.[key]);
-    return parts.every(Number.isFinite) && Math.abs(parts.reduce((a,b) => a+b) - o.q) <= 0.00051;
-  };
+  if (target.model_tag !== SATORI_MODEL_TAG) return "";
+  const axes = [
+    ["speed","速","向听与进张",o => Number.isInteger(o.shanten) && Number.isInteger(o.ukeire) ? o.shanten+"向听 · "+o.ukeire+"枚" : ""],
+    ["win","和","和牌概率",o => rateText(o.attack?.total_win_prob)],
+    ["value","番","和牌均点与满贯潜力",o => [pointsText(o.attack?.expected_win_points),
+      rateText(o.attack?.mangan_plus_prob) && "满贯以上 "+rateText(o.attack.mangan_plus_prob)].filter(Boolean).join(" · ")],
+    ["safety","防","即时放铳安全度",o => rateText(o.p_deal_in_now)],
+    ["control","避","避大铳与损失控制",o => Number.isFinite(o.relative_pt) ? nativePt(o.relative_pt) : ""],
+    ["shape","形","有效牌种与听口",o => Number.isInteger(o.ukeire_kinds) ? o.ukeire_kinds+"种" : ""],
+  ];
+  const valid = o => o?.radar_v === 3 && axes.every(([k]) => {
+    const v = o.teaching_axes?.[k];
+    return Number.isFinite(v) && v >= 0 && v <= 100;
+  });
   if (!valid(first) || !valid(other)) return "";
-
-  // Share the same scale for each axis across all local comparisons.
-  const pool = choices.filter(valid);
-  const spokes = axes.map((key,i) => {
+  const spokes = axes.map(([key],i) => {
     const angle = i * 2 * Math.PI / axes.length;
-    const values = pool.map(o => modern ? o.teaching_axes[key] : o.components[key]);
-    const min = Math.min(...values), max = Math.max(...values);
     const point = r => [(105 + r*Math.sin(angle)).toFixed(2), (95 - r*Math.cos(angle)).toFixed(2)];
-    const score = o => modern ? o.teaching_axes[key] / 100 : max === min ? .57 : .18 + .78 * (o.components[key] - min) / (max - min);
+    const score = o => o.teaching_axes[key] / 100;
     return {point, score};
   });
-  const seals = modern ? [
-    ["速","向听与进张"], ["形","有效牌种与听口"], ["和","和牌概率"],
-    ["番","和牌均点与满贯潜力"], ["守","即时放铳安全度"], ["控","相对收益与高额损失控制"],
-  ] : [
-    ["速","速：进张与听牌效率"], ["形","形：牌形与搭子质量"],
-    ["势","势：场况及其他综合因素"], ["守","守：防守与避铳能力"],
-    ["番","番：打点与和牌价值"],
-  ];
   const differences = spokes.map(({score}, i) => ({i, delta:score(first) - score(other)}));
   const leaders = differences.filter(d => Math.abs(d.delta) >= .12)
     .sort((a,b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0,2);
-  const seal = ([name, hint], i) => {
-    if (modern) {
-      const detail = o => {
-        const raw = [Number.isInteger(o.shanten) && Number.isInteger(o.ukeire) ? o.shanten+"向听 · "+o.ukeire+"枚" : "",
-          Number.isInteger(o.ukeire_kinds) ? o.ukeire_kinds+"种" : "", rateText(o.attack?.total_win_prob),
-          [pointsText(o.attack?.expected_win_points), rateText(o.attack?.mangan_plus_prob) && "满贯以上 "+rateText(o.attack.mangan_plus_prob)].filter(Boolean).join(" · "),
-          rateText(o.p_deal_in_now),
-          Number.isFinite(o.relative_pt) ? o.relative_pt.toFixed(2)+" pt" : ""][i];
-        return o.teaching_axes[axes[i]] + " 分" + (raw ? " · "+raw : "");
-      };
-      hint += "｜首选 "+detail(first)+" / 对照 "+detail(other);
-    }
+  const seal = ([key, name, hint, rawValue], i) => {
+    const detail = o => {
+      const raw = rawValue(o);
+      return o.teaching_axes[key] + " 分" + (raw ? " · "+raw : "");
+    };
+    hint += "｜首选 "+detail(first)+" / 对照 "+detail(other);
     const lead = leaders.find(d => d.i === i);
     const tone = lead ? (lead.delta > 0 ? " primary" : " secondary") : "";
     return `<g class="pz-seal${tone}" transform="translate(${spokes[i].point(90)})">
@@ -127,17 +112,17 @@ function puzzleRadar(target, choices, other) {
   };
   const label = o => evidenceText(puzzleActionName(o));
   return `<figure class="pz-radar">
-    <svg viewBox="0 -14 210 218" role="img" aria-label="首选 ${label(first)} 与 ${label(other)} ${modern ? "六" : "五"}维对比">
+    <svg viewBox="0 -14 210 218" role="img" aria-label="首选 ${label(first)} 与 ${label(other)} 六维对比">
       <defs><radialGradient id="${gradient}" gradientUnits="userSpaceOnUse" cx="105" cy="95" r="72">
         <stop stop-color="#34d399" stop-opacity=".08"/>
         <stop offset="1" stop-color="#5eead4" stop-opacity=".34"/>
       </radialGradient></defs>
-      <title>${modern ? "六维评分固定 0–100 分，越靠外越高。悬停各轴查看首选和对照。" : "五维评分按本题候选相对缩放，越靠外评分越高。「守」反映综合防守表现，与即铳率分别展示。「势」涵盖场况及其他综合因素，不能单独解读为顺位优势。"}</title>
+      <title>六维评分固定 0–100 分，越靠外越高。悬停各轴查看首选和对照。</title>
       <g fill="none" stroke="#96c6b5" stroke-opacity=".26">
         ${grid}<path d="${spokes.map(s => `M105 95L${s.point(72)}`).join("")}" stroke-opacity=".18"/>
       </g>
       ${layer(first,"#5eead4",false)}${layer(other,"#f5b95b",true)}
-      <g text-anchor="middle">${seals.map(seal).join("")}</g>
+      <g text-anchor="middle">${axes.map(seal).join("")}</g>
     </svg></figure>`;
 }
 
@@ -192,7 +177,7 @@ function rolloutRoutes(target, moves, rows, n) {
     return `<div class="pz-route"><div title="${r.route_yaku?.length ? "听牌及和牌路线，未和牌按一个代表性和张估算" : "和牌役种"}">
       <b>${evidenceText(puzzleActionName(moves[i]))}</b>${chips}</div>${bar}</div>`;
   }).join("");
-  const legend = rows.every(complete) ? parts.filter(([,k]) => k !== "other_ron_rate")
+  const legend = rows.every(complete) ? parts
     .map(([name,k,c]) => `<span><i style="background:${c}"></i>${name} ${rows.map(r => Math.round(r[k])).join("/")}%</span>`).join("") : "";
   return `<div class="pz-routes"><div class="pz-route-head"><b>结局与路线</b>${summary}
     ${extra ? `<button type="button" data-key="${evidenceText(key)}" aria-expanded="${open}" onclick="toggleRolloutDrawer(this)">立直与顺位</button>` : ""}</div>
@@ -236,52 +221,95 @@ function rolloutMetrics(rows, labels, n) {
   const risk = instant && loss ? {html:instant.html, title:instant.title + " · " + loss.title} : instant || loss;
   const tsumo = has("tsumo_loss_rate") && subline("被自摸", r => Math.round(r.tsumo_loss_rate) + "%");
   return metric("局均收支","robust_ev",{html:verdict, title:[verdict,c?.detail].filter(Boolean).join(" · ")},tone) +
-    metric("和牌率","win_rate",win) + metric("放铳率","deal_in_rate",risk) +
+    metric("和牌率","win_rate",win) + metric("全局放铳率","deal_in_rate",risk) +
     metric("听牌率","tenpai_rate",tsumo);
+}
+
+function instantPair(values) {
+  return rolloutPair(values,'<span class="pz-divider">/</span>');
+}
+
+function winDistribution(moves) {
+  const labels = ["立直·高打","立直·速和","默听和","副露·高打","副露·速攻"];
+  const shortNames = ["立直·高","立直·速","默听","副露·高","副露·速"];
+  const shares = moves.map(({attack}) => {
+    const rows = [attack.riichi,attack.dama,attack.called];
+    if (!rows.every(row => Array.isArray(row) && row.length === 6 &&
+        row.every(v => Number.isFinite(v) && v >= 0))) return null;
+    const [riichi,dama,called] = rows;
+    const sum = row => row.reduce((a,b) => a+b,0);
+    const bands = [sum(riichi.slice(3)),sum(riichi.slice(0,3)),sum(dama),
+      sum(called.slice(2)),sum(called.slice(0,2))];
+    const total = sum(bands);
+    return total > 0 ? bands.map(v => 100*v/total) : null;
+  });
+  const legend = `<div class="pz-points-legend">${shortNames.map((name,j) =>
+    `<span><i class="band-${j}"></i>${name}</span>`).join("")}</div>`;
+  const names = moves.map(puzzleActionName);
+  const nameWidth = Math.max(...names.map((name,i) => shares[i] ? name.length : 0));
+  const lines = shares.map((values,i) => {
+    if (!values) return "";
+    const name = evidenceText(names[i]);
+    const title = name+" · "+values.map((v,j) => labels[j]+" "+v.toFixed(2)+"%").join(" · ");
+    const bar = `<div class="pz-outcomes" role="img" aria-label="${title}" title="${title}">
+      ${values.map((v,j) => `<i class="band-${j}" style="flex:${v}" title="${labels[j]} ${v.toFixed(2)}%"></i>`).join("")}</div>`;
+    return `<div class="pz-route"><b class="${i ? "a" : "j"}">${name}</b>${bar}</div>`;
+  }).join("");
+  return lines ? `<div class="pz-routes pz-points" style="--route-name-width:${nameWidth}em" aria-label="和牌路线分布">${lines}${legend}</div>` : "";
+}
+
+function signedPoints(value) {
+  if (!Number.isFinite(value)) return "—";
+  const n = Math.round(value);
+  return (n >= 0 ? "+" : "") + n;
+}
+
+function nativePt(value) {
+  return Number.isFinite(value) ? value.toFixed(3)+" pt" : "—";
 }
 
 function outcomePanel(moves) {
   if (!moves.every(m => m.radar_v === 3 && m.attack)) return {body:"", routes:""};
-  const route = [["riichi","立直","#5eead4"],["dama","默听","#e6b461"],["called","副露","#8da2e8"]];
-  const share = (m,k) => {
-    const p = m.attack.route_probs?.[k], total = m.attack.total_win_prob;
-    return total > 0 && Number.isFinite(p) && p >= 0 ? Math.min(1,p / total) : null;
-  };
-  const net = m => {
-    const v = ["attack_eff","attack_val","defense_eff","defense_val"].map(k=>m.ledger_vs_best?.[k]);
-    return v.every(Number.isFinite) ? Math.round(v.reduce((a,b)=>a+b,0)) : null;
-  };
-  const pair = fn => rolloutPair(moves.map(m=>fn(m) ?? "—"),"/");
-  const pct = p => rateText(p) || "—";
-  const points = x => Number.isFinite(x) && x > 0 ? Math.round(x) : "—";
+  const pair = fn => instantPair(moves.map(fn));
   const cell = (name,main,note,hint) => `<div class="pz-public-metric" title="${evidenceText(hint)}">
-    <div>${name}</div><strong>${pair(main)}</strong><small>${note}</small></div>`;
-  const threats = moves.map(m=>puzzleActionName(m)+" "+moveEvidence(m,true)).join(" ｜ ");
-  const loss = m => hasImmediateRisk(m) ? points(m.conditional_loss) : "—";
-  const losses = moves.some(m=>loss(m) !== "—") ? "均损 "+pair(loss) : "";
-  const body = cell("攻防净差", net, pair(m=>Number.isFinite(m.relative_pt) ? m.relative_pt.toFixed(3) : "—")+" pt",
-      "相对首选的进攻与即时防守期望差（点）及策略相对价值（pt）") +
-    cell("和牌率",m=>pct(m.attack.total_win_prob),"均 "+pair(m=>points(m.attack.expected_win_points)),"和牌时平均打点") +
-    cell("即铳率",m=>pct(m.p_deal_in_now),losses,threats) +
-    cell("满贯+",m=>pct(m.attack.mangan_plus_prob),pair(m=>{
-      const best = route.filter(([k])=>share(m,k)>0).sort(([a],[b])=>share(m,b)-share(m,a))[0];
-      return best?.[1];
-    }),"和牌中满贯及以上占比与主要路线");
-  const routes = moves.map(m=>{
-    const shares = route.map(([k])=>share(m,k));
-    if (!shares.every(Number.isFinite)) return "";
-    const bars = route.map(([,name,color],i)=>`<i style="flex:${shares[i]} 0 0;background:${color}" title="${name} ${pct(shares[i])}"></i>`).join("");
-    const parts = route.map(([,name,color],i)=>`<span style="color:${color}">${name} ${pct(shares[i])}</span>`).join(" ");
-    return `<div class="pz-route"><div><b>${evidenceText(puzzleActionName(m))}</b> ${parts}</div><div class="pz-outcomes">${bars}</div></div>`;
-  }).join("");
-  return {body, routes:routes ? `<div class="pz-routes" aria-label="和牌路线占比">${routes}</div>` : ""};
+    <div>${name}</div><strong>${main}</strong><small>${note}</small></div>`;
+  const ref = moves[1] || moves[0];
+  const ledger = ref.ledger_vs_best;
+  const sum = side => {
+    const eff = ledger?.[side+"_eff"], val = ledger?.[side+"_val"];
+    return Number.isFinite(eff) && Number.isFinite(val) ? eff + val : NaN;
+  };
+  const attack = sum("attack"), defense = sum("defense");
+  const net = attack + defense;
+  const value = Number.isFinite(net) ? (Math.round(net) === 0 ? "0" : signedPoints(net))+"点"
+    : !moves[1] && ref.relative_pt === 0 ? "0点" : "—";
+  const shape = m => ["dahai","reach"].includes(m.mjai_type) && Number.isInteger(m.shanten) && m.shanten >= 0 ? m.shanten : null;
+  const shanten = m => shape(m) === null ? "—" : m.shanten ? m.shanten+"向听" : "听牌";
+  const waits = m => shape(m) === 1 && Number.isFinite(m.avg_tenpai_waits);
+  const kind = m => shape(m) === null ? "" : waits(m) ? "均待" : m.shanten ? "进张" : "待牌";
+  const common = moves.every(m => kind(m) === kind(ref)) ? kind(ref) : "";
+  const count = m => waits(m) ? m.avg_tenpai_waits.toFixed(1) : Number.isInteger(m.ukeire) ? m.ukeire : "—";
+  const shapeText = m => kind(m) ? kind(m)+" "+count(m)+"枚" : "—";
+  const detail = common ? common+" "+pair(count)+"枚" : moves.some(kind)
+    ? `<span class="pz-mixed-shape">${pair(shapeText)}</span>` : "—";
+  const tone = n => Math.round(n) > 0 ? "positive" : Math.round(n) < 0 ? "negative" : "neutral";
+  const part = n => `<span class="${tone(n)}">${signedPoints(n)}</span>`;
+  const threats = moves.map(m => puzzleActionName(m)+" "+moveEvidence(m,true)).join(" ｜ ");
+  const body = cell("攻防净差",`<span class="${tone(net)}">${value}</span>`,
+      "攻 "+part(attack)+" · 防 "+part(defense),"相对首选 · "+value) +
+    cell("和牌率",pair(m => rateText(m.attack.total_win_prob) || "—"),
+      "均 "+pair(m => m.attack.expected_win_points > 0 ? signedPoints(m.attack.expected_win_points) : "—"),"和牌平均打点") +
+    cell("即铳率",pair(m => rateText(m.p_deal_in_now) || "—"),
+      "均损 "+pair(m => hasImmediateRisk(m) && m.conditional_loss > 0 ? signedPoints(-m.conditional_loss) : "—"),threats) +
+    cell("向听数",pair(shanten),detail,"一向听平均待牌枚数 · "+moves.map(shapeText).join(" / "));
+  return {body, routes:winDistribution(moves)};
 }
 
 function publicEvidence(target, pick, radar = "", other) {
   if (!target.analysis && !target.puzzle_id && !radar && !target.ranked[0]?.attack) return "";
   const first = target.ranked[0];
   const second = target.live && !target.summary_label && target.topic !== "手切与摸切"
-    ? (!pick || (target.grade ?? gradeQ(first.q, pick.q, pick.relative_pt, target.model_tag).grade) === "ok" ? null : pick)
+    ? (!pick || actionKey(first) === actionKey(pick) || (target.grade ?? puzzleGrade(pick)) === "ok" ? null : pick)
     : (!target.live && other ? other : pick && actionKey(pick) !== actionKey(first) ? pick
       : target.ranked.find(o => o.is_contrast) || target.ranked[1] || null);
   const moves = second ? [first, second] : [first];
@@ -298,20 +326,22 @@ function publicEvidence(target, pick, radar = "", other) {
     >${running ? "取消" : "500盘"}</button>`;
   const labels = moves.map((o,i) => (i ? (actionKey(o) === actionKey(pick) ? "你选 " : o === target.ranked[1] ? "次选 " : "对照 ") : "首选 ") + evidenceText(puzzleActionName(o)));
   const status = !running && rolloutStatus(target);
-  const instant = ready ? {} : outcomePanel(moves);
-  const body = ready ? rolloutMetrics(rows, labels, n) : instant.body;
-  return `<section class="pz-comparison" aria-label="${target.puzzle_id ? "模拟，" + labels.join(" / ") : first.radar_v === 3 ? "六维对比" : "五维对比"}">
+  const {body, routes} = outcomePanel(moves);
+  return `<section class="pz-comparison" aria-label="${target.puzzle_id ? "模拟，" + labels.join(" / ") : "六维对比"}">
     <div class="pz-comparison-head">
       <div class="pz-legend">${key}</div>
       ${target.puzzle_id || ready ? `<div class="pz-public-head"><b role="status">${title}</b>${button}</div>` : ""}
     </div>
     ${radar}
-    ${(body || status || running) ? `<div class="pz-public-box" role="group" aria-label="模拟，${labels.join(" / ")}">
+    ${(body || status || running) ? `<div class="pz-public-box" role="group" aria-label="即时，${labels.join(" / ")}">
       ${running && scope ? `<small>正在模拟 ${evidenceText(scope)}</small>` : ""}
       ${status ? `<span role="status">${status}</span>` : ""}
       ${body}
     </div>` : ""}
-    ${ready ? rolloutRoutes(target, moves, rows, n) : instant.routes || ""}
+    ${routes}
+    ${ready ? `<section class="pz-validation" aria-label="推演验证"><b>推演验证</b>
+      <div class="pz-public-box">${rolloutMetrics(rows,labels,n)}</div>
+      ${rolloutRoutes(target,moves,rows,n)}</section>` : ""}
   </section>`;
 }
 
@@ -379,8 +409,9 @@ function puzzleScores(target, choices, pick, other, dt, diff) {
     const action = puzzleActionName(o);
     const percent = Number.isFinite(o.rel_prob) && o.rel_prob >= 0 && o.rel_prob <= 100 ? o.rel_prob : null;
     // Percentages remain the original candidate weights. The longest bar is always full.
-    const {grade, q_loss} = gradeQ(choices[0].q, o.q, o.relative_pt, target.model_tag);
-    const width = q_loss == null ? 0 : 100 * puzzleDisplayWeight(q_loss);
+    const grade = puzzleGrade(o);
+    const weightLoss = grade ? -o.relative_pt * DISPLAY_UNITS_PER_PT : choices[0].q - o.q;
+    const width = Number.isFinite(weightLoss) ? 100 * puzzleDisplayWeight(Math.max(0, weightLoss)) : 0;
     const an = target.analysis?.[actionKey(o)];
     const key = !i ? "ai" : actionKey(taught) === actionKey(o) ? "user" : null;
     const sh = o.shanten ?? an?.shanten ?? (key && diff?.[key + "_shanten"]);
@@ -491,12 +522,9 @@ function puzzleDiffCard(target, pick, dt, diff) {
     `<li class="has-tag"><span class="pz-ai-tag${p.tone === "warn" ? " warn" : ""}">${evidenceText(p.label)}</span><span>${evidenceText(p.text)}</span></li>`
   ).join("") : points.map(s => `<li>${evidenceText(s)}</li>`).join("");
   const meta = target.majsoul_meta;
-  const details = [choices[0],other].filter(o => moveEvidence(o,true));
   return `<section class="pz-diff-card"><div class="pz-diff-bar">
     ${puzzleScores(target, choices, pick, other, dt, diff)}
-    ${target.live && !other ? "" : publicEvidence(target, pick, puzzleRadar(target, choices, other), other)}
-    ${details.length ? `<details class="pz-model-detail"><summary>${details.some(hasImmediateRisk) ? "分家危险度与和牌路线" : "和牌路线"}</summary>
-      ${details.map(o => `<p><b>${evidenceText(puzzleActionName(o))}</b> ${moveEvidence(o,true)}</p>`).join("")}</details>` : ""}
+    ${publicEvidence(target, pick, puzzleRadar(target, choices, other), other)}
     ${lead ? `<div class="pz-diff-bar-txt">
       ${lesson ? `<div class="pz-ai-kicker" data-topic="AI解析">AI解析${theme ? `<span class="pz-ai-theme">· ${evidenceText(theme)}</span>` : ""}</div>` : ""}
       <div class="pz-ai-lead">${evidenceText(lead)}</div>

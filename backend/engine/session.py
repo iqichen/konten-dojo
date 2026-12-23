@@ -22,6 +22,7 @@ from backend.engine.board_utils import (
     sort_tile_key,
 )
 from backend.teaching.round_lesson import record_choice, round_lesson
+from backend.ai.satori_identity import MODEL_TAG
 from backend.engine.seat_history import public_history
 from backend.teaching.live_coach import live_feedback
 from backend.analysis.intent_analyzer import count_visible_tiles
@@ -200,6 +201,7 @@ class GameSession:
                         "you": menu_label(choice, res["actions"]), "action_id": choice["action_id"],
                         "satori": menu_label(res["actions"][0], res["actions"]),
                         "q_loss": round(q_loss, 2),
+                        "relative_pt": choice.get("relative_pt"), "model_tag": MODEL_TAG,
                     }
 
     def _compute_round_ratings(self, kyoku_slice: List[dict], snap: dict, hora_evs: List[dict], total_deltas: List[int]) -> dict:
@@ -455,6 +457,10 @@ class GameSession:
             note, history = ev["feedback"], ev["feedback_history"]
             if not note and ev["last_valid"]:
                 note, history = ev["last_valid"]
+            lesson = (ratings or {}).get("lesson")
+            if lesson:
+                note = lesson
+                history = public_history(kyoku_slice[:lesson["event_end"]], self.human_seat)
             self._pending_feedback_history = history
             self._round_eval = self._make_empty_round_eval()
             self.pending_round_summary = {
@@ -476,11 +482,15 @@ class GameSession:
             }
 
             if note:
-                label = f"本局末次决策 · 第{note['turn']}巡"
+                title = "本局一课" if note is lesson else "本局末次决策"
+                label = f"{title} · 第{note['turn']}巡"
                 final = dict(note, summary_label=label)
-                if history is not None and not final.get("puzzle_id"):
+                if (history is not None and not final.get("puzzle_id")
+                        and all("native_mjai" in final[k] for k in ("pick", "other"))):
                     final["puzzle_id"] = "live:" + uuid.uuid4().hex
                 self.pending_round_summary["final_decision"] = final
+                if note is lesson:
+                    ratings["lesson"] = final
 
             # Hold kyoku_start_idx on the finished round while settlement modal is open
             self._pending_round_end_idx = end_idx_in_log
@@ -578,11 +588,11 @@ class GameSession:
         options = original["actions"]
         mine = selected_row(obs, chosen, options, declared=bool(pending))
         self._record_eval(h, original, mine)
-        moment = record_choice(end, turn, mine, original)
-        if moment:
-            ev["moments"].append(moment)
         note = live_feedback(history, h, turn, legal, chosen, options, declared=bool(pending),
                              observation=obs, actual_id=mine["action_id"])
+        moment = record_choice(end, turn, mine, original, note)
+        if moment:
+            ev["moments"].append(moment)
         if note:
             ev["feedback"] = note
             ev["feedback_history"] = history

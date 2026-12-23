@@ -880,15 +880,15 @@ class PuzzleBank:
                 "pai": pai,
                 "consumed": m.get("consumed", []),
                 "q": c["q"],
+                **uke,
                 **build_teaching_axes(board, c, uke_cache, shapes),
-                "native_mjai": c["native_mjai"], "relative_pt": c["relative_pt"],
+                "native_mjai": c["native_mjai"],
                 "p_win": c.get("p_win"),
                 "rel_prob": rel_p,
                 "raw_prob": raw_percent(c),
                 "q_diff": round(c["q"] - max_q, 2),
                 "is_best": grade_q(max_q, c["q"], c.get("relative_pt"))[1] == "ok",
                 "is_actual": c["action_id"] == actual_idx,
-                **uke,
             })
         return options
 

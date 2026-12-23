@@ -613,7 +613,7 @@ function renderPuzzleAnswer() {
 
 function recordPuzzleAnswer(option) {
   if (pzData._imported || pzData.model_tag !== SATORI_MODEL_TAG) return;
-  const {grade} = gradeQ(pzData.ranked[0]?.q, option?.q, option?.relative_pt, pzData.model_tag);
+  const grade = puzzleGrade(option);
   if (!grade) return;
   recentGrades.push(grade);
   if (recentGrades.length > 10) recentGrades.shift();

@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="魂天道场" />
-  <h1>魂天道场 (Konten Dojo) <code>v4.8.0</code></h1>
+  <h1>魂天道场 (Konten Dojo) <code>v4.9.0</code></h1>
   <p>本地日麻决策训练、1v3 人机对弈与雀魂 / 天凤赛后复盘工作台（基于 Satori 3.0）</p>
   <p>
     <strong>简体中文</strong> ·

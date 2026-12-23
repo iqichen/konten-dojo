@@ -136,7 +136,7 @@ _DECISION_FIELDS = ("match_rate", "decisions", "best_count", "wins", "deal_ins")
 _POV_FIELDS = (*_DECISION_FIELDS, "overall_luck", "overall_luck_tag")
 
 
-def _compact_seats(seats: list) -> List[dict]:
+def _compact_seats(seats: list, model_tag=None) -> List[dict]:
     """Use the same per-seat summaries for a first review and a later re-score."""
     compact_seats = []
     for s in seats:
@@ -155,6 +155,8 @@ def _compact_seats(seats: list) -> List[dict]:
                         "actual": b.get("actual_label") or "",
                         "best": b.get("best_label") or "",
                         "q_loss": b.get("q_loss", 0),
+                        "relative_pt": b.get("relative_pt"),
+                        "model_tag": b.get("model_tag") or rd.get("model_tag") or s.get("model_tag") or model_tag,
                     })
         compact_seats.append({
             "seat": int(s.get("seat", 0)),
@@ -238,7 +240,7 @@ def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "", s
     short_id = _safe_name(ms_uuid.split("-")[-1] if ms_uuid else uuid.uuid4().hex[:6], 8)
 
     pov_seat = int(review_res.get("pov_seat", 0))
-    compact_seats = _compact_seats(review_res.get("seats") or [])
+    compact_seats = _compact_seats(review_res.get("seats") or [], review_res.get("model_tag"))
     pov_data = next((s for s in compact_seats if s["seat"] == pov_seat), None)
     if pov_data is None:
         raise ValueError("评分缺少本家座位")
@@ -309,7 +311,7 @@ def refresh_review(entry_id: str, raw_bytes: bytes, review_res: dict) -> dict:
     """Replace only the saved assessment, preserving the original POV and replay."""
     if review_res.get("model_tag") != MODEL_TAG:
         raise ValueError("重评结果与当前模型不符")
-    seats = _compact_seats(review_res.get("seats") or [])
+    seats = _compact_seats(review_res.get("seats") or [], review_res.get("model_tag"))
     updated = {s["seat"]: s for s in seats}
     if len(seats) != len(updated) or set(updated) != set(range(4)):
         raise ValueError("重评结果必须包含四个不同座位")

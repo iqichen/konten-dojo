@@ -122,7 +122,17 @@ def explain_discard(board: dict, ai_pai: str, user_pai: str, *,
     if evidence and len(evidence) == 2 and all(isinstance(o, dict) for o in evidence):
         c["explanation"]["evidence"] = [
             {k: row[k] for k in ("action_id", "action_idx", "radar_v", "teaching_axes", "p_deal_in_now",
+                                  "shanten", "ukeire", "ukeire_kinds", "avg_tenpai_waits", "wait_count",
+                                  "mjai_type", "native_mjai",
                                   "relative_pt", "pai", "conditional_loss", "opponents", "attack", "ledger_vs_best") if k in row}
             for row in evidence]
+        # Older clients only return a subset of the rule metrics. The two
+        # sides already share the exact visible-tile calculation above.
+        for row, side in zip(c["explanation"]["evidence"], ("ai", "user")):
+            row.update(shanten=c[side+"_shanten"], ukeire=c[side+"_ukeire"],
+                       ukeire_kinds=len(c[side+"_only"]) + len(c["shared"]),
+                       wait_count=c[side+"_ukeire"] if c[side+"_shanten"] == 0 else None)
+            tc = c["tenpai_compare"]
+            row.setdefault("avg_tenpai_waits", tc[side+"_avg_waits"] if tc and row["ukeire"] else None)
     c["explanation"].update(compose(view, c, ai_reach, user_reach, evidence))
     return c

@@ -528,9 +528,11 @@ async function applyImportedJson(data, targetTab = null) {
   const rawOpts = (data.schema === "konten-dojo-v3" || (legacy && data.schema === "konten-dojo-v2"))
       && (legacy || model === SATORI_MODEL_TAG)
       && Array.isArray(data.satori_options) ? data.satori_options : [];
-  const saved = rawOpts.length > 0 && rawOpts.every(o => Number.isFinite(o?.q)
+  // Only use the archived Q ordering when the file lacks native placement values.
+  const scoreKey = !legacy && rawOpts.every(o => Number.isFinite(o?.relative_pt)) ? "relative_pt" : "q";
+  const saved = rawOpts.length > 0 && rawOpts.every(o => Number.isFinite(o?.[scoreKey])
     && (legacy || (Number.isInteger(o.action_id) && o.action_id >= 0 && o.action_id <= 681))
-    && o.q <= rawOpts[0].q && Number.isInteger(o.action_idx)
+    && o[scoreKey] <= rawOpts[0][scoreKey] && Number.isInteger(o.action_idx)
     && ((o.action_idx >= 0 && o.action_idx <= 45 && (legacy || o.action_idx !== 37)) || (o.action_idx >= 100 && o.action_idx <= 136)))
     && new Set(rawOpts.map(o => legacy ? o.action_idx : actionKey(o))).size === rawOpts.length;
   const hasSteps = Array.isArray(data.replay?.steps) || (legacy && data.replay && !Object.hasOwn(data.replay, "steps"));
@@ -563,7 +565,7 @@ async function applyImportedJson(data, targetTab = null) {
     const board = _boardFromImportedJson(data);
     const letters = ["A", "B", "C", "D", "E", "F"];
     const analysis = {};
-    const ranked = [...rawOpts].sort((a,b) => b.q - a.q).map((o, idx) => {
+    const ranked = [...rawOpts].sort((a,b) => b[scoreKey] - a[scoreKey]).map((o, idx) => {
       const actionIdx = o.action_idx;
       const key = legacy ? actionIdx : actionKey(o);
       const stored = data.analysis?.data ?? data.analysis;
@@ -576,8 +578,6 @@ async function applyImportedJson(data, targetTab = null) {
         action_idx: actionIdx,
         ...(legacy ? {} : teachingEvidence(o)),
         is_contrast: !legacy && Number.isInteger(data.contrast_action_id) && o.action_id === data.contrast_action_id,
-        components: legacy ? o.components : undefined,
-        attribution_available: o.attribution_available,
         p_deal_in_now: o.p_deal_in_now,
         p_win: o.p_win,
         p_deal_in_round: o.p_deal_in_round,

@@ -48,7 +48,7 @@ function matchesPaipuView(e, key) {
     case "starred": return !!e.starred;
     case "bad": return e.bad_count >= 10;
     case "fourth": return e.rank === 4;
-    case "pending": return e.category === "majsoul" && (e.model_tag !== SATORI_MODEL_TAG || paipuRate(e) === null);
+    case "pending": return e.category === "majsoul" && (needsPaipuReview(e) || paipuRate(e) === null);
     default: return key.startsWith("#") ? e.tags?.includes(key.slice(1)) : paipuSource(e) === key;
   }
 }
@@ -615,6 +615,11 @@ function replayActionLabel(move, side) {
   return label + ((side === "actual" ? a : b) & 2 ? "（摸切）" : "（手切）");
 }
 
+function needsPaipuReview(entry) {
+  return entry.model_tag !== SATORI_MODEL_TAG ||
+    entry.seats?.some(seat => seat.bads?.some(move => !Number.isFinite(move.relative_pt)));
+}
+
 function paipuRate(s) {
   return s.decisions === 0 || !Number.isFinite(s.match_rate) ? null : s.match_rate;
 }
@@ -752,7 +757,7 @@ function renderPaipuLibrary() {
         <span class="pl-badge ${badgeCls}">${badgeTxt}</span>
         <b class="pl-rank">${rank}位</b>
         <span class="pl-score">${score}</span>`;
-      if (e.model_tag !== SATORI_MODEL_TAG) {
+      if (needsPaipuReview(e)) {
         const pending = pendingReviews.has(e.id);
         return `<div class="pl-item pl-item-row">
           ${card}
@@ -763,6 +768,7 @@ function renderPaipuLibrary() {
                   ${pending ? "复盘中…" : "重评"}</button>
               </span>
             </div>
+            <div class="pl-review-note">旧版模型记录 · 请点击『重评』使用 Satori 3.0 更新</div>
             ${paipuChips(e)}
           </div>
           ${editor}
@@ -786,7 +792,7 @@ function renderPaipuLibrary() {
               <div class="pl-bad-row">
                 <b class="pl-bad-txt" title="${evidenceText(b.label)} ${b.turn}巡">${evidenceText(b.label)} ${b.turn}巡</b>
                 <span class="pl-bad-txt" title="实打 ${evidenceText(replayActionLabel(b,"actual"))} → Satori ${evidenceText(replayActionLabel(b,"best"))}">${evidenceText(replayActionLabel(b,"actual"))}→${evidenceText(replayActionLabel(b,"best"))}</span>
-                <span class="pl-loss" title="-ΔQ">-${Number(b.q_loss).toFixed(1)}</span>
+                <span class="pl-loss" title="相对首选的顺位分差">${b.relative_pt.toFixed(3)} pt</span>
                 <button class="pl-mini-btn main-action" onclick="openSavedMajsoulEntry('${e.id}','puzzle',${sObj.seat},${bi})">何切</button>
                 <button class="pl-mini-btn" onclick="openSavedMajsoulEntry('${e.id}','play',${sObj.seat},${bi})">转全局</button>
               </div>`).join("")

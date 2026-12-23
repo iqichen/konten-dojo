@@ -16,7 +16,7 @@ async function run(browser) {
   const card = page.locator(".pz-diff-card");
   const bar = card.locator(".pz-diff-bar");
   const compact = async () => {
-    assert.equal(await card.locator("details:not(.pz-model-detail)").count(),0);
+    assert.equal(await card.locator("details").count(),0);
     assert.equal(await page.locator("#pzAnswerPanel .hint-item:visible").count(), 0);
     assert.doesNotMatch(await card.innerText(), /盘推演| Q |同摸|下一巡|待牌见尽 \d/);
     assert((await bar.locator(".pz-diff-bar-txt").innerText()).length < 100);
@@ -79,24 +79,18 @@ async function run(browser) {
   assert.deepEqual(await bar.locator(".pz-score-action small").allTextContents(), ["A","D","C","B"]);
   assert.deepEqual(await bar.locator(".pz-score-weight strong").allTextContents(), ["40.8%","24.2%","18.2%","16.8%"]);
   assert.match(await bar.innerText(), /六万.*三筒、六筒.*雀头/);
-  assert.equal(await bar.locator(".pz-scores ~ .pz-diff-bar-txt ~ .pz-hand-diagram ~ .pz-comparison").count(),1);
+  assert.equal(await bar.locator(".pz-scores ~ .pz-diff-bar-txt ~ .pz-hand-diagram").count(),1);
   const radar = card.locator(".pz-radar");
-  assert.deepEqual(await radar.locator("text").evaluateAll(nodes=>nodes.map(n=>n.lastChild.textContent)),["速","形","势","守","番"]);
+  assert.equal(await radar.count(),0);
   const risks = bar.locator(".pz-score-row .pz-cut-risk");
   assert.equal(await radar.locator(".pz-cut-risk").count(),0);
   assert.deepEqual(await risks.allTextContents(), ["即铳 0.9%","即铳 4.4%","即铳 0.5%","即铳 3.9%"]);
-  const shapes = radar.locator("polygon");
-  assert.equal(await shapes.count(),2);
-  const points = () => shapes.evaluateAll(els=>els.map(e=>e.getAttribute("points")));
-  const before = await points();
   await bar.locator(".pz-score-row").nth(2).click();
-  const after = await points();
+
   assert.deepEqual(await risks.allTextContents(), ["即铳 0.9%","即铳 4.4%","即铳 0.5%","即铳 3.9%"]);
-  assert.equal(after[0],before[0]);
-  assert.notEqual(after[1],before[1]);
   assert.equal(await page.locator("#pzDeepBtn").count(),0);
   await checkWidth();
-  console.log("PASS saved Satori 2.0 demo and score components");
+  console.log("PASS saved Satori 2.0 demo without legacy radar");
 
   await page.evaluate(data => applyImportedJson(data,"puzzle"), require("./fixtures/scores/riichi-pressure.json"));
   await ready();
@@ -136,7 +130,7 @@ async function run(browser) {
     p.satori_options = ["2s", "3s"].map((pai, i) => ({
       action_idx: 19+i, action_id:(19+i)*20,
       pai, label: "切 " + pai, letter: i ? "B" : "A", mjai_type: "dahai",
-      q: i ? 0.45 : 0.5, rel_prob: i ? 48.5 : 51.5,
+      relative_pt:i ? -.003 : 0, q: i ? 0.45 : 0.5, rel_prob: i ? 48.5 : 51.5,
     }));
     p.user_choice = null;
     return p;

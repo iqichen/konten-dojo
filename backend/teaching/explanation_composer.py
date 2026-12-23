@@ -6,6 +6,68 @@ from backend.teaching.decision_tip import attribution, hand_direction, shape_det
 from backend.teaching.hand_diagram import hand_diagram
 from backend.teaching.listening_tip import listening_tip, ready_or_wait
 from backend.teaching.placing_tip import placing_tip
+from backend.teaching.native_evidence import native_contrast
+
+
+def _native_card(view, c, ar, ur, evidence):
+    exp = c["explanation"]
+    sa, sb = c["ai_shanten"], c["user_shanten"]
+    a, b = ("切" + TILE_CN[c[s + "_pai"]] for s in ("ai", "user"))
+    if ar != ur:
+        a += "立直" if ar else ("默听" if sa == 0 else "")
+        b += "立直" if ur else ("默听" if sb == 0 else "")
+    data = native_contrast(evidence, a, b)
+    if not data:
+        return None
+    focus, facts = data["focus"], data["facts"]
+    delta = c["ai_ukeire"] - c["user_ukeire"]
+    if sa != sb:
+        shape = f"{a}后{distance(sa)}，{b}后{distance(sb)}"
+    elif a != b and c["ai_pai"] == c["user_pai"]:
+        shape = "同牌立直与默听的待牌相同，默听可改听或退守"
+    else:
+        unit = "待牌" if sa == 0 else "进张"
+        shape = (f"同为{distance(sa)}，{a}{'多' if delta > 0 else '少'} {abs(delta)} 枚{unit}"
+                 if delta else f"同为{distance(sa)}，各有 {c['ai_ukeire']} 枚{unit}")
+        if delta < 0 and sa > 0 and focus in ("防守", "打点", "和率", "路线"):
+            emphasis = {"防守": "安全性", "打点": "和牌打点", "和率": "最终和率", "路线": "和牌路线"}
+            shape += f"，{'取舍在于' if data['close'] else '这一打更看重'}{emphasis[focus]}"
+    tc = c.get("tenpai_compare")
+    if tc and min(c["ai_ukeire"], c["user_ukeire"]) and tc["ai_avg_waits"] != tc["user_avg_waits"]:
+        shape += f"，进听后最宽听口平均分别为 {tc['ai_avg_waits']:g} 和 {tc['user_avg_waits']:g} 枚"
+    elif sa == sb and sa > 0 and (c["ai_only"] or c["user_only"]):
+        side = "ai" if delta >= 0 and c["ai_only"] else "user"
+        tile = max(c[side+"_only"], key=lambda t: t["rem"])
+        shape += f"，例如{TILE_CN[tile['pai']]}还剩 {tile['rem']} 枚未见，只有{a if side == 'ai' else b}能进张"
+    if exp["reason"] in ("furiten", "exhausted", "yaku"):
+        shape = exp["summary"]
+    elif ar != ur and exp["dama"]:
+        note = next(iter(exp["dama"].values()))
+        if note and note.get("summary"):
+            shape += "，" + note["summary"]
+    topic = ("立直抉择" if ar != ur else "押退判断" if focus == "防守" else
+             "听口取舍" if min(sa, sb) == 0 else "手牌路线" if focus in ("打点", "路线") else "牌效何切")
+    theme = {"防守": "防守避铳", "打点": "打点取舍", "路线": "和牌路线", "和率": "和牌率"}.get(focus, "综合取舍")
+    lead = data["lead"] + "，" + ("，".join(t for _, t in facts[:2]) or shape)
+    extra = []
+    if facts:
+        extra.append(("听口" if min(sa, sb) == 0 else "牌形", shape))
+    placing = placing_tip(view, c, exp, ar, ur)
+    if placing:
+        topic = "南四顺位"
+        extra.append(("点况", placing["lead"] + placing["follow"]))
+    elif facts[2:]:
+        extra.append(facts[2])
+    elif exp["public"]["defense"]["summary"]:
+        extra.append(("防守", exp["public"]["defense"]["summary"]))
+    elif exp["public"]["dora"]["summary"]:
+        extra.append(("宝牌", exp["public"]["dora"]["summary"]))
+    diagram = hand_diagram(view, c, exp, ar, ur) if min(sa, sb) == 0 else None
+    card = _card(topic, theme, lead.rstrip("。"), diagram, *extra)
+    reason = exp["reason"] if exp["reason"] in ("furiten", "exhausted", "yaku", "riichi") else "native"
+    card.update(reason=reason, summary=card["tip"]["lead"] + card["tip"]["follow"],
+                native_comparison=data)
+    return card
 
 
 def _card(topic, theme, lead, diagram, *facts):
@@ -59,6 +121,9 @@ def _listening(view, c, exp, ar, ur, risk):
 
 def _compose(view, c, ar, ur, evidence):
     exp = c["explanation"]
+    native = _native_card(view, c, ar, ur, evidence)
+    if native:
+        return native
     placing = placing_tip(view, c, exp, ar, ur)
     if placing:
         return _card("南四顺位", "顺位决策", placing["lead"], None, ("点况", placing["follow"]))
@@ -69,8 +134,10 @@ def _compose(view, c, ar, ur, evidence):
     da, db = distance(sa), distance(sb)
     p = pressure_read(view, c, evidence)
     defend = bool(p["cover"]) or p["safer"]
+    if p["estimate"] and evidence[0]["p_deal_in_now"] < evidence[1]["p_deal_in_now"]:
+        defend = True
     risk = ("风险", p["estimate"] if a != b else "")
-    if min(sa, sb) == 0 and not (sa > sb and defend):
+    if ar != ur or (min(sa, sb) == 0 and not (sa > sb and defend)):
         return _listening(view, c, exp, ar, ur, risk)
 
     speed = ""
@@ -161,7 +228,7 @@ def _compose(view, c, ar, ur, evidence):
             lead = f"同为{da}且进张相近，Satori 3.0 综合更偏向切{a}"
             axes_note = ("六维", f"切{a}在{'、'.join(top_axes)}上领先切{b}")
         else:
-            lead = "两手进张枚数相同，单看牌效难以解释首选"
+            lead = speed or "两手进张枚数相同，单看牌效难以解释首选"
     route_cost = ("代价", route["tip"]["lead"]) if route and not ai_keeps_route else ("", "")
     return _card(topic, theme, lead, diagram, axes_note, dora_fact if ai_loses_dora else ("", ""),
                  route_cost, efficiency, ("风险", warning), risk, ("牌形", shape),
@@ -171,6 +238,8 @@ def _compose(view, c, ar, ur, evidence):
 
 def compose(view, c, ar, ur, evidence):
     card = _compose(view, c, ar, ur, evidence)
+    if card.get("native_comparison"):
+        return card
     # Keep the structural explanation and its cost. Never repeat a risk line
     # already supplied by pressure_read or crowd out a concrete teaching point.
     points = card["points"]

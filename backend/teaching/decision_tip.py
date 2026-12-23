@@ -13,8 +13,17 @@ _SUIT = {"m": "万子", "p": "筒子", "s": "索子"}
 def _sequence_plan(hand, values, can_reach):
     if any(n >= 3 or (len(p) == 1 and (p in values or n != 2)) for p,n in hand.items()):
         return ""
-    links = [(str(n)+s, str(n+1)+s) for s in _SUIT for n in range(2,8)]
-    if sum(bool(hand[a] and hand[b]) for a,b in links) >= 4:
+    # Adjacent links in 23456 overlap. Allocate each physical tile once.
+    rest = hand.copy()
+    links = 0
+    for suit in _SUIT:
+        for n in range(2, 8):
+            a, b = str(n)+suit, str(n+1)+suit
+            count = min(rest[a], rest[b])
+            links += count
+            rest[a] -= count
+            rest[b] -= count
+    if links >= 4:
         return "保留两面，可争取立直平和。" if can_reach else "保留两面，可争取平和。"
     return ""
 
@@ -104,8 +113,7 @@ def _choice(view, c):
         if label == "刻子":
             return f"切{a}保留{b}刻子，切{b}会拆掉面子。"
         name = "".join(TILE_CN[p][0] for p in group) + b[-1]
-        loss = "拆顺" if label == "顺子" else "拆搭"
-        return f"切{a}保留{name}{label}，切{b}会{loss}。"
+        return f"切{a}能保留{name}这组{label}。"
     return connection(view, c) or spare_tiles(view, c["ai_pai"], c["user_pai"])
 
 

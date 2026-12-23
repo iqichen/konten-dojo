@@ -10,6 +10,8 @@ from backend.analysis.dama_evidence import _COPIES
 from backend.analysis.intent_analyzer import YAKU_CN, count_visible_tiles
 from backend.ai.satori_engine import TILE_CN, TILE_NAMES_37, mjai_to_deaka
 from backend.analysis.public_context import safe_tiles
+from backend.analysis.pressure_read import distance
+from backend.teaching.native_evidence import native_contrast
 
 
 _WINDS = (ri.Wind.East, ri.Wind.South, ri.Wind.West, ri.Wind.North)
@@ -190,6 +192,25 @@ def call_feedback(view, first, other, pick) -> tuple[str, str, str, dict | None]
         if choices[picked][0] != "none" and pick["pai"] != options[picked]["pai"]:
             return None
         kinds = {k for k, _ in choices}
+        if "none" in kinds:
+            labels = {"none": "跳过", "pon": "碰", "chi": "吃", "daiminkan": "大明杠"}
+            names = [labels[k] for k, _ in choices]
+            data = native_contrast(options, *names, call=True)
+            if data:
+                facts = dict(data["facts"])
+                main = "，".join(facts[k] for k in ("和率", "打点", "副露") if k in facts)
+                i = names.index("跳过")
+                after = branches[1-i].after if branches[1-i] else None
+                detail = ("开杠后还需补摸岭上牌" if after is None else
+                          f"跳过保持{distance(before)}，{names[1-i]}后最快可到{distance(after)}")
+                if threats:
+                    detail += "，" + "、".join(_SEATS[s] for s in threats) + "已立直，鸣后还要考虑出牌风险"
+                # Keep the real tiles, without attaching a speculative yaku route.
+                diagram["rows"][1-i]["note"] = "补摸岭上牌" if after is None else (
+                    "可听牌" if after == 0 else f"最快{after}向听")
+                main = main or next(iter(facts.values()), "")
+                lead = data["lead"] + "，" + (main or detail)
+                return "鸣牌取舍", lead + "。", detail + "。" if main else "", diagram
         if "daiminkan" in kinds:
             main = "大明杠能补摸岭上牌，也会多翻宝牌。"
             if threats:

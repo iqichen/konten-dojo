@@ -1,5 +1,5 @@
 from typing import Dict, List, Optional, Literal
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 from backend.ai.satori_identity import MODEL_TAG
 
 
@@ -26,7 +26,9 @@ class PuzzleReq(BaseModel):
 
 class ExplainDiffReq(BaseModel):
     model_tag: Optional[str] = None
-    evidence: Optional[List[dict]] = None
+    # Keep the full native attack distributions and action-local rule metrics.
+    evidence: Optional[List[dict]] = Field(
+        default=None, validation_alias=AliasChoices("evidence", "teachingEvidence"))
     board: dict
     ai_pai: str
     user_pai: str

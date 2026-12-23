@@ -250,11 +250,14 @@ function render(suppressModal = false) {
   // Render right sidebar panels
   const undoBtn = document.getElementById("undoPlayBtn");
   if (undoBtn) undoBtn.disabled = busy || !gState.can_undo;
-  const final = gState.pending_round_summary?.final_decision;
+  const lesson = gState.pending_round_summary?.ratings?.lesson;
+  const final = lesson || gState.pending_round_summary?.final_decision;
   const label = document.getElementById("playCoachLabel");
   label.hidden = !final;
-  label.textContent = final?.summary_label || "本局末次决策";
-  renderPlayCoach(gState.last_decision || final);
+  label.textContent = final?.summary_label || (lesson ? "本局一课" : "本局末次决策");
+  renderPlayCoach(lesson && !lesson.pick && lesson.actual && lesson.best
+    ? {...lesson, pick:lesson.actual, other:lesson.best, summary_label:label.textContent}
+    : final || gState.last_decision);
   renderLiveEvalPanel();
 
   // Modals
@@ -315,21 +318,11 @@ function render(suppressModal = false) {
       body += `<tr style="${hl}"><td>${gState.names[s]}</td><td class="${dCls}">${d > 0 ? "+" + d : d}</td><td><b>${r.scores[s]}</b></td><td>${playCell}</td><td>${luckCell}</td></tr>`;
     }
     body += `</table>`;
-    if (r.final_decision) {
-      const d = r.final_decision;
-      body += `<div class="round-lesson"><b>${evidenceText(d.summary_label)} · ${lastMoveVerdict(d)}</b>
-        <span>${evidenceText(d.text)}${evidenceText(d.plan)}</span></div>`;
-    } else if (rt?.lesson) {
-      const { turn, tile, source, action, text } = rt.lesson;
-      // Only the tile in question. Settlement dora can include later kan and ura.
-      const face = tileHtmlForBoard(tile, [], "xs");
-      const moment = source
-        ? `${evidenceText(source)}打 ${face} ${evidenceText(action)}`
-        : `第 ${evidenceText(turn)} 巡 · 你打 ${face}`;
-      body += `<div class="round-lesson"><b>${moment}</b><span>${evidenceText(text)}</span></div>`;
-    }
+    if (final) body += roundLessonCard(final);
+    const canRedo = gState.can_undo && lessonStep(gState) != null;
     body += `<div class="modal-footer round-footer">
-      ${gState.can_undo ? `<button class="dock-ghost-btn" style="padding:8px 16px;font-size:13px;" onclick="undoPlayMove()">悔棋重打</button>` : ""}
+      ${canRedo ? `<button class="dock-ghost-btn" onclick="redoRoundLesson()">重做这一手</button>`
+        : gState.can_undo ? `<button class="dock-ghost-btn" style="padding:8px 16px;font-size:13px;" onclick="undoPlayMove()">悔棋重打</button>` : ""}
       <button class="primary" style="padding:8px 20px;font-size:14px;" onclick="nextRound()">${r.game_over ? "查看终局排名" : "继续下一局 →"}</button>
     </div>`;
     modalEl.innerHTML = body;
@@ -576,6 +569,80 @@ async function fetchState() {
   await afterStateUpdate();
 }
 
+function roundLessonCard(d) {
+  const title = evidenceText(d.summary_label || ("本局一课 · 第"+d.turn+"巡"));
+  const text = evidenceText(d.text) + evidenceText(d.plan);
+  if (!d.actual || !d.best) {
+    return `<div class="round-lesson"><b>${title} · ${lastMoveVerdict(d)}</b><span>${text}</span></div>`;
+  }
+  const row = (label,move) => `<tr><th>${label}</th><td>${evidenceText(puzzleActionName(move))}</td>
+    <td>${nativePt(move.relative_pt)}</td><td>${rateText(move.attack?.total_win_prob) || "—"}</td>
+    <td>${pointsText(move.attack?.expected_win_points) || "—"}</td>
+    <td>${rateText(move.p_deal_in_now) || "—"}</td></tr>`;
+  const verdict = puzzleGradeLabel(d.grade || puzzleGrade(d.actual));
+  return `<div class="round-lesson"><b>${title} · ${verdict}${d.topic ? " · "+evidenceText(d.topic) : ""}</b>
+    <table class="score-table"><tr><th></th><th>动作</th><th>顺位分差</th><th>和牌率</th><th>和牌均点</th><th>即铳率</th></tr>
+      ${row("实打",d.actual)}${row("建议",d.best)}</table><span>${text}</span></div>`;
+}
+
+// The lesson may precede the last undo snapshot. Match the native action
+// and turn to the replay prefix captured before its submission.
+const LESSON_STEPS_KEY = "kd_round_choices";
+let roundChoices = [];
+try {
+  const saved = JSON.parse(sessionStorage.getItem(LESSON_STEPS_KEY));
+  if (Array.isArray(saved)) roundChoices = saved.filter(c => Array.isArray(c?.ids));
+} catch {}
+
+function roundChoiceKey(state) {
+  return JSON.stringify([state.replay.seed,state.replay.pov_seat,state.round_label,state.honba]);
+}
+function rememberChoice(state, idx) {
+  const action = state.legal_actions?.find(a => a.idx === idx);
+  if (!action || !state.replay?.steps) return;
+  const step = state.replay.steps.length;
+  const key = roundChoiceKey(state);
+  roundChoices = roundChoices.filter(c => c.key === key && c.step < step);
+  roundChoices.push({key, step, idx, turn:state.turn, ids:action.action_ids || [action.action_id], kind:action.kind});
+  try { sessionStorage.setItem(LESSON_STEPS_KEY,JSON.stringify(roundChoices)); } catch {}
+}
+
+function lessonStep(state) {
+  const lesson = state.pending_round_summary?.ratings?.lesson;
+  const id = lesson?.actual?.action_id;
+  if (!Number.isInteger(id) || !state.replay?.steps) return null;
+  const key = roundChoiceKey(state);
+  const matches = roundChoices.filter(c => c.key === key && c.turn === lesson.turn &&
+    state.replay.steps[c.step]?.[state.replay.pov_seat ?? 0] === c.idx && c.ids.includes(id));
+  if (lesson.actual.mjai_type === "reach") return matches.find(c => c.kind === "riichi")?.step ?? null;
+  return matches.length === 1 ? matches[0].step : null;
+}
+
+async function redoRoundLesson() {
+  const step = lessonStep(gState);
+  if (busy || step == null || !gState.can_undo) return;
+  if (rollout?.target.live) stopRollout();
+  busy = true;
+  try {
+    while (gState.replay.steps.length > step) {
+      const previous = gState.replay.steps.length;
+      if (!gState.can_undo) throw new Error("No undo snapshot");
+      const res = await fetch("/api/undo", {method:"POST"});
+      if (!res.ok) throw new Error(String(res.status));
+      gState = checkedSatori(await res.json());
+      if (gState.replay.steps.length >= previous || gState.replay.steps.length < step)
+        throw new Error("Unexpected replay position");
+    }
+    playShowHiddenHands = false;
+  } catch (err) {
+    console.error(err);
+    showToast("未能回到该手，已停在最近恢复的牌面");
+  } finally {
+    busy = false;
+    await afterStateUpdate();
+  }
+}
+
 async function doAction(idx) {
   previewDiscard();
   if (busy || roundIntro || gState?.pending_round_summary) return;
@@ -599,6 +666,7 @@ async function doAction(idx) {
       return;
     }
     gState = checkedSatori(await res.json());
+    rememberChoice(before, idx);
     busy = false;
     await afterStateUpdate(before);
   } catch (e) {

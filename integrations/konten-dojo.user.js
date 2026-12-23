@@ -5,7 +5,7 @@
 // @updateURL    https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @downloadURL  https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
-// @description  雀魂历史牌谱复盘。连接本地魂天道场 4.8.0，使用 satori-3.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
+// @description  雀魂历史牌谱复盘。连接本地魂天道场 4.9.0，使用 satori-3.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
 // @author       iqichen / konten-dojo
 // @match        https://game.maj-soul.com/*
 // @match        https://game.maj-soul.net/*
@@ -1091,7 +1091,7 @@
       actual: replayActionLabel(b, "actual"),
       best: replayActionLabel(b, "best"),
       best_idx: b.best_idx,
-      q_loss: b.q_loss,
+      relative_pt: b.relative_pt,
     })));
   }
 
@@ -1200,7 +1200,7 @@
     return `<div class="move">
       <span>${flat ? escHtml(m.label) : ''}<small>${escHtml(m.turn)}巡</small></span>
       <span class="actions">${renderActionPill(m.actual_idx, m.actual)} → ${renderActionPill(m.best_idx, m.best)}</span>
-      <span class="loss">-${Number(m.q_loss).toFixed(2)}</span>
+      <span class="loss">${Number.isFinite(m.relative_pt) ? m.relative_pt.toFixed(3)+" pt" : "请用 Satori 3.0 重评"}</span>
       <span>${Number.isInteger(m.ev_idx) ? `<button data-mode="puzzle" data-index="${i}">何切</button><button data-mode="play" data-index="${i}">转全局</button>` : '—'}</span>
     </div>`;
   }
@@ -1242,7 +1242,7 @@
     const rColor = rankColors[player.rank - 1] || '#9eb3aa';
     const breakdown = Array.isArray(player.rounds) && player.rounds.length
       ? renderRounds(player.rounds, moves)
-      : moves.length ? `<div class="move labels"><span>局巡</span><span>实打 → 首选</span><span>-ΔQ</span><span>练习</span></div>` +
+      : moves.length ? `<div class="move labels"><span>局巡</span><span>实打 → 首选</span><span>顺位分差</span><span>练习</span></div>` +
         moves.map((m, i) => renderMove(m, i, true)).join('')
       : `<p>${badCnt ? '暂无恶手明细' : '本场没有恶手'}</p>`;
     return `<div class="det-nav"><button class="det-back" data-act="back">← 四家</button><div class="tabs">${tabs}</div></div>
@@ -1633,8 +1633,8 @@
       [aria-expanded=true] .caret { transform:rotate(90deg) }
       .rd-bads { background:#091310; border-left:2px solid rgba(94,234,212,.65); border-bottom:1px solid rgba(94,234,212,.20);
         border-radius:0 0 6px 6px; margin-bottom:5px; padding:3px 6px }
-      .move { grid-template-columns:62px minmax(0,1fr) 50px 104px; font-size:13px }
-      .rd-bads .move { grid-template-columns:44px minmax(0,1fr) 50px 104px }
+      .move { grid-template-columns:62px minmax(0,1fr) 78px 104px; font-size:13px }
+      .rd-bads .move { grid-template-columns:44px minmax(0,1fr) 78px 104px }
       .move small { font-size:13px; color:#cfe3da }
       .actions { color:#a8c2b7; font-size:13.5px }
       .tile { display:inline-block; padding:2px 6px; border-radius:5px; font-weight:700; font-size:13.5px; max-width:100%;
@@ -1652,7 +1652,7 @@
       .move button[data-mode=puzzle]:hover { background-color:#f5b95b18 }
       .move button[data-mode=play] { color:#5eead4; border-color:#5eead455; margin-left:4px }
       .move button:enabled:hover { border-color:currentColor; transform:translateY(-1px) }
-      .loss { color:#f87171; font-weight:600 }
+      .loss { font-variant-numeric:tabular-nums; font-size:12px; color:#f87171; font-weight:600 }
       .ic-btn { font-size:16px; line-height:1; padding:3px 6px; color:#b2cbc0 }
       .tri-btn { font-size:13px; padding:5px 7px; color:#9eb8ad }
       .tri-btn[aria-expanded=true] { color:#5eead4; background:rgba(94,234,212,.12) }

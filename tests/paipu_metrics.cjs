@@ -93,6 +93,14 @@ for (const rank of [1, 2, 3, 4]) {
   assert(list.innerHTML.includes(`pl-row-card" data-rank="${rank}" data-selected="true"`));
   assert.match(list.innerHTML, /pl-row-sub[^]*?操作 <span class="play-poor">64/);
 }
+seats[0].bads = [{label:"东一局",turn:1,actual:"1m",best:"2m",relative_pt:-.085,q_loss:42}];
+context.renderPaipuLibrary();
+assert.match(list.innerHTML, /-0\.085 pt/);
+assert.doesNotMatch(list.innerHTML, /ΔQ|-42/);
+delete seats[0].bads[0].relative_pt;
+context.renderPaipuLibrary();
+assert.equal(list.innerHTML.match(/旧版模型记录 · 请点击『重评』使用 Satori 3.0 更新/g).length,2);
+assert.doesNotMatch(list.innerHTML, /pl-loss/);
 context.setPaipuLibFilter("puzzle");
 assert.doesNotMatch(list.innerHTML, /pl-averages/);
 assert.equal(list.innerHTML.match(/pl-row-sub/g).length, 1);
@@ -107,6 +115,20 @@ for (const pick of ranked) {
   assert.doesNotMatch(html, /80盘</);
   assert.doesNotMatch(context.publicEvidence({...target, analysis_status:"computing"}, pick), /80盘</);
 }
+
+// Show labels starting at a rounded 1%, keeping precise tooltips.
+const tinyRoutes = context.winDistribution([{label:"切南",attack:{
+  riichi:[946,0,0,0,0,0],dama:[49,0,0,0,0,0],called:[5,0,0,0,0,0]
+}}]);
+assert.match(tinyRoutes,/title="默听和 4.90%"><\/i>/);
+assert.match(tinyRoutes,/title="副露·速攻 0.50%"><\/i>/);
+assert.equal(tinyRoutes.replace(/<[^>]+>|\s/g,""),"切南立直·高立直·速默听副露·高副露·速");
+assert.doesNotMatch(tinyRoutes,/route-riichi|route-dama|route-called|pz-outcome-key| 0%<\/span>/);
+const edges = context.winDistribution([{label:"切南",attack:{
+  riichi:[85,0,0,84,0,0],dama:[174,0,0,0,0,0],called:[482,0,175,0,0,0]
+}}]);
+assert.match(edges,/立直·高打 8.40% · 立直·速和 8.50% · 默听和 17.40% · 副露·高打 17.50% · 副露·速攻 48.20%/);
+assert.match(tinyRoutes,/aria-label="([^"]+)" title="\1"/);
 
 const firstMove = {action_idx:1,label:"切南"}, pickMove = {action_idx:2,label:"切北"};
 const stats = {wins:132,deal_ins:39,win_rate:26.4,deal_in_rate:7.8,robust_ev:380,

@@ -61,7 +61,7 @@ async function run(browser) {
     assert.equal(await options.count(), 0);
     assert.equal(await diagram.count(), 0);
     assert(await title.isVisible());
-    const ranked = await page.evaluate(() => pzData.ranked.map(({letter, rel_prob, q}) => ({letter, rel_prob, q})));
+    const ranked = await page.evaluate(() => pzData.ranked.map(({letter, rel_prob, relative_pt}) => ({letter, rel_prob, relative_pt})));
     await page.keyboard.press(letter);
     if (withDiagram) {
       await diagramRows.first().waitFor();
@@ -82,8 +82,8 @@ async function run(browser) {
     assert.equal(await panel.locator("details").count(),0);
     for (const [i, item] of ranked.entries()) {
       const row = options.nth(i);
-      const loss = Math.max(0, ranked[0].q - item.q);
-      const grade = loss <= .014 * 17.76328491467708 ? "ok" : loss >= .070 * 17.76328491467708 ? "bad" : "mid";
+      const loss = Math.max(0, -item.relative_pt);
+      const grade = loss <= .014 ? "ok" : loss >= .070 ? "bad" : "mid";
       const classes = await row.evaluate(el => Array.from(el.classList));
       assert(classes.includes(grade), item.letter + " has the wrong grade style");
       assert.equal(classes.includes("mine"), item.letter === letter);
@@ -130,7 +130,7 @@ async function run(browser) {
     sample.satori_options = sample.satori_options.slice(0, 2).map((o, i) => ({
       action_idx: o.action_idx, action_id:o.action_id,
       label: o.label, pai: o.pai, mjai_type: o.mjai_type, letter: i ? "B" : "A",
-      q: i ? 0.45 : 0.5, rel_prob: i ? 48.5 : 51.5,
+      relative_pt:i ? -.003 : 0, q: i ? 0.45 : 0.5, rel_prob: i ? 48.5 : 51.5,
     }));
     await applyImportedJson(sample, "puzzle");
   });

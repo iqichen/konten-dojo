@@ -18,9 +18,9 @@ def build_teaching_axes(board, action, previews, shape_cache=None):
     mj = action.get("mjai", {})
     pai = action.get("pai") or mj.get("pai")
     cut = (action.get("mjai_type") or mj.get("type")) in ("dahai", "reach", "reach_dahai")
-    speed = shape = kinds = None
+    speed = shape = kinds = sh = count = average = None
     if cut and shape_cache is not None and pai in shape_cache:
-        speed, shape, kinds = shape_cache[pai]
+        speed, shape, kinds, sh, count, average = shape_cache[pai]
     elif cut and pai in board.get("human_hand", ()):
         info = (previews or {}).get(pai, {})
         if "ukeire_kinds" not in info:
@@ -31,11 +31,13 @@ def build_teaching_axes(board, action, previews, shape_cache=None):
         if sh == 1 and count:
             comp = compute_discard_comparison(board, pai, pai).get("tenpai_compare")
             if comp:
-                shape = .5 * shape + 50 * min(1., comp["ai_avg_waits"] / 8)
+                average = comp["ai_avg_waits"]
+                shape = .5 * shape + 50 * min(1., average / 8)
         shape = _score(shape)
         if shape_cache is not None:
-            shape_cache[pai] = speed, shape, kinds
-    risk = action.get("p_deal_in_now") if cut else None
+            shape_cache[pai] = speed, shape, kinds, sh, count, average
+    defense = action.get("defense") or {}
+    risk = action.get("p_deal_in_now", defense.get("p_deal_in_now"))
     model = action.get("model_axes") or {}
     axes = dict(speed=speed, shape=shape)
     for key, source in (("win", "win_chance"), ("value", "hand_value"),
@@ -45,7 +47,8 @@ def build_teaching_axes(board, action, previews, shape_cache=None):
         axes["safety"] = axes["control"] = None
     return dict(action_id=action["action_id"], action_idx=action["action_idx"], radar_v=3,
                 axes=axes, teaching_axes=axes, p_deal_in_now=risk, ukeire_kinds=kinds,
-                relative_pt=action.get("relative_pt"),
-                conditional_loss=action.get("conditional_loss") if risk is not None else None,
-                opponents=action.get("opponents", []) if risk is not None else [],
+                shanten=sh, ukeire=count, avg_tenpai_waits=average,
+                wait_count=count if sh == 0 else None, relative_pt=action.get("relative_pt"),
+                conditional_loss=action.get("conditional_loss", defense.get("conditional_loss")),
+                opponents=action.get("opponents", defense.get("opponents", [])),
                 attack=action.get("attack"), ledger_vs_best=action.get("ledger_vs_best"))

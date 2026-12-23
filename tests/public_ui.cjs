@@ -34,19 +34,49 @@ async function run(browser) {
   assert.deepEqual(requests, []);
   assert.equal(await box.locator(".pz-outcomes").count(),2);
   assert.equal(await box.locator(".pz-public-metric").count(),4);
-  assert.match(await box.innerText(),/攻防净差[^]*和牌率[^]*即铳率[^]*满贯\+[^]*立直[^]*默听[^]*副露/);
+  assert.match(await box.innerText(),/攻防净差[^]*和牌率[^]*即铳率[^]*向听数/);
+  assert.equal(await box.locator(".pz-points .pz-outcomes i").count(),10);
+  assert.equal(await box.locator(".pz-points .pz-outcome-key").count(),0);
+  assert.equal(await box.locator(".pz-points .pz-outcomes").first().evaluate(n => n.offsetHeight),5);
+  const bars = await box.locator(".pz-points .pz-route").evaluateAll(rows => rows.map(row => {
+    const name = row.querySelector("b").getBoundingClientRect();
+    const bar = row.querySelector(".pz-outcomes").getBoundingClientRect();
+    return [bar.left,bar.width,Math.abs(name.top + name.height/2 - bar.top - bar.height/2)];
+  }));
+  assert.deepEqual(bars[0].slice(0,2),bars[1].slice(0,2));
+  assert.ok(bars.every(([,width,offset]) => width > 0 && offset < 1));
+  const legend = box.locator(".pz-points > .pz-points-legend:last-child span");
+  assert.deepEqual(await legend.allTextContents(),["立直·高","立直·速","默听","副露·高","副露·速"]);
+  assert.ok(await legend.evaluateAll(items => items.every(item => {
+    const dot = item.querySelector("i");
+    const band = item.closest(".pz-points").querySelector(".pz-outcomes i."+dot.className);
+    return item.offsetTop === items[0].offsetTop && dot.offsetWidth === 7 && dot.offsetHeight === 7 &&
+      getComputedStyle(dot).backgroundColor === getComputedStyle(band).backgroundColor;
+  })));
+  for (const route of await box.locator(".pz-points .pz-route").all()) {
+    assert.equal(await route.locator(".pz-outcomes").textContent().then(t => t.trim()),"");
+    assert.deepEqual(await route.locator(".pz-outcomes i").evaluateAll(nodes =>
+      nodes.map(n => getComputedStyle(n).backgroundColor)),
+      ["rgb(239, 100, 97)", "rgb(244, 162, 97)", "rgb(226, 192, 107)", "rgb(78, 168, 222)", "rgb(100, 223, 223)"]);
+    assert.equal((await route.textContent()).trim(),await route.locator("b").textContent());
+    assert.ok(await route.locator(".pz-outcomes").evaluate(n => n.title === n.getAttribute("aria-label")));
+  }
+  for (const label of await box.locator(".pz-points .pz-outcomes").evaluateAll(nodes => nodes.map(n => n.title)))
+    assert.match(label,/立直·高打.*立直·速和.*默听和.*副露·高打.*副露·速攻/);
   assert.doesNotMatch(await box.innerText(),/80盘|AI 预估/);
   const risks = await page.evaluate(() => pzData.ranked.slice(0,4).map(o => o.p_deal_in_now));
   assert.equal(await card.locator(".pz-cut-risk").count(),
     risks.filter(Number.isFinite).length);
   assert.equal(await card.locator(".pz-comparison > .pz-radar + .pz-public-box").count(),1);
-  assert.deepEqual(await card.locator(".pz-radar text").evaluateAll(nodes=>nodes.map(n=>n.lastChild.textContent)),[..."速形和番守控"]);
+  assert.deepEqual(await card.locator(".pz-radar text").evaluateAll(nodes=>nodes.map(n=>n.lastChild.textContent)),[..."速和番防避形"]);
   await card.locator(".pz-score-row").nth(1).click();
   assert.equal(await card.locator(".pz-radar").count(),1);
   assert.equal(await deep.innerText(),"500盘");
   assert.equal(await box.locator(".pz-public-head #pzDeepBtn").count(),1);
   await deep.click();
   await done(500);
+  assert.equal(await box.locator(".pz-public-metric").count(),8);
+  assert.equal(await box.locator(".pz-points + .pz-validation .pz-outcomes").count(),2);
   assert.deepEqual(requests[0], {puzzle_id:id,n:500,other_id:second});
   assert.deepEqual(await page.evaluate(()=>Object.keys(pzData.analysis).sort()), [String(first.action_id), String(second)].sort());
   await page.click("#genPuzzleBtn");
@@ -58,7 +88,7 @@ async function run(browser) {
   assert.equal(requests.length,1);
   assert.equal(await box.locator(".pz-outcomes").count(),2);
   assert.match(await box.getAttribute("aria-label"), /你选/);
-  assert.equal(await card.locator(".pz-model-detail").count(),1);
+  assert.equal(await card.locator("details").count(),0);
   await deep.click();
   await done(500);
   assert.deepEqual(requests[1], {puzzle_id:next,n:500,other_id:other.action_id});

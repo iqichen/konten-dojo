@@ -867,7 +867,7 @@ def _score_decision(rd, i, pov, turn, decision):
                 action_id=choice["action_id"], actual_id=choice["action_id"],
                 best_id=best["action_id"], actual_label=menu_label(choice, rows), best_label=menu_label(best, rows),
                 q_loss=loss, weight=menu_weight(rows), is_best=grade == "ok", is_bad=grade == "bad",
-                ev_idx=offset, round_idx=rd["idx"], relative_pt=choice.get("relative_pt"),
+                ev_idx=offset, round_idx=rd["idx"], relative_pt=choice.get("relative_pt"), model_tag=MODEL_TAG,
                 p_deal_in_now=choice.get("p_deal_in_now"), conditional_loss=choice.get("conditional_loss"),
                 opponents=choice.get("opponents", []))
 
@@ -924,7 +924,10 @@ def _summarize_game(game, pov, decisions_by_round):
     for rd, decs in zip(game["rounds"], decisions_by_round):
         evs = rd["events"]
         n_dec = len(decs)
-        q_sum = sum(min(d["q_loss"], 2.2) * d.get("weight", 1.0) for d in decs)
+        # Only the historical play-score curve needs the converted scale.
+        q_sum = sum(min(max(0., -d["relative_pt"]) * PT_TO_DELTA_Q
+                        if d.get("relative_pt") is not None else d["q_loss"], 2.2)
+                    * d.get("weight", 1.0) for d in decs)
         w_sum = sum(d.get("weight", 1.0) for d in decs)
         play_sc = compute_play_score(q_sum, w_sum)
         bads = [d for d in decs if d["is_bad"]]

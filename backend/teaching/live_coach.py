@@ -102,7 +102,7 @@ def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=Fa
     result = None
     if not declared and observation is not None and observation.player_id == seat:
         result = _win_comparison(observation, legal, chosen, mine, compare)
-    theme, points = "", []
+    theme, points, comparison = "", [], None
     defensive_ok = False
     if cut_key(mine) and cut_key(mine) == cut_key(compare):
         result = ("手切与摸切", "两种切法留下的牌形相同。", "摸切表示刚摸的牌没留下，手切会让对手推测你保留了新摸的牌。", None)
@@ -112,6 +112,7 @@ def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=Fa
             return None
         result = exp["topic"], exp["tip"]["lead"], exp["tip"]["follow"], exp["diagram"]
         theme, points = exp.get("theme", ""), exp.get("points", [])
+        comparison = exp.get("native_comparison")
         defense = exp["public"]["defense"]
         defensive_ok = (not agreed and pick["mjai_type"] == "dahai"
                         and defense["threats"] == defense["user_safe"] != defense["ai_safe"])
@@ -132,7 +133,7 @@ def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=Fa
     pick["score"] = 100 * display_weight(loss)
     alt["score"] = 100 * display_weight(alt_loss)
     for move, candidate in ((pick, mine), (alt, compare)):
-        if move["mjai_type"] in _CUTS and "shanten" not in move:
+        if move["mjai_type"] in _CUTS and move.get("shanten") is None:
             move.update(compute_discard_ukeire(view, move["pai"]))
         move.update(q=candidate["q"], disp_prob=candidate.get("prob"),
                     shanten=move.get("shanten"), ukeire=move.get("ukeire"),
@@ -140,5 +141,5 @@ def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=Fa
                     defensive_ok=move is pick and defensive_ok)
     return dict(model_tag=MODEL_TAG, turn=turn, topic=topic, grade=grade, agreed=agreed, pick=pick, other=alt,
                 defensive_ok=defensive_ok, text=line, plan=plan, theme=theme, points=points,
-                diagram=diagram, dora=view["dora_tiles"])
+                diagram=diagram, dora=view["dora_tiles"], native_comparison=comparison)
 
