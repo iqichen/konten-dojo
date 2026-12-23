@@ -80,7 +80,7 @@ class SatoriIntegration(unittest.TestCase):
             events, seat, _ = example(name)
             with self.subTest(name=name), PlayerState(seat, model) as state:
                 state.update_events(events, need_outcome=False)
-                items = [(state, seat, "konten")]
+                items = [(state, seat, "konten_max")]
                 actor, = model.evaluate_batch_indices(items)
                 full, = model.evaluate_batch(items)
                 history = model.evaluate_history(events, seat)
@@ -96,7 +96,7 @@ class SatoriIntegration(unittest.TestCase):
 
     def test_half_game_then_four_seat_review_and_refresh(self):
         # Use real session transitions but never open the user's replay library.
-        session = server.GameSession(seed=430401,human_seat=0,difficulties=["konten"]*3)
+        session = server.GameSession(seed=430401,human_seat=0,difficulties=["konten_max"]*3)
         self.assertIs(session.model,server.get_puzzle_bank().model)
         pending = {}
         for _ in range(5000):

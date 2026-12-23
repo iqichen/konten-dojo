@@ -136,7 +136,7 @@ function updatePlayCfgSummary() {
   if (!lbl) return;
   const modeEl = document.getElementById("modeSel");
   const mTxt = (modeEl && modeEl.value === "4p-red-east") ? "东风" : "半庄";
-  const shortMap = { konten: "魂天", saint: "雀圣", master: "雀豪", expert: "雀杰" };
+  const shortMap = { konten_max: "魂天·极", konten: "魂天", saint: "雀圣", master: "雀豪", expert: "雀杰" };
   const ds = ["diff1", "diff2", "diff3"].map(id => {
     const el = document.getElementById(id);
     return shortMap[el ? el.value : "saint"] || "雀圣";
@@ -907,7 +907,7 @@ async function loadMajsoulMistakeItem(idx) {
 
 async function loadMajsoulPlayTurn(jobId, itemIndex, wallMode = "original") {
   try {
-    const difficulties = [1, 2, 3].map(i => document.getElementById("diff" + i).value || "konten");
+    const difficulties = [1, 2, 3].map(i => document.getElementById("diff" + i).value || "saint");
     if (await importPlayState("/api/majsoul_load_turn", {
       job_id: jobId, item_index: itemIndex, target_mode: "play", wall_mode: wallMode, difficulties,
     })) {
@@ -963,7 +963,98 @@ document.addEventListener("click", (e) => {
   if (!e.target.closest("#playCfgPop, #playCfgBtn")) document.getElementById("playCfgPop").classList.remove("show");
 });
 
+function initUpdatePanel() {
+  const element = id => document.getElementById(id);
+  const badge = element("brandVer");
+  const panel = element("updatePanel");
+  const check = element("checkUpdate");
+  let status = {};
+  let model = SATORI_DISPLAY_NAME;
+  let manual = false;
+  const version = () => badge.textContent + " · " + model;
+
+  function renderStatus(data) {
+    status = data || {};
+    const label = ({
+      up_to_date:"已是最新", updated:"已更新", update_available:"有可用更新",
+      error:"更新失败", offline:"离线", skipped:"已跳过检查",
+    })[status.state] || "尚未检查";
+    badge.dataset.state = status.state || "";
+    badge.title = "版本与更新 · " + label;
+    element("updateVersion").textContent = version();
+    element("updateState").textContent = label;
+    element("updateMessage").textContent = status.message || "";
+  }
+
+  function toggle(open) {
+    panel.hidden = !open;
+    badge.setAttribute("aria-expanded", String(open));
+    if (open) {
+      const rect = badge.getBoundingClientRect();
+      panel.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - panel.offsetWidth - 8)) + "px";
+      panel.style.top = Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - panel.offsetHeight - 8)) + "px";
+      element("updateVersion").textContent = version();
+      check.focus();
+    }
+  }
+  badge.onclick = () => toggle(panel.hidden);
+  badge.onkeydown = e => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      badge.click();
+    }
+  };
+  document.addEventListener("click", e => {
+    if (!panel.hidden && !e.target.closest("#brandVer, #updatePanel")) toggle(false);
+  });
+  document.addEventListener("keydown", e => {
+    if (!panel.hidden && e.key === "Escape") {
+      toggle(false);
+      badge.focus();
+    }
+  });
+  window.addEventListener("resize", () => toggle(false));
+
+  check.onclick = async () => {
+    manual = true;
+    check.disabled = true;
+    check.textContent = "检查中…";
+    try {
+      const response = await fetch("/api/check_update", {method:"POST"});
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      renderStatus(await response.json());
+    } catch (err) {
+      renderStatus({state:"error", message:"无法检查更新，请确认道场正在运行", detail:String(err)});
+    } finally {
+      check.disabled = false;
+      check.textContent = "检查更新";
+    }
+  };
+  element("copyDiagnostics").onclick = async () => {
+    const info = [version(), status.state || "尚未检查", status.message, status.detail,
+      status.remote_version, status.source, status.checked_at].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(info);
+      showToast("诊断信息已复制");
+    } catch {
+      showToast("复制失败，请允许浏览器访问剪贴板");
+    }
+  };
+  renderStatus({});
+  return fetch("/api/health").then(response => {
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return response.json();
+  }).then(health => {
+    model = health.model_display_name || model;
+    if (health.version) setBrandVersion(health.version);
+    renderStatus(manual ? status : health.update_status);
+  }).catch(err => {
+    if (!manual) renderStatus({state:"error", message:"无法读取更新状态", detail:String(err)});
+  });
+}
+
 mountTableStage("playTableWrap", "");
+initUpdatePanel();
 mountTableStage("pzTableWrap", "pz");
 initTableStageScaler();
 initTileBack();

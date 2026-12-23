@@ -1,5 +1,6 @@
 const Z_CN = { E:"东", S:"南", W:"西", N:"北", P:"白", F:"发", C:"中" };
 const DIFF_OPTS = [
+  ["konten_max", "魂天·极"],
   ["konten", "魂天"],
   ["saint",  "雀圣"],
   ["master", "雀豪"],
@@ -42,6 +43,7 @@ function initSelectors() {
   for (const id of ["diff1", "diff2", "diff3"]) {
     const sel = document.getElementById(id);
     sel.innerHTML = DIFF_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+    sel.value = "saint";
     sel.addEventListener("change", () => {
       updateDifficultiesLive();
       if (typeof updatePlayCfgSummary === "function") updatePlayCfgSummary();

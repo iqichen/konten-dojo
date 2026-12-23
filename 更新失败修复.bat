@@ -13,6 +13,7 @@ echo   会补齐代码与 Satori 3.0 权重，保留你的牌谱与环境
 echo ==================================================
 echo.
 
+echo [1/4] 检查运行环境
 where git >nul 2>&1
 if errorlevel 1 (
     echo [错误] 未检测到 Git，请先按 docs\GUIDE.md 安装 Git 后重试。
@@ -26,13 +27,13 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 if not exist ".git" (
-    echo [1/5] 检测到未绑定 Git 仓库，正在初始化并连接国内镜像...
+    echo       检测到未绑定 Git 仓库，正在初始化并连接国内镜像...
     git init
     if errorlevel 1 goto failed
     git remote add origin "%REPO_MIRROR%"
     if errorlevel 1 goto failed
 ) else (
-    echo [1/5] 检测到现有 Git 仓库，正在检查更新源...
+    echo       检测到现有 Git 仓库，正在检查更新源...
     set "ORIGIN_URL="
     for /f "delims=" %%i in ('git remote get-url origin 2^>nul') do set "ORIGIN_URL=%%i"
     if "!ORIGIN_URL!"=="" (
@@ -50,7 +51,7 @@ if not exist ".git" (
 )
 
 echo.
-echo [2/5] 正在拉取最新代码...
+echo [2/4] 同步最新代码
 git fetch origin main
 if errorlevel 1 (
     echo       默认源拉取失败，正在尝试国内镜像...
@@ -68,7 +69,32 @@ if errorlevel 1 (
 )
 
 echo.
-echo [3/5] 正在同步并补齐程序文件（不删除 .venv / data / replays / models）...
+set "STATUS_FILE=%TEMP%\konten-status-%RANDOM%-%RANDOM%.txt"
+git status --porcelain -uno > "%STATUS_FILE%"
+if errorlevel 1 (
+    echo [错误] 无法检查本地修改，已停止修复。请检查 Git 仓库和临时目录权限。
+    goto failed
+)
+for %%F in ("%STATUS_FILE%") do set "STATUS_SIZE=%%~zF"
+del "%STATUS_FILE%"
+rem Parse before stash or checkout can replace this running script.
+(
+if not "!STATUS_SIZE!"=="0" (
+    echo       检测到本地修改，正在备份到 Git stash...
+    git stash push -u -m "auto-backup-before-repair"
+    if errorlevel 1 (
+        echo [错误] 备份失败，已停止覆盖文件。请先手动备份并检查 git status。
+        goto failed
+    )
+    echo       已备份为 auto-backup-before-repair。可用 git stash list 查看，git stash apply 恢复最近的备份。
+    git diff --quiet HEAD --
+    if errorlevel 1 (
+        echo [错误] 仍有未备份的修改，已停止修复，请先检查 git status。
+        goto failed
+    )
+)
+
+echo       正在同步并补齐程序文件（不删除 .venv / data / replays / models）...
 git checkout -f -B main origin/main
 if errorlevel 1 (
     echo [错误] 同步程序文件失败，请关闭正在运行的魂天道场窗口后重试。
@@ -81,7 +107,7 @@ if not exist "backend\__main__.py" (
 )
 
 echo.
-echo [4/5] 正在同步 Python 依赖...
+echo [3/4] 同步 Python 依赖
 ".venv\Scripts\python.exe" auto_update.py --sync-deps
 if errorlevel 1 (
     echo [错误] Python 依赖同步失败，请检查网络和 .venv 环境后重新运行修复脚本。
@@ -89,8 +115,8 @@ if errorlevel 1 (
 )
 
 echo.
-echo [5/5] 正在校验并自动下载 Satori 3.0 完整模型包...
-".venv\Scripts\python.exe" auto_update.py --weights-only
+echo [4/4] 校验 Satori 3.0 模型
+".venv\Scripts\python.exe" auto_update.py --weights-only --repaired
 if errorlevel 1 (
     echo.
     echo [提示] 代码已修复完成，但 Satori 3.0 模型包尚未通过校验。
@@ -106,8 +132,10 @@ echo.
 pause
 popd
 exit /b 0
+)
 
 :failed
+echo [提示] 请检查 Git 配置、磁盘可用空间及目录写入权限后重试。
 echo.
 pause
 popd

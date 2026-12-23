@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from auto_update import check_remote_version, read_update_status
 from backend import APP_VERSION, ROOT
 from backend.engine.session import GameSession, InvalidGameAction
 from backend.teaching.discard_explanation import explain_discard
@@ -247,7 +248,15 @@ def api_health():
         "version": APP_VERSION,
         "model_tag": MODEL_TAG,
         "userscript_version": _userscript_version(),
+        "model_display_name": MODEL_DISPLAY_NAME,
+        "update_status": read_update_status(),
     }
+
+
+@app.post("/api/check_update")
+def api_check_update():
+    status = check_remote_version()
+    return {"ok": status["state"] in {"up_to_date", "update_available"}, **status}
 
 
 @app.post("/api/puzzle_public_rollout")

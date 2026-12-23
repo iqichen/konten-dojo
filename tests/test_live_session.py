@@ -37,7 +37,7 @@ def _session(hands=None, draw=None, human=0):
             fixed[slot] = tile
             pool.remove(tile)
         init["wall"] = [fixed[i] if i in fixed else pool.pop() for i in range(136)]
-    return GameSession(seed=3104, human_seat=human, init_state=init, difficulties=["konten"] * 3)
+    return GameSession(seed=3104, human_seat=human, init_state=init, difficulties=["konten_max"] * 3)
 
 
 def _choose(session, state, kind, tile=None):

@@ -26,40 +26,32 @@ from .satori_scoring import (
 from .satori_state import PlayerState, visible_event
 
 DIFFICULTY_PRESETS = {
+    "konten_max": {
+        "label": f"魂天·极（{MODEL_DISPLAY_NAME}）", "short": "魂天·极",
+        "epsilon": 0.0, "temp": 0.15, "top_p": 1.0, "fast_prob": 0.0,
+    },
     "konten": {
-        "label": f"魂天（{MODEL_DISPLAY_NAME}）",
-        "short": "魂天",
-        "epsilon": 0.0,
-        "temp": 0.15,
-        "top_p": 1.0,
+        "label": "魂天（轻微弱化）", "short": "魂天",
+        "epsilon": 0.55, "temp": 2.50, "top_p": 0.90, "fast_prob": 0.0,
     },
     "saint": {
-        "label": "雀圣（微扰动）",
-        "short": "雀圣",
-        "epsilon": 0.30,
-        "temp": 0.60,
-        "top_p": 0.88,
+        "label": "雀圣（中轻弱化）", "short": "雀圣",
+        "epsilon": 0.70, "temp": 3.40, "top_p": 0.92, "fast_prob": 0.0,
     },
     "master": {
-        "label": "雀豪（中等难度）",
-        "short": "雀豪",
-        "epsilon": 0.55,
-        "temp": 1.20,
-        "top_p": 0.90,
+        "label": "雀豪（中等难度）", "short": "雀豪",
+        "epsilon": 0.80, "temp": 4.60, "top_p": 0.94, "fast_prob": 0.25,
     },
     "expert": {
-        "label": "雀杰（入门难度）",
-        "short": "雀杰",
-        "epsilon": 0.80,
-        "temp": 2.10,
-        "top_p": 0.92,
+        "label": "雀杰（入门难度）", "short": "雀杰",
+        "epsilon": 0.88, "temp": 6.20, "top_p": 0.96, "fast_prob": 0.55,
     },
 }
 DIFFICULTY_PROFILES = DIFFICULTY_PRESETS
 
 
 def _choose(rows, difficulty, rng):
-    profile = DIFFICULTY_PROFILES.get(difficulty, DIFFICULTY_PROFILES["konten"])
+    profile = DIFFICULTY_PROFILES.get(difficulty, DIFFICULTY_PROFILES["konten_max"])
     if (len(rows) == 1 or rows[0]["slot"] == 43 or not profile["epsilon"]
             or rng.random() >= profile["epsilon"]):
         return rows[0]
@@ -115,7 +107,7 @@ class SatoriModel(AbstractContextManager):
             self._check()
             self._clients.add(client)
 
-    def evaluate_state(self, state, actor, difficulty="konten", *, need_outcome=True):
+    def evaluate_state(self, state, actor, difficulty="konten_max", *, need_outcome=True):
         with self._infer_lock:
             self._check()
             if state.engine is not self.engine or actor != state.seat:

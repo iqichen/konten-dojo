@@ -4,7 +4,10 @@ from threading import Condition
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+import riichienv
+
 from backend.ai.satori_actions import menu_label
+from backend.ai.satori_engine import DIFFICULTY_PRESETS, _choose
 from backend.ai.satori_state import TurnCounter, _Hand
 from backend.analysis.rollout_driver import advance_tables
 from backend.analysis.sim_turn import extract_turn_snapshot, run_paired_simulation
@@ -16,6 +19,99 @@ from backend.replay.majsoul_bridge import build_majsoul_replay_spec
 from backend.replay import review_paipu as review
 from backend.teaching import live_coach, radar
 from tests.lesson_fixtures import native_cut
+
+
+class LiveBotTests(TestCase):
+    def setUp(self):
+        s = self.session = GameSession.__new__(GameSession)
+        s.human_seat = 0
+        s.difficulties = ["human", "expert", "master", "saint"]
+        s.model = Mock()
+        s.model.evaluate_state.return_value = dict(chosen=native_cut("1m"))
+        s._round_eval = s._make_empty_round_eval()
+        s._match_eval = [dict(play=[], luck=[]) for _ in range(4)]
+        s._bot_reach = {}
+        s._step_id = s.kyoku_start_idx = 0
+        s._synced_step = [-1] * 4
+        s.states = [Mock() for _ in range(4)]
+        s.env = SimpleNamespace(hands=[[], [0, 4, 8], [], []], mjai_log=[])
+        self.legal = [SimpleNamespace(action_type=riichienv.ActionType.DISCARD, tile=t) for t in (0, 4, 8)]
+        self.obs = SimpleNamespace(legal_actions=lambda: self.legal, new_events=lambda: [{"type": "tsumo"}])
+
+    def test_calibrated_tiers_and_greedy_max(self):
+        self.assertEqual(list(DIFFICULTY_PRESETS), ["konten_max", "konten", "saint", "master", "expert"])
+        self.assertEqual([tuple(p[k] for k in ("epsilon", "temp", "top_p", "fast_prob"))
+                          for p in DIFFICULTY_PRESETS.values()],
+                         [(0, .15, 1, 0), (.55, 2.5, .90, 0), (.70, 3.4, .92, 0),
+                          (.80, 4.6, .94, .25), (.88, 6.2, .96, .55)])
+        rows = [native_cut("1m"), native_cut("2m")]
+        self.assertIs(_choose(rows, "konten_max", None), rows[0])
+
+    def test_exponential_score(self):
+        self.assertIsNone(board_utils.compute_play_score(0, 0))
+        self.assertEqual(board_utils.compute_play_score(0, 1), 97)
+        self.assertEqual(board_utils.compute_play_score(1.17, 1), 66)
+        self.assertEqual(board_utils.compute_play_score(2.42, 1), 44)
+        self.assertEqual(board_utils.compute_play_score(100, 1), 0)
+
+    def test_fast_then_actor_only_and_human_coaching(self):
+        s = self.session
+        snap = dict(riichi_declared=[False]*4, melds=[[dict(type="ankan"), dict(type="pon")], [], [], []])
+        shapes = [dict(shanten=2, ukeire=50), dict(shanten=1, ukeire=6), dict(shanten=1, ukeire=8)]
+        with (patch("backend.engine.session.random.random", return_value=.3),
+              patch("riichienv.calculate_shanten", return_value=1) as shanten,
+              patch("backend.engine.session.reconstruct_kyoku_state", return_value=snap),
+              patch("backend.engine.session.rotate_kyoku_state", return_value={}),
+              patch("backend.engine.session.compute_discard_ukeire", side_effect=shapes)):
+            s._sync_player(1, self.obs)
+            self.assertIs(s._bot_action(1, self.obs), self.legal[2])
+            s.model.evaluate_state.assert_not_called()
+            s.states[1].update_events.assert_called_once_with(
+                self.obs.new_events(), encode_last=False, need_outcome=False, sequence=0)
+            self.assertIsNone(s._fast_discard(2, self.legal))
+            self.assertIsNone(s._fast_discard(1, self.legal + [SimpleNamespace(action_type=riichienv.ActionType.RIICHI)]))
+            shanten.return_value = 0
+            self.assertIsNone(s._fast_discard(1, self.legal))
+            shanten.return_value = 1
+            snap["melds"][0].append(dict(type="chi"))
+            self.assertIsNone(s._fast_discard(1, self.legal))
+            snap["melds"][0].clear()
+            snap["riichi_declared"][3] = True
+            s._step_id += 1
+            s._sync_player(1, self.obs)
+            self.assertIs(s._bot_action(1, self.obs), self.legal[0])
+            s.model.evaluate_state.assert_called_once_with(s.states[1], 1, "expert", need_outcome=False)
+            self.assertEqual(s.states[1].update_events.call_count, 2)
+            s._sync_player(0, self.obs)
+            self.assertTrue(s.states[0].update_events.call_args.kwargs["need_outcome"])
+
+    def test_adapter_without_review_uses_available_scores(self):
+        s = self.session
+        rows = [native_cut("1m"), native_cut("2m", -.8)]
+        s.model = SimpleNamespace(evaluate_state=Mock(return_value=dict(chosen=rows[0])))
+        self.assertIs(s._bot_action(3, self.obs), self.legal[0])
+        self.assertEqual(s._round_eval["decisions"][3], 0)
+        s.model.evaluate_state.return_value.update(actions=rows, best_q=0.)
+        self.assertIs(s._bot_action(3, self.obs), self.legal[0])
+        self.assertEqual(s._round_eval["decisions"][3], 1)
+
+    def test_round_review_only_batches_bots(self):
+        s = self.session
+        s.human_seat = 2
+        s._round_eval["decisions"][2] = 3
+        s._round_eval["weight_sum"][2] = 1
+        events = [dict(type="tsumo", actor=0, pai="1m"),
+                  dict(type="dahai", actor=0, pai="2m", tsumogiri=False)]
+        rows = [native_cut("1m"), native_cut("2m", -.8)]
+        s.model.review_hanchan.return_value = {0: [dict(metadata=dict(event=0), actions=rows)], 1: [], 3: []}
+        luck = dict(score=50, tag="", init_shanten=2, luck_factors={}, luck_summary="")
+        with (patch("backend.engine.session.compute_kyoku_luck", return_value=luck),
+              patch("backend.engine.session.round_lesson", return_value=None)):
+            ratings = s._compute_round_ratings(events, {}, [], [0]*4)
+        s.model.review_hanchan.assert_called_once_with(events, seats=(0, 1, 3), need_outcome=True)
+        self.assertEqual(ratings["decisions"], [3, 0, 1, 0])
+        w = board_utils.menu_weight(rows)
+        self.assertEqual(ratings["play_scores"], [97, None, board_utils.compute_play_score(.8*w, w), None])
 
 
 class TurnTests(TestCase):

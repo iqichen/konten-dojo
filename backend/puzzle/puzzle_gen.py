@@ -614,7 +614,7 @@ class PuzzleBank:
         with actor_lane(self.model, cancel_wait if cancel_check else None) as lane:
             waiting = False
             rounds = rounds[:lane.size // 4]
-            difficulty = ["konten", "saint"] * 2
+            difficulty = ["konten_max"] * 4
             for tick in range(115):
                 if cancel_check and cancel_check():
                     return shared + collected

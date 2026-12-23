@@ -5,7 +5,7 @@ const vm = require("node:vm");
 const context = vm.createContext({SATORI_DISPLAY_NAME: "Satori 3.0", SATORI_MODEL_TAG: "satori-3.0"});
 const css = fs.readFileSync(__dirname + "/../frontend/css/panel.css", "utf8");
 const palette = {
-  "play-good":"#6ee7b7", "play-mid":"#d5e6de", "play-poor":"#f2a379",
+  "play-top":"#f5c26b", "play-good":"#6ee7b7", "play-mid":"#d5e6de", "play-poor":"#f2a379",
   "luck-good":"#7dd3fc", "luck-mid":"#8aa99d", "luck-poor":"#c4b5fd",
 };
 for (const [tone, color] of Object.entries(palette)) {
@@ -20,6 +20,8 @@ for (const file of ["puzzle_grade", "explanation", "paipu_lib"]) {
   vm.runInContext(fs.readFileSync(__dirname + "/../frontend/js/" + file + ".js", "utf8"), context);
 }
 
+assert.equal(context.paipuPlayTone(85), "top");
+assert.equal(context.paipuPlayTone(84), "good");
 const game = {category:"majsoul", rank:1, match_rate:87.5, decisions:8, best_count:7,
   overall_play:89, overall_luck:54, overall_luck_tag:"好调", wins:2, deal_ins:0};
 const old = {...game, rank:3, match_rate:null, overall_play:null, overall_luck:0};
@@ -47,8 +49,8 @@ assert.match(context.paipuAverages([empty]), /均妙手<\/span><b>—/);
 assert.match(context.paipuMetrics(empty), /妙手 <span class="play-mid">—/);
 
 for (const [rate, play, luck, tone] of [
-  [85, 80, 62, "good"], [84.9, 79, 61, "mid"], [75, 65, 39, "mid"],
-  [74.9, 64, 38, "poor"], [null, null, null, "mid"],
+  [85, 75, 62, "good"], [84.9, 74, 61, "mid"], [75, 62, 39, "mid"],
+  [74.9, 61, 38, "poor"], [null, null, null, "mid"],
 ]) {
   const row = {...game, match_rate:rate, overall_play:play, overall_luck:luck, overall_luck_tag:null};
   const expected = ["play-" + tone, "play-" + tone, "luck-" + tone];
@@ -77,7 +79,7 @@ assert.match(list.innerHTML, /pl-row-card" data-rank="3" data-selected="false"/)
 assert.doesNotMatch(list.innerHTML, /data-play-tone=/);
 assert.deepEqual(list.innerHTML.match(/<small class="play-\w+">/g),
   ["good", "mid", "poor", "mid"].map(tone => `<small class="play-${tone}">`));
-assert.match(list.innerHTML, /pl-bads-box[^]*?操作 <span class="play-poor">64.*运气 <span class="luck-poor">54 小背/);
+assert.match(list.innerHTML, /pl-bads-box[^]*?操作 <span class="play-mid">64.*运气 <span class="luck-poor">54 小背/);
 assert.match(list.innerHTML, /pl-row-main[^]*?pl-row-sub[^]*?<\/div>\s*<\/div>\s*<div class="pl-bads-box"/);
 assert.equal(list.innerHTML.match(/pl-row-card/g).length, 4);
 assert.equal(list.innerHTML.match(/pl-row-sub/g).length, 3);
@@ -91,7 +93,7 @@ for (const rank of [1, 2, 3, 4]) {
   context.entries[0].rank = rank;
   context.renderPaipuLibrary();
   assert(list.innerHTML.includes(`pl-row-card" data-rank="${rank}" data-selected="true"`));
-  assert.match(list.innerHTML, /pl-row-sub[^]*?操作 <span class="play-poor">64/);
+  assert.match(list.innerHTML, /pl-row-sub[^]*?操作 <span class="play-mid">64/);
 }
 seats[0].bads = [{label:"东一局",turn:1,actual:"1m",best:"2m",relative_pt:-.085,q_loss:42}];
 context.renderPaipuLibrary();

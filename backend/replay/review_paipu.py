@@ -888,6 +888,28 @@ def _score_decision(rd, i, pov, turn, decision):
                 opponents=choice.get("opponents", []))
 
 
+def review_round_totals(events, seats, model):
+    """Grade actual moves in a live round with the same action matching as replay."""
+    rd = {"idx": 0, "events": events}
+    reports = model.review_hanchan(events, seats=seats, need_outcome=True)
+    totals = {}
+    for seat in seats:
+        decisions = hits = 0
+        loss = weight = 0.0
+        for decision in reports[seat]:
+            try:
+                move = _score_decision(rd, decision["metadata"]["event"], seat, 1, decision)
+            except _UnmatchedAction:
+                continue
+            if move is not None:
+                decisions += 1
+                hits += move["is_best"]
+                weight += move["weight"]
+                loss += weighted_loss(move["q_loss"], move["weight"])
+        totals[seat] = dict(decisions=decisions, top1_hits=hits, q_loss_sum=loss, weight_sum=weight)
+    return totals
+
+
 def _evaluate_seats(game, seats, model):
     seats = tuple(seats)
     events, locations = [], []

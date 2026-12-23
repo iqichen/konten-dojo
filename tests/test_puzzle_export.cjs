@@ -243,6 +243,56 @@ function session() {
   return {ui:context,run,list};
 }
 
+test("live difficulty order and operation score bands", () => {
+  const {ui,run} = session();
+  assert.deepEqual(JSON.parse(run("JSON.stringify(DIFF_OPTS)")), [
+    ["konten_max","魂天·极"],["konten","魂天"],["saint","雀圣"],["master","雀豪"],["expert","雀杰"]
+  ]);
+  assert.deepEqual([85,84,75,74,62,61].map(ui.playScoreColor),
+    ["#f5c542","#5eead4","#5eead4","#d5e6de","#d5e6de","#f87171"]);
+});
+
+test("brandVer keeps its version, reflects update checks and copies diagnostics", async () => {
+  const {ui} = session();
+  const nodes = {};
+  ui.document.getElementById = id => nodes[id] ??= {dataset:{}, setAttribute(){}};
+  let copied, toast;
+  ui.navigator = {clipboard:{writeText:async text => {copied = text;}}};
+  ui.showToast = text => {toast = text;};
+  let state = "error";
+  ui.fetch = async (url, options) => {
+    if (url === "/api/health") return {ok:true, json:async () => ({
+      version:"5.0.0", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
+    })};
+    assert.equal(url, "/api/check_update");
+    assert.equal(options.method, "POST");
+    return {ok:true, json:async () => ({state, message:"检查结果", detail:"Git timeout"})};
+  };
+  await ui.initUpdatePanel();
+  assert.equal(nodes.brandVer.dataset.state, "update_available");
+  nodes.brandVer.getBoundingClientRect = () => ({left:400, bottom:30});
+  Object.assign(ui.window, {innerWidth:600, innerHeight:500});
+  Object.assign(nodes.updatePanel, {hidden:true, style:{}, offsetWidth:260, offsetHeight:140});
+  nodes.checkUpdate.focus = () => {};
+  nodes.brandVer.onclick();
+  assert.equal(nodes.updatePanel.hidden, false);
+  assert.equal(nodes.updatePanel.style.left, "332px");
+  assert.equal(nodes.updateVersion.textContent, "v5.0.0 · Satori 3.0");
+  await nodes.checkUpdate.onclick();
+  assert.equal(nodes.brandVer.dataset.state, "error");
+  assert.equal(nodes.brandVer.textContent, "v5.0.0");
+  await nodes.copyDiagnostics.onclick();
+  assert.equal(copied, "v5.0.0 · Satori 3.0\nerror\n检查结果\nGit timeout");
+  assert.equal(toast, "诊断信息已复制");
+  state = "up_to_date";
+  await nodes.checkUpdate.onclick();
+  assert.equal(nodes.brandVer.dataset.state, state);
+  const css = readFileSync(join(__dirname,"..","frontend","css","panel.css"),"utf8");
+  for (const state of ["update_available","error"]) {
+    assert.ok(css.includes(`#brandVer[data-state="${state}"]::after`));
+  }
+});
+
 test("only new opponent calls and declarations in a forward step add one pause", async () => {
   const {ui,run} = session();
   const base = {round_label:"东1局",honba:0,oya:0,turn:3,live_left:58,
@@ -364,7 +414,7 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.0.0 and userscript 4.2 share the Satori model", () => {
+test("dojo 5.0.0 and userscript 5.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
@@ -374,8 +424,8 @@ test("dojo 5.0.0 and userscript 4.2 share the Satori model", () => {
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
     assert.match(plugin, /@description.*魂天道场 5\.0\.0，/);
-    assert.match(plugin, /@version\s+4\.2\s*$/m);
-    assert.ok(plugin.includes("const VERSION = '4.2'"));
+    assert.match(plugin, /@version\s+5\.0\s*$/m);
+    assert.ok(plugin.includes("const VERSION = '5.0'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);

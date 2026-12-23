@@ -636,13 +636,14 @@ function paipuRate(s) {
   return s.decisions === 0 || !Number.isFinite(s.match_rate) ? null : s.match_rate;
 }
 
-function paipuPlayTone(score, good = 80, poor = 65) {
+function paipuPlayTone(score) {
   if (!Number.isFinite(score)) return "mid";
-  return score >= good ? "good" : score < poor ? "poor" : "mid";
+  return score >= 85 ? "top" : score >= 75 ? "good" : score >= 62 ? "mid" : "poor";
 }
 
 function paipuRateTone(rate) {
-  return "play-" + paipuPlayTone(rate, 85, 75);
+  if (!Number.isFinite(rate)) return "play-mid";
+  return rate >= 85 ? "play-good" : rate >= 75 ? "play-mid" : "play-poor";
 }
 
 function paipuAverages(shown) {

@@ -9,6 +9,7 @@ __pycache__/
 models/*/*.pt
 models/*/*.safetensors
 models/*/*.dll
+models/*/*.part
 
 # Local paipu, scorecards & temporary files
 data/

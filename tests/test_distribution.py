@@ -21,7 +21,7 @@ class Distribution(unittest.TestCase):
         self.assertEqual(MajsoulImportJobReq(model_tag=MODEL_TAG).model_tag, MODEL_TAG)
         self.assertEqual(Path(userscript_file().path), ROOT / "integrations/konten-dojo.user.js")
         self.assertIn(MODEL_TAG, Path(userscript_file().path).read_text(encoding="utf-8"))
-        self.assertEqual(api_health()["userscript_version"], "4.2")
+        self.assertEqual(api_health()["userscript_version"], "5.0")
 
     def test_all_rooms_share_eight_four_character_topics(self):
         from backend.puzzle.lesson_selection import ROOM_TOPICS

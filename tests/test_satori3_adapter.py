@@ -459,7 +459,7 @@ class HardwareTests(unittest.TestCase):
             self.assertEqual(_policy(direct), _policy(model.evaluate_history(changed, 0)))
             with PlayerState(0, model) as state:
                 state.update_events(events)
-                items = [(state, 0, "konten")]
+                items = [(state, 0, "konten_max")]
                 self.assertEqual(model.evaluate_batch_indices(items)[0]["action_id"], direct["best_action_id"])
                 self.assertEqual(_policy(model.evaluate_batch(items)[0]), _policy(direct))
                 with state.clone() as child:

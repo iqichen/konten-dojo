@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      4.2
+// @version      5.0
 // @updateURL    https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @downloadURL  https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
@@ -24,11 +24,11 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '4.2';
+  const VERSION = '5.0';
   const SATORI_MODEL_TAG = 'satori-3.0';
   const SATORI_DISPLAY_NAME = SATORI_MODEL_TAG.replace(/^satori-/i, 'Satori ');
   const DOJO_URL = 'http://127.0.0.1:8765';
-  const MAX_RAW_QUEUE = 120;
+  const MAX_RAW_QUEUE = 400;
   const MAX_CACHED_REPLAYS = 20;
   const pendingBySocket = new WeakMap();
 
@@ -115,6 +115,7 @@
     protoLoading: false,
     liqiUrlHint: '',
     rawQueue: [],             // frames buffered before pbRoot is ready
+    droppedFrames: 0,
     replays: new Map(),       // uuid -> decoded full paipu object
     aiScores: new Map(),      // uuid -> { loading, error, data }
     myAccountId: _storedSelf.accountId,
@@ -122,7 +123,9 @@
     activeReplayUuid: null,   // uuid currently selected in main panel
     activeReviewSeat: null,
     expandedRounds: new Set(),
+    excludedRounds: new Set(),
     dojoOnline: null,
+    serverModelTag: null,
     serverScriptVersion: null,
     updateDismissed: false,
     captureError: '',
@@ -428,9 +431,14 @@
   function handleBinaryFrame(socket, direction, bytes, alreadyOwned = false) {
     if (!state.pbRoot) {
       // Only copy when buffering frames until liqi.json arrives
-      if (state.rawQueue.length < MAX_RAW_QUEUE) {
-        state.rawQueue.push({ socket, direction, bytes: alreadyOwned ? bytes : bytes.slice() });
+      if (state.rawQueue.length >= MAX_RAW_QUEUE) {
+        state.rawQueue.shift();
+        if (++state.droppedFrames === 1) {
+          state.uiExpanded = true;
+          scheduleUiUpdate();
+        }
       }
+      state.rawQueue.push({ socket, direction, bytes: alreadyOwned ? bytes : bytes.slice() });
       return;
     }
     processBinaryFrame(socket, direction, bytes);
@@ -658,6 +666,7 @@
   async function handleSingleRecordResponse(resType, decodedMsg) {
     state.uiExpanded = true;
     state.activeReviewSeat = null;
+    state.excludedRounds.clear();
     state.captureError = '';
     scheduleUiUpdate();
     try {
@@ -736,6 +745,8 @@
   }
 
   function cacheReplay(rep) {
+    state.droppedFrames = 0;
+    state.excludedRounds.clear();
     state.activeReplayUuid = rep.uuid;
     state.activeReviewSeat = null;
     state.captureError = '';
@@ -846,13 +857,13 @@
     return btoa(bin);
   }
 
-  async function fetchPostJson(url, payload, timeoutMs = 60000) {
+  async function fetchJson(url, method, payload, timeoutMs) {
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
       const res = await origFetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method,
+        headers: method === 'POST' ? { 'Content-Type': 'application/json' } : {},
         body: JSON.stringify(payload),
         signal: ctrl ? ctrl.signal : undefined,
       });
@@ -882,15 +893,15 @@
     }
   }
 
-  function gmPostJson(url, payload, timeoutMs = 60000) {
+  function gmJson(url, method, payload, timeoutMs = 60000) {
     if (typeof GM_xmlhttpRequest !== 'function') {
-      return fetchPostJson(url, payload, timeoutMs);
+      return fetchJson(url, method, payload, timeoutMs);
     }
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
-        method: 'POST',
+        method,
         url,
-        headers: { 'Content-Type': 'application/json' },
+        headers: method === 'POST' ? { 'Content-Type': 'application/json' } : {},
         data: JSON.stringify(payload),
         timeout: timeoutMs,
         onload: (res) => {
@@ -922,7 +933,7 @@
     const prev = state.aiScores.get(uuid);
     if (prev && prev.loading) return;
     // Mutate only this record so late responses cannot resurrect evicted entries.
-    const rec = { loading: true, error: null, data: null };
+    const rec = { loading: true, error: null, data: prev?.data ?? null };
     state.aiScores.set(uuid, rec);
     trimCache(state.aiScores);
     scheduleUiUpdate();
@@ -933,6 +944,7 @@
       if (data?.model_tag !== SATORI_MODEL_TAG) throw new Error(`请启动支持 ${SATORI_DISPLAY_NAME} 的魂天道场后重新复盘`);
       if (!Array.isArray(data.seats) || !data.seats.length) throw new Error('评分结果缺少玩家数据');
       rec.data = data;
+      if (uuid === state.activeReplayUuid) state.excludedRounds.clear();
       if (!silent) showToast(`四家 ${SATORI_DISPLAY_NAME} 评分完成`);
     } catch (e) {
       rec.error = e.message || String(e);
@@ -955,10 +967,30 @@
     return false;
   }
 
+  // A slow startup probe must not undo a newer review or import response.
+  let connectionRevision = 0;
+  async function probeDojoHealth() {
+    const revision = ++connectionRevision;
+    try {
+      const health = await gmJson(DOJO_URL + '/api/health', 'GET', undefined, 3000);
+      if (revision !== connectionRevision) return;
+      state.serverScriptVersion = health.userscript_version ?? null;
+      state.serverModelTag = health.model_tag ?? null;
+      state.dojoOnline = true;
+      if (isNewerVersion(state.serverScriptVersion, VERSION) ||
+          (state.serverModelTag && state.serverModelTag !== SATORI_MODEL_TAG)) state.uiExpanded = true;
+    } catch {
+      if (revision !== connectionRevision) return;
+      state.dojoOnline = false;
+    }
+    renderUi();
+  }
+
   async function dojoPost(path, payload, timeout) {
     try {
-      const result = await gmPostJson(DOJO_URL + path, payload, timeout);
+      const result = await gmJson(DOJO_URL + path, 'POST', payload, timeout);
       state.dojoOnline = true;
+      if (result?.model_tag) state.serverModelTag = result.model_tag;
       if (result && typeof result.userscript_version === 'string') {
         state.serverScriptVersion = result.userscript_version;
       }
@@ -967,6 +999,7 @@
       state.dojoOnline = err.status ? true : err.isOffline || err.status === 0 ? false : null;
       throw err;
     } finally {
+      connectionRevision++;
       scheduleUiUpdate();
     }
   }
@@ -1030,7 +1063,6 @@
       mode,
       pov_seat: seatData.seat,
       player_name: seatData.name || '',
-      wall_mode: 'original',
       items,
     };
     try {
@@ -1097,6 +1129,7 @@
       best: replayActionLabel(b, "best"),
       best_idx: b.best_idx,
       relative_pt: b.relative_pt,
+      q_loss: b.q_loss,
     })));
   }
 
@@ -1181,7 +1214,7 @@
   function playScoreColor(v) {
     const n = Number(v);
     if (!Number.isFinite(n)) return '#e4f2ec';
-    return n >= 80 ? '#f5b95b' : n >= 70 ? '#5eead4' : n >= 55 ? '#e4f2ec' : '#f87171';
+    return n >= 85 ? '#f5b95b' : n >= 75 ? '#5eead4' : n >= 62 ? '#e4f2ec' : '#f87171';
   }
   function renderScoreTable(rep, rec) {
     const self = resolveSelfSeat(rep);
@@ -1210,6 +1243,10 @@
     </div>`;
   }
 
+  function mistakeItems(moves) {
+    return moves.filter(m => Number.isInteger(m.ev_idx) && !state.excludedRounds.has(m.round_idx));
+  }
+
   function renderRounds(rounds, moves) {
     // Advance through the flat import list even for collapsed rounds.
     let offset = 0;
@@ -1230,7 +1267,9 @@
         if (!bads.length) return row;
         const details = bads.map((_, i) => renderMove(moves[offset + i], offset + i)).join('');
         offset += bads.length;
-        return `${row}<div class="rd-bads"${expanded ? '' : ' hidden'}>${details}</div>`;
+        const check = bads.some(b => Number.isInteger(b.ev_idx))
+          ? `<input type="checkbox" data-pick="${Number(r.idx)}" aria-label="选择${escHtml(r.label)}错题" title="勾选以包含在错题集导入中"${!state.excludedRounds.has(r.idx) ? ' checked' : ''}>` : '';
+        return `<div class="round">${check}${row}<div class="rd-bads"${expanded ? '' : ' hidden'}>${details}</div></div>`;
       }).join('');
   }
 
@@ -1241,7 +1280,16 @@
     const score = player.final_score ?? player.score;
     const subParts = [];
     if (score != null) subParts.push(`终局 ${Number(score).toLocaleString('en-US')}`);
-    if (player.match_rate != null) subParts.push(`妙手 ${escHtml(player.match_rate)}%`);
+    if (player.match_rate != null) subParts.push(`妙手率 ${escHtml(player.match_rate)}%`);
+    const stats = [];
+    if (player.decisions != null) stats.push(`决策数 ${escHtml(player.decisions)}`);
+    const skipped = player.unscored_decisions ?? player.unscored?.length;
+    if (skipped > 0) stats.push(`未计入步数 ${escHtml(skipped)}`);
+    const bonus = player.macro_bonus;
+    if (player.macro_tag || bonus != null) {
+      const value = Number.isFinite(bonus) ? `${bonus > 0 ? '+' : ''}${bonus}` : '';
+      stats.push(`宏观评价 ${escHtml(player.macro_tag || '')} ${value}`);
+    }
     const luck = renderLuck(player, true, true);
     const badCnt = badCount(player);
     const rColor = rankColors[player.rank - 1] || '#9eb3aa';
@@ -1263,13 +1311,14 @@
             <div class="det-kpi"><span class="k">恶手</span><b class="${badCnt > 0 ? 'bad' : 'zero'}">${badCnt}</b></div>
           </div>
         </div>
+        ${stats.length ? `<div class="det-sub">${stats.join(' · ')}</div>` : ''}
         ${luck === '—' ? '' : luck}
       </div>${breakdown}`;
   }
 
   function statusText(rep, rec) {
     if (!rep) return '等待打开牌谱';
-    if (rec?.loading) return '评分中…';
+    if (rec?.loading) return rec.data ? '重评中…' : '评分中…';
     if (state.dojoOnline === false) return '已读取牌谱 · 道场离线';
     return state.dojoOnline ? '本地在线' : '已读取牌谱';
   }
@@ -1296,7 +1345,7 @@
 
   function renderUi() {
     if (!uiRefs) return;
-    const { host, pill, panel, status, upd, meta, main, footer } = uiRefs;
+    const { host, pill, panel, status, upd, meta, main } = uiRefs;
     const rep = state.replays.get(state.activeReplayUuid);
     const rec = state.aiScores.get(rep?.uuid);
     const review = rec?.data;
@@ -1323,16 +1372,31 @@
       `<option value="${escHtml(r.uuid)}" ${r === rep ? 'selected' : ''}>${escHtml(replayOptionLabel(r))}</option>`).join('')}</select>` : '';
     meta.innerHTML = `${multi ? menu : `<span class="clip">${escHtml(rep?.head?.roomName || review?.room || (state.pbRoot ? '牌谱监听就绪' : '正在连接雀魂…'))}</span>`}<span class="end">${SATORI_DISPLAY_NAME}</span>`;
     const message = rec?.loading ? '正在计算四家评分…' : rec?.error || '请打开已结束的雀魂四麻回放';
-    main.innerHTML = (state.captureError ? `<p class="loss">${escHtml(state.captureError)}</p>` : '') +
+    const notices = [];
+    if (state.serverModelTag && state.serverModelTag !== SATORI_MODEL_TAG) {
+      notices.push(`模型不匹配：道场使用 ${escHtml(state.serverModelTag)}，请启动支持 ${SATORI_DISPLAY_NAME} 的魂天道场`);
+    }
+    if (state.droppedFrames) notices.push('抓谱缓冲溢出，请重新打开回放');
+    if (state.captureError) notices.push(escHtml(state.captureError));
+    if (review && !archivedEntryId(review)) {
+      notices.push(`评分已完成，但牌谱归档失败${review.archive_error ? '：' + escHtml(review.archive_error) : ''}
+        <br>可用「导出 JSON」在本地备份 <button data-act="archive" ${rec.loading ? 'disabled' : ''}>重新归档</button>`);
+    }
+    main.innerHTML = notices.map(msg => `<div class="notice" role="alert">${msg}</div>`).join('') +
       (!player ? `<p>${escHtml(message)}</p>` : state.activeReviewSeat === null ? renderScoreTable(rep, rec) : renderDetail(review, player, moves));
-    const count = moves.filter(m => Number.isInteger(m.ev_idx)).length;
     renderSettings();
+    renderFooter(rep, review, player, moves);
+    applyPanelSize(panel);
+    placePanel();
+  }
+
+  function renderFooter(rep, review, player, moves) {
+    const { footer } = uiRefs;
+    const count = mistakeItems(moves).length;
     footer.innerHTML = `<button data-act="mistakes" class="amber" ${count ? '' : 'disabled'}>错题集（${count}）</button>
       <button data-act="export" ${rep ? '' : 'disabled'}>导出 JSON</button>
       <button data-act="menu" class="end tri-btn" aria-expanded="${settingsOpen}" title="面板设置" aria-label="面板设置">${settingsOpen ? '▴' : '▾'}</button>
       <button data-act="open" class="primary" ${player && archivedEntryId(review) ? '' : 'disabled'}>在道场打开</button>`;
-    applyPanelSize(panel);
-    placePanel();
   }
 
   function renderSettings() {
@@ -1489,19 +1553,30 @@
     if (seat !== undefined) {
       if (state.activeReviewSeat === Number(seat)) return;
       state.activeReviewSeat = Number(seat);
+      state.excludedRounds.clear();
       state.expandedRounds.clear();
       const rounds = getPovSeatData(rep, review)?.rounds;
       const first = Array.isArray(rounds) && rounds.find(r => r.bad_moves?.length);
       if (first) state.expandedRounds.add(first.idx);
       uiRefs.main.scrollTop = 0;
-    } else if (act === 'back') state.activeReviewSeat = null;
-    else if (act === 'collapse') state.uiExpanded = false;
+    } else if (act === 'back') {
+      state.activeReviewSeat = null;
+      state.excludedRounds.clear();
+    } else if (act === 'collapse') state.uiExpanded = false;
     else if (act === 'update') return openTab(`${DOJO_URL}/konten-dojo.user.js`);
     else if (act === 'dismiss-update') state.updateDismissed = true;
-    else if (act === 'refresh') {
+    else if (act === 'archive') {
+      if (rep && review && !archivedEntryId(review)) return requestDojoAllSeats(rep);
+      return;
+    } else if (act === 'refresh') {
       state.captureError = '';
+      if (state.dojoOnline === false) probeDojoHealth();
       if (!state.pbRoot) discoverAndLoadProto();
-      if (rep) requestDojoAllSeats(rep);
+      if (rep) {
+        const pending = requestDojoAllSeats(rep);
+        renderUi();
+        return pending;
+      }
     } else if (act === 'export') {
       if (!rep) return;
       return downloadBlob(replayFileName(rep), JSON.stringify(rep, null, 2));
@@ -1511,7 +1586,7 @@
     } else if (mode || act === 'mistakes') {
       if (!rep || !review || !player) return;
       const moves = movesFor(player);
-      const items = (mode ? [moves[index]] : moves).filter(m => Number.isInteger(m?.ev_idx));
+      const items = mode ? [moves[index]].filter(m => Number.isInteger(m?.ev_idx)) : mistakeItems(moves);
       return sendToDojo(rep, review, player, mode || 'mistakes', items);
     }
     renderUi();
@@ -1618,6 +1693,24 @@
       .det-meta { display:flex; flex-direction:column; min-width:0 }
       .det-meta strong { font-size:14.5px; font-weight:700; color:#fff; line-height:1.25 }
       .det-sub { font-size:12px; color:#b6cfc4 }
+      .notice { margin:6px 0; padding:6px 9px; background:#f5b95b12; color:#ffd28c; font-size:12px; border-radius:6px; overflow-wrap:anywhere }
+      .notice button { color:#5eead4; padding:2px 6px }
+      .round { position:relative }
+      .round input {
+        appearance:none; -webkit-appearance:none;
+        position:absolute; left:5px; top:14px; width:14px; height:14px; margin:0;
+        border-radius:4px; border:1.3px solid rgba(154,206,184,.36);
+        background:rgba(6,20,16,.72); cursor:pointer;
+        transition:border-color .14s, background-color .14s;
+      }
+      .round input:hover { border-color:rgba(94,234,212,.7) }
+      .round input:checked {
+        border-color:#5eead4; background:#5eead4;
+        background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 6.3 5 8.8 9.6 3.5' stroke='%23062019' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+        background-repeat:no-repeat; background-position:center; background-size:10px;
+      }
+      .round:has(input:not(:checked)) .rd-row { opacity:.62 }
+      .round .rd-row>:first-child { padding-left:23px }
       .det-kpis { display:flex; gap:12px; flex:none; text-align:right }
       .det-kpi { display:flex; flex-direction:column }
       .det-kpi .k { font-size:10.5px; color:#9bb6ab }
@@ -1631,7 +1724,7 @@
       .rd.labels>:first-child { padding-left:22px }
       .rd-row { min-height:42px; padding-block:6px }
       .rd-row strong { font-size:14.5px }
-      .rd-row:nth-of-type(even) { background-color:rgba(255,255,255,.028) }
+      :where(.round):nth-child(even) .rd-row { background-color:rgba(255,255,255,.028) }
       .rd-row:disabled { opacity:1 }
       .rd-row[aria-expanded=true] { background-color:rgba(94,234,212,.12); border-radius:6px 6px 0 0 }
       .caret { display:inline-block; width:18px; text-align:center; color:#5eead4; transition:transform .16s ease }
@@ -1696,6 +1789,17 @@
     bindResizeHandles(panel);
     panel.onclick = handleClick;
     panel.onchange = e => {
+      const { pick } = e.target.dataset || {};
+      if (pick !== undefined) {
+        if (e.target.checked) state.excludedRounds.delete(Number(pick));
+        else state.excludedRounds.add(Number(pick));
+        const rep = state.replays.get(state.activeReplayUuid);
+        const review = state.aiScores.get(rep?.uuid)?.data;
+        const player = getPovSeatData(rep, review);
+        renderFooter(rep, review, player, movesFor(player));
+        return;
+      }
+      state.excludedRounds.clear();
       state.activeReplayUuid = e.target.value;
       state.activeReviewSeat = null;
       state.captureError = '';
@@ -1707,6 +1811,7 @@
     });
     (document.body || document.documentElement).appendChild(host);
     renderUi();
+    probeDojoHealth();
   }
 
   function ensureMounted() {

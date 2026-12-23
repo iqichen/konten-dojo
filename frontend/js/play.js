@@ -177,6 +177,11 @@ function lastMoveVerdict(d) {
   return `<span class="coach-inline coach-${d.grade}"><b>${grade}</b> 上手${evidenceText(d.pick.label)} · ${compare}${d.defensive_ok ? " · 防守合理" : ""}</span>`;
 }
 
+function playScoreColor(score) {
+  if (!Number.isFinite(score)) return "#d5e6de";
+  return score >= 85 ? "#f5c542" : score >= 75 ? "#5eead4" : score >= 62 ? "#d5e6de" : "#f87171";
+}
+
 function luckCellHtml(score, tag, summary) {
   if (!Number.isFinite(score)) return "—";
   const color = score >= 80 ? "#fde047" : score >= 62 ? "#4ade80" :
@@ -322,7 +327,7 @@ function render(suppressModal = false) {
       if (rt) {
         const ps = rt.play_scores[s];
         const mr = rt.match_rates[s];
-        const pColor = ps >= 85 ? "#4ade80" : (ps >= 68 ? "#f5c542" : "#f87171");
+        const pColor = playScoreColor(ps);
         if (ps != null) playCell = `<b style="color:${pColor};">${ps}</b>` + (mr !== null && mr !== undefined ? ` <small style="color:#94a3b8;" title="本局妙手率">(${mr}%)</small>` : "");
         luckCell = luckCellHtml(rt.luck_scores?.[s], rt.luck_tags?.[s], rt.luck_summary?.[s]);
       }
@@ -358,7 +363,7 @@ function render(suppressModal = false) {
       body += `<table class="score-table"><tr><th>顺位</th><th>玩家</th><th>终局点数</th><th>操作分</th><th>运气分</th><th>恶手</th></tr>`;
       for (const s of revSeats) {
         const hl = s.seat === povSeat ? "background:rgba(245,197,66,0.12);font-weight:700;" : "";
-        const pColor = s.overall_play >= 85 ? "#4ade80" : (s.overall_play >= 72 ? "#fde68a" : "#fca5a5");
+        const pColor = playScoreColor(s.overall_play);
         const mTag = s.macro_tag ? ` <small style="color:#7dd3fc;">${s.macro_tag}</small>` : "";
         body += `<tr class="${lightFirst && s.rank === 1 ? "first-light" : ""}" style="${hl}"><td>第 ${s.rank} 位</td><td>${s.name}</td><td><b>${s.score}</b></td><td><b style="color:${pColor};">${s.overall_play ?? "—"}</b>${mTag}</td><td>${luckCellHtml(s.overall_luck, s.overall_luck_tag, s.luck_summary)}</td><td>${s.bad_moves ?? 0}</td></tr>`;
       }
@@ -588,6 +593,13 @@ async function stepBotOnce() {
   await afterStateUpdate(before);
 }
 
+function setBrandVersion(version) {
+  const badge = document.getElementById("brandVer");
+  const text = "v" + version;
+  if (badge && badge.textContent !== text) badge.textContent = text;
+  document.title = `魂天道场 ${text} · ${SATORI_DISPLAY_NAME} 日麻训练台`;
+}
+
 async function fetchState() {
   clearBotTimer();
   const before = gState;
@@ -596,12 +608,7 @@ async function fetchState() {
   const data = await res.json();
   if (before !== gState || busy) return;
   acceptPlayState(data);
-  if (gState && gState.app_version) {
-    const vStr = "v" + gState.app_version;
-    const bv = document.getElementById("brandVer");
-    if (bv) bv.textContent = vStr;
-    document.title = `魂天道场 ${vStr} · ${SATORI_DISPLAY_NAME} 日麻训练台`;
-  }
+  if (gState && gState.app_version) setBrandVersion(gState.app_version);
   await afterStateUpdate();
 }
 

@@ -705,6 +705,5 @@ def compute_play_score(q_loss_sum: float, weight_sum: float) -> Optional[int]:
     """0..100 skill score from leverage-weighted Satori Q-loss."""
     if weight_sum <= 0.0:
         return None
-    # Mild smoothing (2.0 * 0.08) prevents 1 mistake in a 3-turn round from collapsing the round score
-    avg_loss = (q_loss_sum + 0.16) / (weight_sum + 2.0)
-    return int(round(max(0.0, min(100.0, 108.0 - avg_loss * 120.0))))
+    avg_loss = (q_loss_sum + 0.08) / (weight_sum + 1.5)
+    return int(round(max(0.0, min(100.0, 100.0 * math.exp(-0.82 * avg_loss)))))

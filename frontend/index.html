@@ -13,6 +13,15 @@
 
 <input type="file" id="jsonFileInput" accept=".json,application/json" style="display:none;" onchange="handleImportJson(event)" />
 <div id="toastMsg" class="toast"></div>
+<section id="updatePanel" aria-label="版本与更新" hidden>
+  <strong id="updateVersion"></strong>
+  <div aria-live="polite">
+    <b id="updateState"></b>
+    <p id="updateMessage"></p>
+  </div>
+  <button id="checkUpdate" class="primary">检查更新</button>
+  <button id="copyDiagnostics">复制诊断信息</button>
+</section>
 <div id="dropOverlay" class="drop-overlay">松开鼠标导入牌谱 JSON</div>
 
 <div class="app-shell">
@@ -50,7 +59,7 @@
           </svg>
           <div class="brand-text" style="display:flex;flex-direction:row;align-items:baseline;gap:5px;">
             <span class="brand-title">魂天道场</span>
-            <span id="brandVer" style="font-size:11px;font-weight:700;color:#8fb8aa;opacity:0.85;letter-spacing:0.3px;">v5.0.0</span>
+            <span id="brandVer" role="button" tabindex="0" aria-expanded="false" aria-controls="updatePanel">v5.0.0</span>
           </div>
         </div>
         <div class="mode-seg" id="modeSeg" data-idx="0">

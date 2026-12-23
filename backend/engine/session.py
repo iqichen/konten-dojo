@@ -27,7 +27,7 @@ from backend.ai.satori_identity import MODEL_TAG
 from backend.ai.satori_scoring import build_table_danger, decision_eligible, weighted_loss
 from backend.engine.seat_history import public_history
 from backend.teaching.live_coach import live_feedback
-from backend.analysis.intent_analyzer import count_visible_tiles
+from backend.analysis.intent_analyzer import compute_discard_ukeire, count_visible_tiles
 from backend.ai.satori_engine import (
     DIFFICULTY_PRESETS,
     SatoriModel,
@@ -38,7 +38,7 @@ from backend.ai.satori_engine import (
     tile136_to_mjai,
 )
 from backend.ai.satori_actions import menu_label, selected_row, play_action
-from backend.replay.review_paipu import round_label
+from backend.replay.review_paipu import review_round_totals, round_label
 from backend import APP_VERSION
 from backend.engine.round_metadata import draw_label, winner_metadata
 
@@ -214,6 +214,11 @@ class GameSession:
 
     def _compute_round_ratings(self, kyoku_slice: List[dict], snap: dict, hora_evs: List[dict], total_deltas: List[int]) -> dict:
         ev = self._round_eval
+        if kyoku_slice and callable(getattr(self.model, "review_hanchan", None)):
+            bots = tuple(s for s in range(4) if s != self.human_seat)
+            for seat, totals in review_round_totals(kyoku_slice, bots, self.model).items():
+                for key, value in totals.items():
+                    ev[key][seat] = value
         play_scores = []
         match_rates = []
         decisions = list(ev["decisions"])
@@ -224,7 +229,7 @@ class GameSession:
                 match_rates.append(None)
             else:
                 mr = ev["top1_hits"][s] / d
-                play_scores.append(compute_q_rating(ev["q_loss_sum"][s], ev["weight_sum"][s]))
+                play_scores.append(aggregate_play_score([(ev["q_loss_sum"][s], ev["weight_sum"][s])]))
                 match_rates.append(round(100.0 * mr, 0))
 
         init_shantens = [3, 3, 3, 3]
@@ -290,7 +295,7 @@ class GameSession:
                     if p == self.human_seat:
                         self._review_human_choice(self.obs_map[p].legal_actions(), act)
                     else:
-                        result = self.model.evaluate_state(self.states[p], p)
+                        result = self.model.evaluate_state(self.states[p], p, need_outcome=False)
                         # Historical steps store only the reach button. Resume
                         # using the highest ranked legal joint declaration.
                         self._bot_reach[p] = next(a["native_mjai"] for a in result["actions"]
@@ -359,9 +364,9 @@ class GameSession:
             return
         evs = list(obs.new_events())
         declaring = p == self.human_seat and self._round_eval["reach_choice"] is not None
-        do_enc = not fast_only and not declaring and len(obs.legal_actions()) > 1
-        self.states[p].update_events(evs, need_outcome=do_enc and p not in self._bot_reach,
-                                     sequence=self._step_id)
+        # Keep the native event stream current even when a heuristic picks the discard.
+        coach = p == self.human_seat and not fast_only and not declaring and len(obs.legal_actions()) > 1
+        self.states[p].update_events(evs, encode_last=coach, need_outcome=coach, sequence=self._step_id)
         self.states[p].sync_rules(self.env)
         self._synced_step[p] = self._step_id
 
@@ -531,17 +536,48 @@ class GameSession:
             return True
         return self._is_human_auto_riichi_tsumogiri()
 
+    def _fast_discard(self, p, legal):
+        prob = DIFFICULTY_PRESETS[self.difficulties[p]]["fast_prob"]
+        if not prob or any(a.action_type != riichienv.ActionType.DISCARD for a in legal):
+            return None
+        if random.random() >= prob or riichienv.calculate_shanten(list(self.env.hands[p])) < 1:
+            return None
+        snap = reconstruct_kyoku_state(self.env.mjai_log[self.kyoku_start_idx:])
+        for s in range(4):
+            if s == p:
+                continue
+            if snap["riichi_declared"][s] or sum(m["type"] != "ankan" for m in snap["melds"][s]) >= 2:
+                return None
+
+        board = rotate_kyoku_state(snap, p)
+        visible = count_visible_tiles(board)
+        ranks = {}
+        for action in legal:
+            pai = tile136_to_mjai(action.tile)
+            if pai not in ranks:
+                shape = compute_discard_ukeire(board, pai, visible=visible)
+                ranks[pai] = (-shape["shanten"], shape["ukeire"])
+        best = max(ranks.values())
+        return random.choice([a for a in legal if ranks[tile136_to_mjai(a.tile)] == best])
+
     def _bot_action(self, p, obs):
-        if p in self._bot_reach or len(obs.legal_actions()) == 1:
-            return play_action(obs, None, self._bot_reach, p)
-        result = self.model.evaluate_state(self.states[p], p, self.difficulties[p])
+        legal = obs.legal_actions()
+        if p in self._bot_reach or len(legal) == 1:
+            return play_action(obs, None, self._bot_reach, p, legal=legal)
+        discard = self._fast_discard(p, legal)
+        if discard is not None:
+            return discard
+        result = self.model.evaluate_state(self.states[p], p, self.difficulties[p], need_outcome=False)
         if not result:
             raise InvalidGameAction("当前决策缺少模型动作")
         choice = result["chosen"]
-        action = play_action(obs, choice, self._bot_reach, p)
-        self._record_eval(p, result, choice)
+        action = play_action(obs, choice, self._bot_reach, p, legal=legal)
+        # Lightweight adapters may supply scored choices but no batch reviewer.
+        if (not callable(getattr(self.model, "review_hanchan", None))
+                and result.get("actions") and result.get("best_q") is not None
+                and all(row.get("q") is not None for row in result["actions"])):
+            self._record_eval(p, result, choice)
         return action
-
 
     def _step_one_bot_unlocked(self):
         """Advance exactly ONE visible move (discard/call/win/draw), skipping invisible PASS/reach-only ticks."""
