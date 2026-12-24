@@ -193,6 +193,72 @@ class BackendE2E(unittest.TestCase):
         self.assertGreater(move["p_deal_in_now"], 0)
         self.assertGreater(move["conditional_loss"], 0)
 
+    @unittest.skipUnless(CUDA, "CUDA live graph reuse")
+    def test_live_graph_reuse_and_isolated_outcome_upgrade(self):
+        from contextlib import closing
+        from backend.ai.satori_state import PlayerState
+
+        original = self.session()
+        runners = [s._session.runner for s in original.states]
+        self.assertTrue(all(set(r.graphs) == {False, True} for r in runners))
+        events = original.env.mjai_log
+        original.close()
+        with closing(self.model.engine.open_session(0, self.model.bot)) as eager:
+            expected = eager.feed(events, need_outcome=True)
+        with PlayerState(0, self.model) as probe:
+            self.assertIs(probe._session.runner, runners[0])
+            probe.update_events(events, need_outcome=False)
+            pos = runners[0].cache.position.item()
+            self.assertEqual(probe.decision(True)["actions"], expected["actions"])
+            self.assertEqual(runners[0].cache.position.item(), pos)
+            with probe.clone() as fork:
+                self.assertIsNot(fork._session.runner, runners[0])
+                self.assertEqual(fork._session.runner.cache.position.item(), pos)
+        # The spare from the isolated upgrade may occupy seat zero.
+        with patch("backend.ai.satori_engine.live_runner", side_effect=AssertionError("recapture")):
+            replacement = self.session()
+            for p in (1, 2, 3):
+                self.assertIs(replacement.states[p]._session.runner, runners[p])
+            self.assertEqual(replacement.states[0].last_decision["actions"], expected["actions"])
+
+    def test_takeover_batches_only_the_current_hand(self):
+        import riichienv
+        env = riichienv.RiichiEnv(game_mode="4p-red-half", seed=3104)
+        obs = env.reset()
+        steps = []
+        for _ in range(300):
+            actions = {}
+            record = {}
+            for p, view in obs.items():
+                legal = view.legal_actions()
+                i = next((i for i, a in enumerate(legal)
+                          if a.action_type in (AT.PASS, AT.DISCARD)), 0)
+                actions[p] = legal[i]
+                record[str(p)] = i
+            steps.append(record)
+            obs = env.step(actions)
+            if env.kyoku_idx and len(env.discards[0]) >= 3 and 0 in obs:
+                break
+        self.assertTrue(env.kyoku_idx)
+        session = GameSession(seed=3104, human_seat=0, defer_sync=True)
+        self.addCleanup(session.close)
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            feeds = [stack.enter_context(patch.object(s._session, "feed", wraps=s._session.feed))
+                     for s in session.states]
+            session.replay_from_steps(steps)
+        self.assertEqual(session.env.mjai_log, env.mjai_log)
+        self.assertEqual(session.human_stats["rounds"], 2)
+        for state, feed in zip(session.states, feeds):
+            self.assertEqual(feed.call_count, 1)
+            events = feed.call_args.args[0]
+            self.assertEqual(events[0]["type"], "start_kyoku")
+            self.assertEqual(events[0]["kyoku"], 2)
+            self.assertEqual(events, state._session.events)
+        expected = self.model.evaluate_history(env.mjai_log[session.kyoku_start_idx:], 0)
+        actual = self.model.evaluate_state(session.states[0], 0)
+        self.assertEqual(actual["actions"], expected["actions"])
+
     def test_joint_live_undo(self):
         s = self.session()
         reach, = [a for a in s.get_ui_state()["legal_actions"] if a["kind"] == "riichi"]

@@ -1,6 +1,7 @@
 import base64
 from contextlib import asynccontextmanager
 from collections import OrderedDict
+from functools import wraps
 import gzip
 import json
 import os
@@ -24,11 +25,11 @@ from backend.ai.satori_identity import MODEL_DISPLAY_NAME, MODEL_TAG
 from backend.ai.satori_engine import DIFFICULTY_PRESETS, SatoriModel
 from backend.replay.majsoul_bridge import build_majsoul_replay_spec
 from backend.replay import paipu_store
-from backend.puzzle.puzzle_gen import get_puzzle_bank
+from backend.puzzle.puzzle_gen import get_puzzle_bank, pause_prefetch
 from backend.replay.review_paipu import evaluate_all_seats, load_paipu_bytes
 from backend.api.schemas import (
     NewGameReq,
-    ActionReq, SessionRevision,
+    ActionReq, SessionRevision, UndoReq,
     DiffReq,
     PuzzleReq,
     ExplainDiffReq,
@@ -183,44 +184,71 @@ def _replace_session(sess, state, req=None):
     global _session
     with _session_lock:
         if _session is not None and _stale(req, _session):
+            sess.close()
             return dict(_session.get_ui_state(), stale=True)
+        if _session is not None and _session is not sess:
+            _session.close()
         _session = sess
         return state
 
 
+def _resume(sess, steps):
+    try:
+        return sess.replay_from_steps(steps)
+    except BaseException:
+        sess.close()
+        raise
+
+
+def _foreground(handler):
+    @wraps(handler)
+    def run(*args, **kwargs):
+        with pause_prefetch():
+            return handler(*args, **kwargs)
+    return run
+
+
 @app.get("/api/state")
+@_foreground
 def api_state():
     with _session_lock:
         return get_session().get_ui_state()
 
 
 @app.post("/api/new_game")
+@_foreground
 def api_new_game(req: NewGameReq):
     sess = GameSession(req.game_mode, req.difficulties, req.auto_riichi_tsumogiri)
     return _replace_session(sess, sess.get_ui_state())
 
 
 @app.post("/api/action")
+@_foreground
 def api_action(req: ActionReq):
     return _update_session(req, lambda s: s.apply_human_action(req.action_idx, req.action_id))
 
 
 @app.post("/api/undo")
-def api_undo(req: Optional[SessionRevision] = None):
-    return _update_session(req, lambda s: s.undo_last_human_action())
+@_foreground
+def api_undo(req: Optional[UndoReq] = None):
+    return _update_session(req, lambda s: s.undo_last_human_action(
+        target_step=req.target_step if req else None))
 
 
 @app.post("/api/step_bot")
+@_foreground
 def api_step_bot(req: Optional[SessionRevision] = None):
     return _update_session(req, lambda s: s.step_one_bot())
 
 
 @app.post("/api/next_round")
+@_foreground
 def api_next_round(req: Optional[SessionRevision] = None):
     return _update_session(req, lambda s: s.continue_next_round())
 
 
 @app.post("/api/set_difficulty")
+@_foreground
 def api_set_difficulty(req: DiffReq):
     return _update_session(req, lambda s: s.set_difficulties(req.difficulties))
 
@@ -260,6 +288,7 @@ def api_check_update():
 
 
 @app.post("/api/puzzle_public_rollout")
+@_foreground
 def api_public_rollout(req: PublicRolloutReq):
     try:
         bank = get_puzzle_bank()
@@ -287,6 +316,7 @@ def api_puzzle(req: PuzzleReq):
 
 
 @app.post("/api/puzzle_explain_diff")
+@_foreground
 def api_puzzle_explain_diff(req: ExplainDiffReq):
     try:
         evidence = req.evidence
@@ -303,6 +333,7 @@ def api_puzzle_explain_diff(req: ExplainDiffReq):
 
 
 @app.post("/api/puzzle_explain_call")
+@_foreground
 def api_puzzle_explain_call(req: ExplainCallReq):
     try:
         first, other = puzzle_call_options(req.first, req.other,
@@ -336,6 +367,7 @@ def api_puzzle_cancel_analysis(req: JobReq):
 
 
 @app.post("/api/import_game")
+@_foreground
 def api_import_game(req: ImportGameReq):
     sess = GameSession(
         req.game_mode,
@@ -343,13 +375,14 @@ def api_import_game(req: ImportGameReq):
         req.auto_riichi_tsumogiri,
         seed=req.seed,
         human_seat=req.pov_seat,
-        init_state=req.init_state,
+        init_state=req.init_state, defer_sync=True,
     )
-    state = sess.replay_from_steps(req.steps)
+    state = _resume(sess, req.steps)
     return _replace_session(sess, state, req)
 
 
 @app.post("/api/import_as_puzzle")
+@_foreground
 def api_import_as_puzzle(req: ImportGameReq):
     try:
         return get_puzzle_bank().build_puzzle_from_replay(
@@ -669,6 +702,7 @@ def _public_import_job(job):
 
 
 @app.post("/api/majsoul_load_turn")
+@_foreground
 def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
     with _import_lock:
         job = _import_jobs.get(req.job_id)
@@ -717,9 +751,9 @@ def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
             True,
             seed=spec["seed"],
             human_seat=spec["pov_seat"],
-            init_state=spec["init_state"],
+            init_state=spec["init_state"], defer_sync=True,
         )
-        state = sess.replay_from_steps(spec["steps"])
+        state = _resume(sess, spec["steps"])
         state["majsoul_meta"] = meta
         return _replace_session(sess, state, req)
 

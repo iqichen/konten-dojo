@@ -11,6 +11,7 @@ from weakref import WeakSet
 import numpy as np
 
 from .bundle import load_bundle
+from .satori_live_runner import live_runner
 from .satori_identity import DEFAULT_BOT, MODEL_DISPLAY_NAME, MODEL_TAG
 from .satori_actions import (
     ACTION_SPACE, TILE_CN, TILE_NAMES_37, action_idx_to_label, action_idx_to_mjai,
@@ -87,6 +88,7 @@ class SatoriModel(AbstractContextManager):
         self._infer_lock = RLock()
         self._closed = False
         self._clients = WeakSet()
+        self._idle_sessions = {}
         self._actor_scheduler = None
         self.engine = load_bundle(path, device=device, bot=bot)
         self.bot, self.device = self.engine.bot, self.engine.device
@@ -106,6 +108,30 @@ class SatoriModel(AbstractContextManager):
         with self._infer_lock:
             self._check()
             self._clients.add(client)
+
+    def open_live_session(self, seat, bot):
+        # PlayerState holds _infer_lock. Keep one spare per seat so a new
+        # table can be prepared before committing the swap of the old one.
+        self._check()
+        session = self._idle_sessions.pop((bot, seat), None)
+        if session is not None:
+            session.runner.resume()
+            return session
+        session = self.engine.open_session(seat, bot)
+        if self.is_cuda:
+            session.runner = live_runner(session.runner)
+        return session
+
+    def release_live_session(self, session):
+        if (not self._closed and self.is_cuda and hasattr(session.runner, "park")
+                and (session.bot, session.seat) not in self._idle_sessions
+                and len(self._idle_sessions) < 4):
+            session.reset_hand()
+            session.hand = -1
+            session.runner.park()
+            self._idle_sessions[session.bot, session.seat] = session
+        else:
+            session.close()
 
     def evaluate_state(self, state, actor, difficulty="konten_max", *, need_outcome=True):
         with self._infer_lock:
@@ -140,7 +166,7 @@ class SatoriModel(AbstractContextManager):
 
         def project(item):
             events, seat = item
-            hands = self.engine._project(events, seat, self.bot)
+            hands = engine._project(events, seat, self.bot)
             if len(hands) != 1 or not hands[0] or hands[0][-1][0] != len(events) - 1:
                 return []
             return hands[0]
@@ -169,12 +195,16 @@ class SatoriModel(AbstractContextManager):
                 if decoded:
                     results[index] = normalize_decision(decoded[0])
 
-        with self._infer_lock, _budget(True), torch.inference_mode():
+        with self._infer_lock:
             self._check()
+            engine = self.engine
             projected = enumerate(self._encode_pool.map(project, items))
-            for batch in _sequence_batches((pair for pair in projected if pair[1]), frame_limit=256):
+        for batch in _sequence_batches((pair for pair in projected if pair[1]), frame_limit=256):
+            with self._infer_lock, _budget(True):
+                self._check()
                 try:
-                    score(batch)
+                    with torch.inference_mode():
+                        score(batch)
                     continue
                 except torch.cuda.OutOfMemoryError:
                     pass
@@ -225,15 +255,16 @@ class SatoriModel(AbstractContextManager):
             self._check()
             reports = self.engine.review_hanchan(
                 [e for _, e in indexed], seats=tuple(seats), bot=self.bot, need_outcome=need_outcome)
-            result = {}
-            for seat, analyses in reports.items():
-                result[seat] = []
-                for raw in analyses:
-                    decision = normalize_decision(raw)
-                    meta = decision["metadata"]
-                    meta["event"] = indexed[meta["event"]][0]
-                    result[seat].append(decision)
-            return result
+        # Native reports already own host values. Formatting them needs no GPU lease.
+        result = {}
+        for seat, analyses in reports.items():
+            result[seat] = []
+            for raw in analyses:
+                decision = normalize_decision(raw)
+                meta = decision["metadata"]
+                meta["event"] = indexed[meta["event"]][0]
+                result[seat].append(decision)
+        return result
 
     def create_batch_runner(self, max_batch=192, *, use_cuda_graph=True):
         with self._infer_lock:
@@ -257,6 +288,10 @@ class SatoriModel(AbstractContextManager):
             for client in list(self._clients):
                 client.close()
             self._clients.clear()
+            for session in self._idle_sessions.values():
+                session.runner.resume()
+                session.close()
+            self._idle_sessions.clear()
             self._actor_scheduler = None
             if not self.is_cuda:
                 self.engine.model.close()

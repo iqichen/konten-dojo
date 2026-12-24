@@ -1,5 +1,5 @@
 """A private, incremental four-player MJAI view. No model import at module load."""
-from contextlib import AbstractContextManager, closing
+from contextlib import AbstractContextManager, contextmanager
 from copy import deepcopy
 from functools import lru_cache
 import json
@@ -147,10 +147,27 @@ class _Hand(TurnCounter):
         return _waits(tuple(sorted(map(_tile, tiles))))
 
 
+class _RonTracker:
+    """Observe intermediate legal menus without decoding model outputs."""
+    def __init__(self, projector, state):
+        self.projector = projector
+        self.state = state
+        self.ron = state._ron_offered(state.last_decision)
+
+    def apply(self, event):
+        self.state._advance_hand(event, self.ron)
+        frame = self.projector.apply(event)
+        self.ron = frame is not None and any(
+            i < 682 and move["type"] == "hora" and move.get("target") != self.state.seat
+            for i, move in frame.actions)
+        return frame
+
+
 class PlayerState(AbstractContextManager):
-    def __init__(self, seat, model, bot=None):
+    def __init__(self, seat, model, bot=None, *, live=False):
         if seat not in range(4):
             raise ValueError(seat)
+        # Retain the live keyword for callers. All single-seat evaluations now share the lease path.
         self.seat, self.model = seat, model
         self.engine = getattr(model, "engine", model)
         self.bot = bot or self.engine.bot
@@ -158,12 +175,35 @@ class PlayerState(AbstractContextManager):
         with self._lock:
             if hasattr(model, "_register"):
                 model._register(self)
-            self._session = self.engine.open_session(seat, self.bot)
+            self._session = self._open_session()
         self._clear()
+
+    def _open_session(self):
+        opener = getattr(self.model, "open_live_session", None)
+        return (opener or self.engine.open_session)(self.seat, self.bot)
+
+    def _release(self, session):
+        release = getattr(self.model, "release_live_session", None)
+        if release is None:
+            session.close()
+        else:
+            release(session)
+
+    @contextmanager
+    def _probe(self):
+        session = self._open_session()
+        try:
+            yield session
+        except BaseException:
+            session.close()
+            raise
+        else:
+            self._release(session)
 
     def _clear(self):
         self._hand = _Hand()
         self._pending = []
+        self._pending_seq = None
         self.event_count = 0
         self.last_decision = None
         self._started = False
@@ -187,18 +227,113 @@ class PlayerState(AbstractContextManager):
             other._hand = deepcopy(self._hand)
             other._pending = deepcopy(self._pending)
             other.last_decision = deepcopy(self.last_decision)
-            other._session = self._session.clone()
+            source = self._session
+            if getattr(self.model, "is_cuda", False) and hasattr(self.model, "open_live_session"):
+                # A native clone allocates an eager runner. Lease a distinct
+                # graph-bound ring and copy the exact same projector prefix.
+                clone = self._open_session()
+                try:
+                    clone.hand, clone.index = source.hand, source.index
+                    clone.events = deepcopy(source.events)
+                    for event in clone.events:
+                        clone.projector.apply(event)
+                    clone.runner.cache.kv.copy_(source.runner.cache.kv)
+                    clone.runner.cache.position.copy_(source.runner.cache.position)
+                except BaseException:
+                    clone.close()
+                    raise
+                other._session = clone
+            else:
+                other._session = source.clone()
             if hasattr(self.model, "_register"):
                 self.model._register(other)
             return other
 
-    def queue_events(self, events):
+    def queue_events(self, events, *, sequence=None):
         with self._lock:
             self._check()
+            if sequence is not None and sequence in (self._pending_seq, self._last_seq):
+                return
             if isinstance(events, (dict, str)):
                 events = [events]
             visible = [visible_event(e, self.seat) for e in events]
             self._pending.extend(e for e in visible if e["type"] != "none")
+            if sequence is not None:
+                self._pending_seq = sequence
+
+    def queue_replay(self, events, sequence, env):
+        """Keep only the most recent hand, retaining absolute native offsets."""
+        with self._lock:
+            start = len(self._pending)
+            self.queue_events(events, sequence=sequence)
+            for i in range(len(self._pending) - 1, start - 1, -1):
+                if self._pending[i]["type"] == "start_kyoku":
+                    skipped = self._pending[:i]
+                    self._session.hand += sum(e["type"] == "start_kyoku" for e in skipped)
+                    self._session.index += i
+                    self.event_count += i
+                    del self._pending[:i]
+                    break
+            # A seat may not be present at the takeover boundary.
+            return seat_rules(env, self.seat)
+
+    def finish_replay(self, rules, *, current, outcome):
+        with self._lock:
+            if current:
+                self.update_events([], need_outcome=outcome)
+            else:
+                # The seat's next observation will reset the ring. Preserve
+                # the last visible hand and projector for rules and undo only.
+                session = self._session
+                tracker = _RonTracker(session.projector, self)
+                for event in self._pending:
+                    if event["type"] == "start_kyoku":
+                        session.events.clear()
+                        session.hand += 1
+                    session.index += 1
+                    session.events.append(event)
+                    tracker.apply(event)
+                self._pending.clear()
+                self._last_seq, self._pending_seq = self._pending_seq, None
+                self.last_decision = None
+            self._hand.exact = rules
+
+    def _advance_hand(self, event, ron_offered):
+        kind = event["type"]
+        if kind in ("start_game", "start_kyoku"):
+            self._hand = _Hand()
+            self._started = kind == "start_kyoku"
+        elif not self._started and kind != "end_game":
+            raise ValueError("Missing start_kyoku")
+        if ron_offered and kind in ("tsumo", "dahai", "chi", "pon", "daiminkan", "ankan", "kakan"):
+            self._hand.passed = True
+        self._hand.update(event, self.seat)
+        self.event_count += 1
+        if kind in ("end_kyoku", "end_game"):
+            self._started = False
+
+    def _feed(self, current, outcome):
+        session = self._session
+        if not hasattr(session, "projector"):
+            # Minimal third-party sessions only accept individual events.
+            result = self.last_decision
+            for i, event in enumerate(current):
+                self._advance_hand(event, self._ron_offered(result))
+                result = session.feed(event, need_outcome=outcome and i == len(current) - 1)
+            return result
+        if len(current) == 1:
+            self._advance_hand(current[0], self._ron_offered(self.last_decision))
+            return session.feed(current, need_outcome=outcome)
+        tracker = _RonTracker(session.projector, self)
+        session.projector = tracker
+        try:
+            return session.feed(current, need_outcome=outcome)
+        finally:
+            session.projector = tracker.projector
+
+    def _ron_offered(self, decision):
+        return any(a["slot"] == 43 and a["mjai"].get("target") != self.seat
+                   for a in (decision or {}).get("actions", ()))
 
     def update_events(self, events, encode_last=None, *, need_outcome=True, sequence=None):
         """sequence is an optional monotonic caller step. Equal masked events may be distinct."""
@@ -209,34 +344,20 @@ class PlayerState(AbstractContextManager):
                     return self.last_decision
                 if sequence < self._last_seq:
                     raise ValueError("Stale event sequence")
-            self.queue_events(events)
+            self.queue_events(events, sequence=sequence)
+            sequence, self._pending_seq = self._pending_seq, None
             if not self._pending:
                 return self.last_decision
             current, self._pending = self._pending, []
             try:
-                for i, event in enumerate(current):
-                    kind = event["type"]
-                    if kind in ("start_game", "start_kyoku"):
-                        self._hand = _Hand()
-                        self._started = kind == "start_kyoku"
-                    elif not self._started and kind != "end_game":
-                        raise ValueError("Missing start_kyoku")
-                    if kind in ("tsumo", "dahai", "chi", "pon", "daiminkan", "ankan", "kakan"):
-                        if any(a["slot"] == 43 and a["mjai"].get("target") != self.seat
-                               for a in (self.last_decision or {}).get("actions", ())):
-                            self._hand.passed = True
-                    self._hand.update(event, self.seat)
-                    self.last_decision = self._session.feed(
-                        event, need_outcome=need_outcome and encode_last is not False and i == len(current) - 1)
-                    self.event_count += 1
-                    if kind in ("end_kyoku", "end_game"):
-                        self._started = False
+                self.last_decision = self._feed(current, need_outcome and encode_last is not False)
                 if sequence is not None:
                     self._last_seq = sequence
                 return self.last_decision
             except BaseException:
                 # A failed native step can leave the ring and projector at different clocks.
-                self.close()
+                self._session.close()
+                self._session = None
                 raise
 
     def decision(self, need_outcome=True):
@@ -248,7 +369,7 @@ class PlayerState(AbstractContextManager):
             if cached and need_outcome and not cached["metadata"]["outcome"]:
                 # An explicitly actor-only session has discarded the outcome taps.
                 # Upgrade once on an isolated session, never advance the live ring twice.
-                with closing(self.engine.open_session(self.seat, self.bot)) as probe:
+                with self._probe() as probe:
                     full = probe.feed(self._session.events, need_outcome=True)
                     if full is None:
                         raise RuntimeError("Lost decision during outcome upgrade")
@@ -304,7 +425,7 @@ class PlayerState(AbstractContextManager):
     def close(self):
         with self._lock:
             if self._session is not None:
-                self._session.close()
+                self._release(self._session)
                 self._session = None
                 self.engine = None
                 self._clear()

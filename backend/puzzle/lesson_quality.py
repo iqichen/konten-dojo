@@ -414,7 +414,12 @@ def select_lesson(stage, level, board, rows, num_choices, *, rules=None, relaxed
         return None
     if topic in RULE_TOPICS or topic in ("push_fold", "riichi"):
         if not rules or any(r["mjai"]["pai"] not in rules for r in legal):
-            rules = rule_candidates(board, legal)
+            computed = rule_candidates(board, legal)
+            if rules is not None:
+                # Strict and relaxed passes share the same board and legal cuts.
+                rules.update(computed)
+            else:
+                rules = computed
     shapes = {}
     for other in legal[1:]:
         if cancel_check and cancel_check():

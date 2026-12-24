@@ -27,10 +27,7 @@ function setBotSpeed(ms) {
   botSpeedMs = _clampBotSpeed(ms);
   try { localStorage.setItem(BOT_SPEED_KEY, String(botSpeedMs)); } catch {}
   _renderBotSpeedVal();
-  if (botTimer && gState && gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
-    clearBotTimer();
-    botTimer = setTimeout(stepBotOnce, botSpeedMs);
-  }
+  if (botTimer) scheduleBotStep();
 }
 
 function stepBotSpeed(deltaMs) {
@@ -475,7 +472,18 @@ function interruptPlayEffects(redraw = true) {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) interruptPlayEffects();
+  scheduleBotStep();
 });
+
+function canStepBot() {
+  return activeTab === "play" && !libraryOpen && !document.hidden &&
+    gState?.waiting_for_bots && !gState.pending_round_summary && !gState.game_over;
+}
+
+function scheduleBotStep(delay = botSpeedMs) {
+  clearBotTimer();
+  if (canStepBot()) botTimer = setTimeout(stepBotOnce, Math.max(0, delay));
+}
 
 const lastDiscard = seat => `#river${seat} .river-row:last-child > :last-child`;
 const inTenpai = state => state.shanten === 0 && !!state.waits?.length;
@@ -521,7 +529,7 @@ function playRoundIntro(intro) {
 
 // Only successful action/step responses supply a previous frame. Loads, undo,
 // round changes, takeovers and recovery syncs start from a clean table.
-async function afterStateUpdate(before = null) {
+async function afterStateUpdate(before = null, reqStart = null) {
   const visible = activeTab === "play" && !libraryOpen && !document.hidden;
   const forward = samePlayRound(before, gState);
   const actions = opponentActions(before, gState, visible ? 0 : 1);
@@ -540,10 +548,9 @@ async function afterStateUpdate(before = null) {
   if (visible && forward) playTableChanges(before, gState);
   if (summary) seenSummaries.add(summary);
   if (roundIntro) playRoundIntro(roundIntro);
-  clearBotTimer();
-  if (gState && gState.waiting_for_bots && !gState.pending_round_summary && !gState.game_over) {
-    botTimer = setTimeout(stepBotOnce, botSpeedMs + (actions.some(a => a.seat !== 0) ? 500 : 0));
-  }
+  const targetDelay = botSpeedMs + (actions.some(a => a.seat !== 0) ? 500 : 0);
+  const elapsed = reqStart == null ? 0 : performance.now() - reqStart;
+  scheduleBotStep(targetDelay - elapsed);
 }
 
 function playPost(body = {}) {
@@ -568,9 +575,10 @@ function acceptPlayState(data) {
 
 async function stepBotOnce() {
   botTimer = null;
-  if (busy || !gState || !gState.waiting_for_bots || gState.pending_round_summary || gState.game_over) return;
+  if (busy || !canStepBot()) return;
   let before = gState;
   busy = true;
+  const reqStart = performance.now();
   try {
     const res = await fetch("/api/step_bot", playPost());
     if (!res.ok) throw new Error(String(res.status));
@@ -584,13 +592,13 @@ async function stepBotOnce() {
       acceptPlayState(await state.json());
     } catch (syncError) {
       console.error(syncError);
-      botTimer = setTimeout(stepBotOnce, Math.max(800, botSpeedMs));
+      scheduleBotStep(Math.max(800, botSpeedMs));
       return;
     }
   } finally {
     busy = false;
   }
-  await afterStateUpdate(before);
+  await afterStateUpdate(before, reqStart);
 }
 
 function setBrandVersion(version) {
@@ -598,6 +606,14 @@ function setBrandVersion(version) {
   const text = "v" + version;
   if (badge && badge.textContent !== text) badge.textContent = text;
   document.title = `魂天道场 ${text} · ${SATORI_DISPLAY_NAME} 日麻训练台`;
+}
+
+let initialPlayRequest;
+function ensurePlayState() {
+  initialPlayRequest ??= fetchState().catch(console.error).finally(() => {
+    initialPlayRequest = null;
+  });
+  return initialPlayRequest;
 }
 
 async function fetchState() {
@@ -671,15 +687,10 @@ async function redoRoundLesson() {
   if (rollout?.target.live) stopRollout();
   busy = true;
   try {
-    while (gState.replay.steps.length > step) {
-      const previous = gState.replay.steps.length;
-      if (!gState.can_undo) throw new Error("No undo snapshot");
-      const res = await fetch("/api/undo", playPost());
-      if (!res.ok) throw new Error(String(res.status));
-      if (!acceptPlayState(await res.json())) break;
-      if (gState.replay.steps.length >= previous || gState.replay.steps.length < step)
-        throw new Error("Unexpected replay position");
-    }
+    const res = await fetch("/api/undo", playPost({target_step: step}));
+    if (!res.ok) throw new Error(String(res.status));
+    if (acceptPlayState(await res.json()) && gState.replay.steps.length !== step)
+      throw new Error("Unexpected replay position");
     playShowHiddenHands = false;
   } catch (err) {
     console.error(err);
@@ -699,6 +710,7 @@ async function doAction(idx) {
   playShowHiddenHands = false;
   busy = true;
   try {
+    const reqStart = performance.now();
     const res = await fetch("/api/action", playPost({
       action_idx: idx, action_id: before?.legal_actions?.find(a => a.idx === idx)?.action_id,
     }));
@@ -713,7 +725,7 @@ async function doAction(idx) {
     const applied = acceptPlayState(await res.json());
     if (applied) rememberChoice(before, idx);
     busy = false;
-    await afterStateUpdate(applied ? before : null);
+    await afterStateUpdate(applied ? before : null, reqStart);
   } catch (e) {
     console.error(e);
     busy = false;

@@ -89,7 +89,7 @@ function isFreePuzzle() {
 }
 
 function resetPuzzlePicks() {
-  lessonRequest = null;
+  cancelPuzzleLesson();
   pzBestPick = null;
   pzRevealed = false;
   pzShowHiddenHands = false;
@@ -130,13 +130,18 @@ function setPuzzleChoices(n) {
 
 // Only completed pairs live in history. Switching back can restart a stale request.
 let lessonRequest = null;
+function cancelPuzzleLesson() {
+  lessonRequest?.controller?.abort();
+  lessonRequest = null;
+}
+
 async function loadPuzzleLessonEvidence(target, pick) {
   if (target._missingTable || !pick) return;
   const ai = target.ranked[0];
   const other = comparisonMove(target, pick);
   const key = lessonKey(target, pick);
   if (lessonRequest?.target === target && lessonRequest.key === key) return;
-  lessonRequest = null;
+  cancelPuzzleLesson();
   if (!other || target._evidence?.[key]) return;
   const pair = [ai, other];
   const call = pair.some(o => ["chi", "pon", "daiminkan"].includes(o.mjai_type))
@@ -147,7 +152,7 @@ async function loadPuzzleLessonEvidence(target, pick) {
     target._evidence[key] = {explanation:{summary:"手切与摸切留下的牌形相同，但会给对手不同的读牌线索。"}};
     return;
   }
-  const token = lessonRequest = {target, key};
+  const token = lessonRequest = {target, key, controller:globalThis.AbortController && new AbortController()};
   const {human_hand, discards, melds, dora_markers, riichi_declared, round_label, seat_winds} = target.board;
   const board = {
     human_hand, discards, melds, dora_markers, riichi_declared, round_label,
@@ -175,6 +180,7 @@ async function loadPuzzleLessonEvidence(target, pick) {
   let result;
   try {
     const res = await fetch(call ? "/api/puzzle_explain_call" : "/api/puzzle_explain_diff", {
+      signal: token.controller?.signal,
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(request),
     });
     if (!res.ok) throw new Error(String(res.status));
@@ -205,6 +211,9 @@ function stopRollout() {
   const job = rollout;
   if (!job) return;
   rollout = null;
+  job.controller?.abort();
+  clearTimeout(job.timer);
+  job.wake?.();
   // The start may still be in flight. Cancel its own ID even after navigation.
   const cancel = job_id => rolloutPost("cancel_analysis", {job_id});
   (job.job_id ? cancel(job.job_id) : job.id.then(cancel)).catch(() => {});
@@ -223,7 +232,7 @@ function launchRollout(target, other) {
   const id = rolloutPost("public_rollout", {puzzle_id:target.puzzle_id, n:500,
     ...(move.action_id != null ? {other_id:move.action_id} : {other_idx:other})});
   target.simulatedPair = [target.ranked[0], move].map(puzzleActionName).join(" vs ");
-  rollout = {target, id};
+  rollout = {target, id, controller:globalThis.AbortController && new AbortController()};
   watchRollout(rollout);
 }
 
@@ -241,7 +250,8 @@ async function watchRollout(job) {
     if (!current()) return;
     job.job_id = job_id;
     while (current()) {
-      const res = await fetch("/api/puzzle_analysis/" + encodeURIComponent(job_id));
+      const res = await fetch("/api/puzzle_analysis/" + encodeURIComponent(job_id),
+        job.controller && {signal:job.controller.signal});
       const data = await res.json();
       if (!current()) return;
       if (!res.ok || data.job_id !== job_id) throw new Error("模拟任务不匹配");
@@ -252,7 +262,11 @@ async function watchRollout(job) {
           const status = document.querySelector(panel + " .pz-public-head [role=status]");
           if (status) status.textContent = rolloutStatus(target);
         }
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => {
+          job.wake = resolve;
+          job.timer = setTimeout(resolve, 500);
+        });
+        job.wake = null;
         continue;
       }
       if (data.status !== "ready") throw new Error(data.detail || "模拟已失效");
@@ -321,7 +335,7 @@ function pushPuzzleToHistory() {
 function restorePuzzleFromHistory(idx) {
   if (idx < 0 || idx >= pzHistory.length) return;
   stopRollout();
-  lessonRequest = null;
+  cancelPuzzleLesson();
   pzHistIdx = idx;
   const entry = pzHistory[idx];
   clearOpponentCues("pz");

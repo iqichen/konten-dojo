@@ -84,7 +84,9 @@ function initPickers() {
 let libraryOpen = false;
 function _applyDockModeUi(dockMode) {
   libraryOpen = dockMode === "paipu";
+  scheduleBotStep();
   if (libraryOpen) stopRollout();
+  if (dockMode !== "puzzle") cancelPuzzleLesson();
   if (dockMode !== "puzzle" || pzData) setPuzzlePrefetch(dockMode === "puzzle" && !document.hidden);
   closePicker();
   document.getElementById("playCfgPop").classList.remove("show");
@@ -157,15 +159,24 @@ async function convertPlayToPuzzle() {
 }
 
 const prefetchClient = globalThis.crypto?.randomUUID?.() || Date.now() + "-" + Math.random();
-let prefetchTimer;
+let prefetchTimer, prefetchKey;
 function setPuzzlePrefetch(enabled) {
   if (typeof document.hidden !== "boolean") return;
-  clearTimeout(prefetchTimer);
   enabled = enabled && !document.hidden;
-  if (enabled) prefetchTimer = setTimeout(() => setPuzzlePrefetch(activeTab === "puzzle" && !libraryOpen), 25000);
   const target = "&stage=" + encodeURIComponent(pzStage) + "&level=" + encodeURIComponent(pzLevel)
     + "&num_choices=" + pzNumChoices;
-  fetch("/api/puzzle/prefetch?enabled=" + enabled + "&client_id=" + encodeURIComponent(prefetchClient) + target, {method:"POST",keepalive:true}).catch(()=>{});
+  const key = enabled ? target : false;
+  if (prefetchKey === key) return;
+  clearTimeout(prefetchTimer);
+  prefetchKey = key;
+  if (enabled) prefetchTimer = setTimeout(() => {
+    prefetchKey = undefined;
+    setPuzzlePrefetch(activeTab === "puzzle" && !libraryOpen);
+  }, 25000);
+  fetch("/api/puzzle/prefetch?enabled=" + enabled + "&client_id=" + encodeURIComponent(prefetchClient) + target,
+    {method:"POST",keepalive:true}).catch(() => {
+      if (prefetchKey === key) prefetchKey = undefined;
+    });
 }
 window.addEventListener("pagehide", () => { stopRollout(); setPuzzlePrefetch(false); });
 window.addEventListener("pageshow", event => {
@@ -182,14 +193,17 @@ function switchTab(tab, autoload = true) {
   }
   activeTab = tab;
   _applyDockModeUi(tab);
+  let loading;
   if (tab === "puzzle") {
     renderPuzzleStats();
-    if (autoload && !pzData && !pzLoading) loadPuzzle();
+    if (autoload && !pzData && !pzLoading) loading = loadPuzzle();
     else if (autoload && !pzLoading && pzRevealed) renderPuzzleAnswer();
   } else if (tab === "play") {
+    if (!gState && !busy) ensurePlayState();
     updatePlayCfgSummary();
   }
   requestAnimationFrame(rescaleAllTableStages);
+  return loading;
 }
 
 
@@ -757,13 +771,14 @@ document.addEventListener("keydown", (e) => {
 let msJob = null;
 let msJobIdx = -1;
 let msPlayContext = null;
-let msPrewarmed = null; // { jobId, idx, numChoices, data }
+let msPrewarmed = null; // { jobId, idx, numChoices, promise }
 
 function prewarmNextMajsoulMistake(jobId, nextIdx, numChoices) {
-  const token = puzzleRequest;
+  if (activeTab !== "puzzle" || libraryOpen || document.hidden) return;
   if (!msJob || msJob.job_id !== jobId || nextIdx >= msJob.items.length) return;
   if (msPrewarmed && msPrewarmed.jobId === jobId && msPrewarmed.idx === nextIdx && msPrewarmed.numChoices === numChoices) return;
-  fetch("/api/majsoul_load_turn", {
+  const pending = msPrewarmed = {jobId, idx:nextIdx, numChoices};
+  pending.promise = fetch("/api/majsoul_load_turn", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -775,12 +790,7 @@ function prewarmNextMajsoulMistake(jobId, nextIdx, numChoices) {
     }),
   })
     .then(r => (r.ok ? r.json() : null))
-    .then(data => {
-      if (data && token === puzzleRequest && msJob && msJob.job_id === jobId) {
-        msPrewarmed = { jobId, idx: nextIdx, numChoices, data };
-      }
-    })
-    .catch(() => {});
+    .catch(() => null);
 }
 
 function renderMajsoulQueueBar() {
@@ -863,9 +873,12 @@ async function loadMajsoulMistakeItem(idx) {
       msPrewarmed.idx === idx &&
       msPrewarmed.numChoices === pzNumChoices
     ) {
-      pzData = checkedSatori(msPrewarmed.data);
+      const data = await msPrewarmed.promise;
+      if (token !== puzzleRequest || pzData !== before) return;
       msPrewarmed = null;
-    } else {
+      if (data) pzData = checkedSatori(data);
+    }
+    if (pzData === before) {
       const res = await fetch("/api/majsoul_load_turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1069,10 +1082,9 @@ initHandHoverHighlight("pzHumanHand", "pzTableWrap");
     const params = new URLSearchParams(window.location.search);
     initPuzzleRoom(params.get("level"), params.get("stage"), params.get("num_choices"));
     if (params.has("review")) {
-      fetchState();
       return openPaipuReview(params.get("review"), params.get("seat"));
     }
-    switchTab("puzzle");
-    fetchState();
+    await switchTab("puzzle");
+    if (!libraryOpen && !gState && !busy) ensurePlayState();
   }
 })();

@@ -25,6 +25,7 @@ from backend.engine.board_utils import (
 from backend.teaching.round_lesson import record_choice, round_lesson
 from backend.ai.satori_identity import MODEL_TAG
 from backend.ai.satori_scoring import build_table_danger, decision_eligible, weighted_loss
+from backend.engine.session_snapshot import DecisionSnapshot
 from backend.engine.seat_history import public_history
 from backend.teaching.live_coach import live_feedback
 from backend.analysis.intent_analyzer import compute_discard_ukeire, count_visible_tiles
@@ -89,6 +90,7 @@ class GameSession:
         seed: Optional[int] = None,
         human_seat: Optional[int] = None,
         init_state: Optional[dict] = None,
+        *, defer_sync: bool = False,
     ):
         self.lock = threading.Lock()
         self.model = SatoriModel.get()
@@ -106,13 +108,13 @@ class GameSession:
         self._round_eval = self._make_empty_round_eval()
         self._human_match_eval = {"decisions": 0, "top1_hits": 0, "bad_moves": 0, "q_loss_sum": 0.0, "weight_sum": 0.0, "recent": []}
         self._match_eval = [{"play": [], "luck": []} for _ in range(4)]
-        self._undo_stack: List[dict] = []
+        self._undo_stack: List[DecisionSnapshot] = []
         self._match_uid: str = f"dojo_{self.seed}_{uuid.uuid4().hex[:6]}"
         self._full_review_cache: Optional[dict] = None
         self._state_version = 0
-        self._init_env_unlocked(fast_only=False)
+        self._init_env_unlocked(defer_sync=defer_sync)
 
-    def _init_env_unlocked(self, fast_only: bool = False):
+    def _init_env_unlocked(self, *, defer_sync=False):
         self._state_version += 1
         self._ui_cache = None
         self.replay_steps: List[Dict[str, int]] = []
@@ -124,7 +126,7 @@ class GameSession:
         self._synced_step = [-1, -1, -1, -1]
         for state in getattr(self, "states", ()):
             state.close()
-        self.states = [PlayerState(i, self.model) for i in range(4)]
+        self.states = [PlayerState(i, self.model, live=True) for i in range(4)]
         self._bot_reach = {}
         self.mjai_cursor = 0
         self.kyoku_start_idx = 0
@@ -133,7 +135,8 @@ class GameSession:
         self.pending_round_summary: Optional[dict] = None
         self._pending_feedback_history = None
         self._full_review_cache = None
-        self._sync_all_present(fast_only=fast_only)
+        if not defer_sync:
+            self._sync_all_present()
         self._process_new_log_events()
 
     def _ui_order(self) -> List[int]:
@@ -216,6 +219,7 @@ class GameSession:
         ev = self._round_eval
         if kyoku_slice and callable(getattr(self.model, "review_hanchan", None)):
             bots = tuple(s for s in range(4) if s != self.human_seat)
+            # Grading uses calibrated relative_pt, which requires Outcome temperature.
             for seat, totals in review_round_totals(kyoku_slice, bots, self.model).items():
                 for key, value in totals.items():
                     ev[key][seat] = value
@@ -259,11 +263,10 @@ class GameSession:
             "lesson": lesson,
         }
 
-    def _step_env(self, actions: dict):
-        step_rec = {}
-        for p, act in actions.items():
-            if p in self.obs_map:
-                step_rec[str(p)] = find_legal_idx(self.obs_map[p], act)
+    def _step_env(self, actions: dict, *, replay_record=None):
+        step_rec = ({str(p): find_legal_idx(self.obs_map[p], act)
+                     for p, act in actions.items() if p in self.obs_map}
+                    if replay_record is None else {str(p): i for p, i in replay_record.items()})
         self.replay_steps.append(step_rec)
         self.obs_map = self.env.step(actions)
         self._step_id += 1
@@ -272,8 +275,13 @@ class GameSession:
         self._full_review_cache = None
         self._ui_cache = None
 
-    def _replay_steps_unlocked(self, steps: List[Dict[str, int]], *, undo: bool = False):
+    def _replay_steps_unlocked(self, steps: List[Dict[str, int]]):
         total = len(steps)
+        if not total:
+            self._sync_all_present()
+            return
+        queued = {}
+        round_start = self._step_id
         for idx_s, sr in enumerate(steps):
             if self.env.done():
                 break
@@ -286,12 +294,21 @@ class GameSession:
                 if act_idx < 0 or act_idx >= len(la):
                     raise InvalidGameAction(f"回放步骤 {idx_s} 动作序号越界")
                 actions[p] = la[act_idx]
-            if not undo and idx_s == total - 1:
+            for p, obs in self.obs_map.items():
+                if self._synced_step[p] != self._step_id:
+                    rules = self.states[p].queue_replay(obs.new_events(), self._step_id, self.env)
+                    queued[p] = self._step_id, rules
+            if idx_s == total - 1:
+                self._process_new_log_events(skip_ratings=True)
                 # A saved live game may stop between reach and its declaration tile.
                 # Restore the original joint menu while the pre-reach view still exists.
                 for p, act in actions.items():
                     if act.action_type != riichienv.ActionType.RIICHI:
                         continue
+                    if p in queued:
+                        step, rules = queued[p]
+                        self.states[p].finish_replay(rules, current=True, outcome=p == self.human_seat)
+                        self._synced_step[p] = step
                     if p == self.human_seat:
                         self._review_human_choice(self.obs_map[p].legal_actions(), act)
                     else:
@@ -300,11 +317,31 @@ class GameSession:
                         # using the highest ranked legal joint declaration.
                         self._bot_reach[p] = next(a["native_mjai"] for a in result["actions"]
                                                   if a["mjai_type"] == "reach")
-            self._step_env(actions)
-            self._sync_all_present(fast_only=(idx_s < total - 1))
-            historical = undo or idx_s < total - 1
-            if self._process_new_log_events(skip_ratings=historical) and historical:
-                self._advance_round_unlocked()
+            key = (self.env.round_wind, self.env.kyoku_idx, self.env.honba)
+            self._step_env(actions, replay_record=sr)
+            changed = key != (self.env.round_wind, self.env.kyoku_idx, self.env.honba)
+            if idx_s == total - 1 or self.env.done():
+                if changed:
+                    round_start = self._step_id
+                for p, obs in self.obs_map.items():
+                    rules = self.states[p].queue_replay(obs.new_events(), self._step_id, self.env)
+                    queued[p] = self._step_id, rules
+                for p, (step, rules) in queued.items():
+                    if self._synced_step[p] == step:
+                        continue
+                    coach = (p == self.human_seat and p in self.obs_map
+                             and self._round_eval["reach_choice"] is None
+                             and len(self.obs_map[p].legal_actions()) > 1)
+                    self.states[p].finish_replay(rules, current=step >= round_start, outcome=coach)
+                    self._synced_step[p] = step
+                self._process_new_log_events()
+                break
+            # Reading mjai_log materializes the entire match. Consume it once
+            # per completed hand and at the final decision boundary.
+            if self.env.needs_initialize_next_round or changed:
+                if self._process_new_log_events(historical=True):
+                    self._advance_round_unlocked()
+                    round_start = self._step_id
 
     def replay_from_steps(self, steps: List[Dict[str, int]]):
         """Deterministically fast-forward this session to an exported exact turn."""
@@ -312,52 +349,28 @@ class GameSession:
             self._replay_steps_unlocked(steps)
             return self._get_ui_state_unlocked()
 
-    def _push_undo_snapshot(self):
-        ev = self._round_eval
-        self._undo_stack.append({
-            "step_count": len(self.replay_steps),
-            "human_stats": dict(self.human_stats),
-            "round_flags": dict(self._round_flags),
-            "round_eval": {
-                "decisions": list(ev["decisions"]),
-                "top1_hits": list(ev["top1_hits"]),
-                "q_loss_sum": list(ev["q_loss_sum"]),
-                "weight_sum": list(ev["weight_sum"]),
-                "human_worst": dict(ev["human_worst"]) if ev["human_worst"] else None,
-                "moments": list(ev["moments"]),
-                "feedback": ev["feedback"],
-                "feedback_history": ev["feedback_history"],
-                "last_valid": ev["last_valid"],
-                "reach_choice": ev["reach_choice"],
-            },
-            "human_match_eval": {
-                **self._human_match_eval,
-                "recent": list(self._human_match_eval["recent"]),
-            },
-            "match_eval": [{"play": list(m["play"]), "luck": list(m["luck"])} for m in self._match_eval],
-        })
-
-    def undo_last_human_action(self):
-        """Rewind the current round back to the previous human decision point and roll back its eval."""
+    def close(self):
         with self.lock:
-            if not self._undo_stack:
-                raise InvalidGameAction("本局暂无可撤销的操作")
-            snap = self._undo_stack.pop()
-            target_steps = list(self.replay_steps[: snap["step_count"]])
+            self._undo_stack.clear()
+            for state in self.states:
+                state.close()
 
-            self._init_env_unlocked(fast_only=bool(target_steps))
-            if target_steps:
-                self._replay_steps_unlocked(target_steps, undo=True)
-            self._sync_all_present(fast_only=False)
+    def _push_undo_snapshot(self):
+        # Bound host ring storage to about 1.1 GiB for four BF16 seats.
+        limit = 20
+        if len(self._undo_stack) >= limit:
+            self._undo_stack[-limit].evict()
+        self._undo_stack.append(DecisionSnapshot.capture(self))
 
-            self.pending_round_summary = None
-            self._pending_feedback_history = None
-            self.human_stats = snap["human_stats"]
-            self._round_flags = snap["round_flags"]
-            self._round_eval = snap["round_eval"]
-            self._human_match_eval = snap["human_match_eval"]
-            self._match_eval = snap["match_eval"]
-            return self._get_ui_state_unlocked()
+    def undo_last_human_action(self, target_step: Optional[int] = None):
+        with self.lock:
+            for i in reversed(range(len(self._undo_stack))):
+                snap = self._undo_stack[i]
+                if target_step is None or snap.step_count == target_step:
+                    snap.restore(self)
+                    del self._undo_stack[i:]
+                    return self._get_ui_state_unlocked()
+            raise InvalidGameAction("本局暂无可撤销的操作")
 
     def _sync_player(self, p: int, obs, fast_only: bool = False):
         if self._synced_step[p] == self._step_id:
@@ -374,9 +387,18 @@ class GameSession:
         for p, obs in self.obs_map.items():
             self._sync_player(p, obs, fast_only=fast_only)
 
-    def _process_new_log_events(self, *, skip_ratings: bool = False) -> bool:
+    def _prepare_live_turn(self):
+        for p, obs in self.obs_map.items():
+            if p == self.human_seat:
+                self._sync_player(p, obs)
+            else:
+                # Explicit evaluations may consume these before the bot tick.
+                self.states[p].queue_events(obs.new_events(), sequence=self._step_id)
+
+    def _process_new_log_events(self, *, skip_ratings: bool = False, historical=False, log=None) -> bool:
         """Process new events from env.mjai_log. Returns True if a round just ended."""
-        log = self.env.mjai_log
+        if log is None:
+            log = self.env.mjai_log
         if self.mjai_cursor >= len(log):
             return False
 
@@ -415,6 +437,23 @@ class GameSession:
             if self._round_flags["call"]:
                 self.human_stats["calls"] += 1
 
+            for he in hora_evs:
+                if he["actor"] == self.human_seat:
+                    self.human_stats["wins"] += 1
+                    if he["actor"] == he["target"]:
+                        self.human_stats["tsumos"] += 1
+            if any(he["target"] == self.human_seat and he["actor"] != self.human_seat for he in hora_evs):
+                self.human_stats["deal_ins"] += 1
+
+            # Preserve the exact settlement boundary even when replay skips the modal.
+            self._pending_round_end_idx = end_idx_in_log
+            self._pending_next_kyoku_idx = next(
+                (i for i in range(end_idx_in_log + 1, len(log)) if log[i]["type"] == "start_kyoku"), None)
+            if historical:
+                self._round_eval = self._make_empty_round_eval()
+                self.mjai_cursor = len(log)
+                return True
+
             # Reconstruct the exact board snapshot right before round end
             kyoku_slice = log[self.kyoku_start_idx : end_idx_in_log + 1]
             snap = reconstruct_kyoku_state(kyoku_slice)
@@ -423,7 +462,6 @@ class GameSession:
             total_deltas = [0, 0, 0, 0]
             ura_markers = []
             if hora_evs:
-                human_dealt_in = False
                 for he in hora_evs:
                     actor = he["actor"]
                     target = he["target"]
@@ -433,12 +471,6 @@ class GameSession:
                     if he.get("ura_markers"):
                         ura_markers = list(he["ura_markers"])
                     is_tsumo = (actor == target)
-                    if actor == self.human_seat:
-                        self.human_stats["wins"] += 1
-                        if is_tsumo:
-                            self.human_stats["tsumos"] += 1
-                    elif target == self.human_seat and not is_tsumo:
-                        human_dealt_in = True
                     win_hand = list(snap["hands"][actor])
                     win_tile = snap["last_tile"]
                     if is_tsumo and win_tile and win_tile in win_hand:
@@ -457,8 +489,6 @@ class GameSession:
                         "win_tile": win_tile,
                         "melds": snap["melds"][actor],
                     })
-                if human_dealt_in:
-                    self.human_stats["deal_ins"] += 1
             elif ryu_ev:
                 total_deltas = list(ryu_ev.get("deltas", [0, 0, 0, 0]))
 
@@ -507,15 +537,6 @@ class GameSession:
                 if note is lesson:
                     ratings["lesson"] = final
 
-            # Hold kyoku_start_idx on the finished round while settlement modal is open
-            self._pending_round_end_idx = end_idx_in_log
-            self._pending_next_kyoku_idx = None
-            for offset, ev in enumerate(new_evs):
-                abs_idx = self.mjai_cursor + offset
-                if abs_idx > end_idx_in_log and ev.get("type") == "start_kyoku":
-                    self._pending_next_kyoku_idx = abs_idx
-                    break
-
         self.mjai_cursor = len(log)
         return round_ended
 
@@ -531,9 +552,10 @@ class GameSession:
     def _needs_bot_step(self) -> bool:
         if self.env.done() or self.pending_round_summary is not None:
             return False
-        self._sync_all_present()
-        if self.human_seat not in self.obs_map:
+        h = self.human_seat
+        if h not in self.obs_map:
             return True
+        self._sync_player(h, self.obs_map[h])
         return self._is_human_auto_riichi_tsumogiri()
 
     def _fast_discard(self, p, legal):
@@ -561,6 +583,7 @@ class GameSession:
         return random.choice([a for a in legal if ranks[tile136_to_mjai(a.tile)] == best])
 
     def _bot_action(self, p, obs):
+        self._sync_player(p, obs)
         legal = obs.legal_actions()
         if p in self._bot_reach or len(legal) == 1:
             return play_action(obs, None, self._bot_reach, p, legal=legal)
@@ -586,7 +609,7 @@ class GameSession:
         safety = 0
         while self._needs_bot_step() and safety < 16:
             safety += 1
-            log_before = len(self.env.mjai_log)
+            log_before = self.mjai_cursor
             actions = {}
             if h in self.obs_map and self._is_human_auto_riichi_tsumogiri():
                 actions[h] = self.obs_map[h].legal_actions()[0]
@@ -595,9 +618,10 @@ class GameSession:
                     continue
                 actions[p] = self._bot_action(p, obs)
             self._step_env(actions)
-            self._sync_all_present()
-            new_evs = self.env.mjai_log[log_before:]
-            ended = self._process_new_log_events()
+            self._prepare_live_turn()
+            log = self.env.mjai_log
+            new_evs = log[log_before:]
+            ended = self._process_new_log_events(log=log)
             if ended:
                 break
             if any(ev.get("type") in visible_types for ev in new_evs):
@@ -685,8 +709,8 @@ class GameSession:
             if h not in self.obs_map:
                 return self._get_ui_state_unlocked()
 
-            self._sync_all_present()
             obs_h = self.obs_map[h]
+            self._sync_player(h, obs_h)
             legal_h = obs_h.legal_actions()
             if action_idx < 0 or action_idx >= len(legal_h):
                 raise InvalidGameAction("非法动作序号")
@@ -708,7 +732,7 @@ class GameSession:
                 actions[p] = self._bot_action(p, obs)
 
             self._step_env(actions)
-            self._sync_all_present()
+            self._prepare_live_turn()
             self._process_new_log_events()
             return self._get_ui_state_unlocked()
 
@@ -773,6 +797,7 @@ class GameSession:
         _, kyoku_evs, snap, ron_tiles = self._ui_cache
         rot = rotate_kyoku_state(snap, h)
 
+        waiting_bots = self._needs_bot_step()
         human_hand = rot["human_hand"]
         legal_ui = []
         if not self.env.done() and self.pending_round_summary is None and h in self.obs_map:
@@ -822,7 +847,6 @@ class GameSession:
                 w34 = TILE_NAMES_37.index(mjai_to_deaka(w))
                 wait_counts.append({"pai": w, "rem": max(0, 4 - vis_counts[w34])})
 
-        waiting_bots = self._needs_bot_step()
         if legal_ui and not waiting_bots:
             decision = self._human_decision(forced=len(legal_ui) == 1)
             danger = build_table_danger(decision, rot["riichi_declared"], human_hand)

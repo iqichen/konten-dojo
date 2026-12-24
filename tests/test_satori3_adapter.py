@@ -180,6 +180,39 @@ class _Session:
 
 
 class StateTests(unittest.TestCase):
+    def test_idle_live_sessions_are_exclusive_reset_and_bounded(self):
+        def open_session(seat, bot):
+            session = _Session()
+            session.bot, session.seat = bot, seat
+            session.runner = Mock()
+            session.close = Mock()
+            return session
+
+        engine = NS(device="cuda", bot="C", open_session=Mock(side_effect=open_session))
+        with patch("backend.ai.satori_engine.load_bundle", return_value=engine), \
+                patch("backend.ai.satori_engine.live_runner", side_effect=lambda runner: runner), \
+                SatoriModel() as model:
+            active = [PlayerState(p, model, live=True) for p in range(4)]
+            sessions = [s._session for s in active]
+            with PlayerState(0, model) as probe:
+                other = probe._session
+                self.assertIsNot(other, sessions[0])
+                other.events.append({"type": "end_game"})
+                other.hand = 2
+            with PlayerState(0, model) as next_probe:
+                self.assertIs(next_probe._session, other)
+                self.assertEqual((other.events, other.hand), ([], -1))
+                other.runner.resume.assert_called_once()
+            for state in active:
+                state.close()
+            sessions[0].close.assert_called_once()
+            for p in range(4):
+                with PlayerState(p, model) as state:
+                    self.assertIs(state._session, sessions[p] if p else other)
+            self.assertEqual(engine.open_session.call_count, 5)
+        for session in sessions + [other]:
+            session.close.assert_called_once()
+
     def test_private_incremental_cache_and_fork(self):
         events = _sample()
         changed = deepcopy(events)

@@ -584,12 +584,17 @@ class RolloutScheduler(AbstractContextManager):
             pending.append(torch.stack([out["logits"][i, j] for i, j, *_ in observations]))
             targets_out.extend(observations)
 
-        with self._lock, _budget(True), torch.inference_mode():
-            # Seat-major ordering groups similar lengths without changing world IDs.
-            jobs = [(w, seat, sites) for seat, sites in by_actor.items() for w in range(len(histories))]
-            for batch in _sequence_batches(self._pool.map(project_sites, jobs)):
-                for world, _, targets in batch:
-                    losses[world] += 4. * sum(not matches for _, _, matches in targets)
+        # Project independent CPU prefixes outside the shared inference lock.
+        # Keep seat-major ordering and the same padded batch boundaries.
+        jobs = [(w, seat, sites) for seat, sites in by_actor.items() for w in range(len(histories))]
+        with self._lock:
+            self._check()
+            projected = self._pool.map(project_sites, jobs)
+        for batch in _sequence_batches(projected):
+            for world, _, targets in batch:
+                losses[world] += 4. * sum(not matches for _, _, matches in targets)
+            with self._lock, _budget(True), torch.inference_mode():
+                self._check()
                 work = [batch]
                 while work:
                     if self.cancel_check and self.cancel_check():
@@ -605,10 +610,12 @@ class RolloutScheduler(AbstractContextManager):
                     torch.cuda.empty_cache()
                     mid = len(part) // 2
                     work.extend((part[mid:], part[:mid]))
-            if pending:
+        if pending:
+            with self._lock, _budget(True), torch.inference_mode():
+                self._check()
                 logits = torch.cat(pending).float().cpu().numpy()
-                for z, (_, _, world, legal, matches) in zip(logits, targets_out, strict=True):
-                    losses[world] += min(4., max(0., float(z[legal].max()) - float(z[matches].max())))
+            for z, (_, _, world, legal, matches) in zip(logits, targets_out, strict=True):
+                losses[world] += min(4., max(0., float(z[legal].max()) - float(z[matches].max())))
         return losses
 
     def advance_menus(self, rows, requested=None):

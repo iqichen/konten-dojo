@@ -302,14 +302,15 @@ test("only new opponent calls and declarations in a forward step add one pause",
   ui.clearTimeout = () => {};
   ui.render = () => {};
   ui.showOpponentCue = action => cues.push(copy(action));
+  ui.document.querySelector = () => null;
   ui.document.querySelectorAll = () => [];
-  run("botSpeedMs = 400");
+  run("activeTab='play'; botSpeedMs = 400");
   async function advance(before, now, expected) {
     ui.frame = now;
     run("gState = frame");
     await ui.afterStateUpdate(before);
     assert.deepEqual(cues.splice(0), expected);
-    assert.deepEqual(delays.splice(0), [expected.length ? 900 : 400]);
+    assert.deepEqual(delays.splice(0), [expected.some(a => a.seat !== 0) ? 900 : 400]);
   }
   for (const kind of ["chi","pon","ankan","daiminkan"]) {
     const next = copy(base);
@@ -331,7 +332,10 @@ test("only new opponent calls and declarations in a forward step add one pause",
   const self = copy(base);
   self.riichi_declared[0] = true;
   self.melds[0].push({type:"ankan"});
-  await advance(base,self,[]);
+  await advance(base,self,[{seat:0,kind:"riichi"},{seat:0,kind:"ankan",index:0}]);
+  run("activeTab='puzzle'");
+  await ui.afterStateUpdate(base);
+  assert.deepEqual(delays, []);
 });
 
 test("table redraws only changed rivers, melds and hands, including reveal transitions", () => {
@@ -414,13 +418,13 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.0.0 and userscript 5.0 share the Satori model", () => {
+test("dojo 5.0.1 and userscript 5.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.0.0 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.0\.0<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.0.1 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.0\.1<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
     assert.match(plugin, /@description.*魂天道场 5\.0\.0，/);
@@ -429,10 +433,10 @@ test("dojo 5.0.0 and userscript 5.0 share the Satori model", () => {
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.0.0"));
+  assert.ok(assets.includes("js/table.js?v=5.0.1"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.0.0", file);
+    assert.equal(query, "v=5.0.1", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -1643,6 +1647,30 @@ for (const [choice, other] of [["A", 560], ["D", 560], ["tie", 560], ["free", 0]
   });
 }
 
+test("stopping a rollout clears the next poll and cancels only its own job", async () => {
+  const {ui,run} = session();
+  const cancelled = [], timers = new Set();
+  ui.AbortController = AbortController;
+  ui.setTimeout = fn => { timers.add(fn); return fn; };
+  ui.clearTimeout = fn => timers.delete(fn);
+  await ui.applyImportedJson(copy(example), "puzzle");
+  const initial = timers.size;
+  let signal;
+  ui.fetch = async (path, opts) => {
+    if (path.endsWith("cancel_analysis")) cancelled.push(JSON.parse(opts.body).job_id);
+    if (path.endsWith("/job")) signal = opts.signal;
+    return ok({job_id:"job", status:"computing", completed:1});
+  };
+  run("pzData.puzzle_id='paired-eight'; launchRollout(pzData,560)");
+  await flush();
+  assert.equal(timers.size, initial + 1);
+  ui.stopRollout();
+  await flush();
+  assert.equal(signal.aborted, true);
+  assert.equal(timers.size, initial);
+  assert.deepEqual(cancelled, ["job"]);
+});
+
 test("late starts and polls cannot cancel or overwrite a new import",async () => {
   const {ui,run} = session();
   const lateStart = Promise.withResolvers(), latePoll = Promise.withResolvers();
@@ -2085,9 +2113,10 @@ test("settlement uses the selected lesson and undoes through its original decisi
   assert.equal(cards.at(-1),lesson);
   assert.match(node("modalContent").innerHTML,/本局一课[^]*实打[^]*-0\.085 pt[^]*建议[^]*保留安全牌[^]*重做这一手[^]*继续下一局/);
   assert.doesNotMatch(node("modalContent").innerHTML,/末次决策/);
-  const replies = [state(6),state(2)];
-  ui.fetch = async url => {
+  const replies = [state(2)];
+  ui.fetch = async (url, options) => {
     assert.equal(url,"/api/undo");
+    assert.equal(JSON.parse(options.body).target_step, 2);
     return {ok:true,json:async()=>replies.shift()};
   };
   await ui.redoRoundLesson();

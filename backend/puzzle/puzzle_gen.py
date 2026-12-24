@@ -4,6 +4,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -119,6 +120,7 @@ class PuzzleBank:
         self._worker_cv = threading.Condition()
         self._worker_started = False
         self._pause_bg = 0
+        self._foreground_epoch = 0
         self._jobs: dict[str, Job] = {}
         self._prefetch_clients = None  # Until the first explicit toggle, retain startup prefetch.
         self._prefetch_after = 0.
@@ -168,8 +170,8 @@ class PuzzleBank:
         other = self._select(options, other_idx, other_id)
         self.start_worker()
         job_id = uuid.uuid4().hex
+        job = Job(PublicRun(events, seat, n, self.model), options[0], other)
         with self._worker_cv:
-            job = Job(PublicRun(events, seat, n, self.model), options[0], other)
             if len(self._jobs) >= self.ANALYSIS_CACHE_LIMIT:
                 old = next((k for k, v in self._jobs.items()
                             if v.status != "computing"), None)
@@ -207,20 +209,20 @@ class PuzzleBank:
                             model_tag=self.model.tag)
             return dict(job.result, job_id=job_id, status=job.status, model_tag=self.model.tag)
 
+    @contextmanager
     def pause_background(self):
-        """Context manager to immediately yield background prefetch CPU/GPU to high-priority review requests."""
-        bank = self
-        class _PauseCtx:
-            def __enter__(self):
-                with bank._worker_cv:
-                    bank._pause_bg += 1
-                    bank._worker_cv.notify_all()
-            def __exit__(self, exc_type, exc, tb):
-                with bank._worker_cv:
-                    bank._prefetch_after = time.monotonic() + .15
-                    bank._pause_bg = max(0, bank._pause_bg - 1)
-                    bank._worker_cv.notify_all()
-        return _PauseCtx()
+        """Signal even a request that finishes between two prefetch ticks."""
+        with self._worker_cv:
+            self._pause_bg += 1
+            self._foreground_epoch += 1
+            self._worker_cv.notify_all()
+        try:
+            yield
+        finally:
+            with self._worker_cv:
+                self._prefetch_after = time.monotonic() + .15
+                self._pause_bg -= 1
+                self._worker_cv.notify_all()
 
     def _pending(self):
         return next((j for j in self._jobs.values() if j.status == "computing"), None)
@@ -239,10 +241,11 @@ class PuzzleBank:
                     or self._pause_bg or self._worker_started or self._ready.get(self.DEFAULT_KEY)):
                 return
             self._prefetch_active = True
+            epoch = self._foreground_epoch
 
         def cancelled():
             with self._worker_cv:
-                return bool(self._pause_bg or self._pending() or self._prefetch_target
+                return bool(epoch != self._foreground_epoch or self._pause_bg or self._pending() or self._prefetch_target
                             or self._prefetch_clients is not None)
 
         try:
@@ -331,6 +334,7 @@ class PuzzleBank:
                                 break
                     self._worker_cv.wait(delay)
                 self._prefetch_active = job is None
+                epoch = self._foreground_epoch
             if job:
                 try:
                     result = job.run.compute(job.first, job.other, job.stop.is_set)
@@ -352,7 +356,8 @@ class PuzzleBank:
 
             def cancelled():
                 with self._worker_cv:
-                    return bool(not self._prefetch_enabled or self._pause_bg or self._pending()
+                    return bool(epoch != self._foreground_epoch or not self._prefetch_enabled
+                                or self._pause_bg or self._pending()
                                 or target != self._prefetch_target)
 
             built = None
@@ -638,6 +643,7 @@ class PuzzleBank:
                     if topic in ("riichi", "call", "push_fold") and r["hits"] < 2:
                         earliest = max(min_turn, turns[0])
                     seat_turns = [counter.turn for counter in r["turn_counts"]]
+                    snapshot = None
                     for p in r["obs_map"]:
                         if cancel_check and cancel_check():
                             return shared + collected
@@ -687,9 +693,11 @@ class PuzzleBank:
                             # Favor close Actor menus early, then let Outcome decide.
                             if turn < r["target_turn"] + 2 and potential < .78:
                                 continue
-                        log = env.mjai_log
-                        kyoku_slice = list(log[find_last_kyoku_start(log):])
-                        board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), p)
+                        if snapshot is None:
+                            log = r.get("tick_log") or env.mjai_log
+                            kyoku_slice = log[find_last_kyoku_start(log):]
+                            snapshot = reconstruct_kyoku_state(kyoku_slice)
+                        board = rotate_kyoku_state(snapshot, p)
                         board["turn"] = turn
                         if screen == "all":
                             shanten = int(riichienv.calculate_shanten(hand_to_136(board["human_hand"])))
@@ -1231,7 +1239,7 @@ class PuzzleBank:
             board=board,
             all_cands=all_cands,
             num_choices=target_k,
-            env_snap=env.clone(),
+            env_snap=env,
             kyoku_events=kyoku_slice,
             pov_seat=pov,
             replay_info=replay_info,
@@ -1268,6 +1276,12 @@ class PuzzleBank:
 
 _bank: Optional[PuzzleBank] = None
 _bank_lock = threading.Lock()
+
+
+def pause_prefetch():
+    # Rule-only endpoints should not initialize Satori just to pause an idle bank.
+    bank = _bank
+    return bank.pause_background() if bank is not None else nullcontext()
 
 
 def get_puzzle_bank() -> PuzzleBank:

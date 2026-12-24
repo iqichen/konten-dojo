@@ -1,4 +1,5 @@
 import random
+from functools import lru_cache
 from math import sqrt
 from statistics import mean, stdev
 from collections import Counter
@@ -100,12 +101,18 @@ def count_visible_tiles(board: dict) -> List[int]:
 
 def _discard_shape(
     hand: List[int], discard: int, *, tenpai_only: bool = False,
-) -> Tuple[int, List[int]]:
+) -> Tuple[int, Tuple[int, ...]]:
     """Return structural shanten and improving tile kinds, even if all copies are visible."""
     remaining = hand.copy()
     remaining.remove(discard)
-    # Only the concealed tiles go to riichienv. It infers the fixed meld count
-    # from their length. Red fives share a kind with the other fives.
+    return _structural_shape(tuple(sorted(remaining)), tenpai_only)
+
+
+@lru_cache(maxsize=16384)
+def _structural_shape(remaining, tenpai_only):
+    # Only structural results are shared between previews, radar and lessons.
+    # Visibility, furiten and the actual red tile remain decision-local.
+    # RiichiEnv infers the fixed meld count from the concealed hand size.
     used_cnt = [0] * 34
     tiles_136 = []
     for t34 in remaining:
@@ -116,7 +123,7 @@ def _discard_shape(
 
     base_sh = int(riichienv.calculate_shanten(tiles_136))
     if tenpai_only and base_sh != 0:
-        return base_sh, []
+        return base_sh, ()
     improvements = []
     tiles_136.append(0)
     for t34, count in enumerate(used_cnt):
@@ -125,7 +132,7 @@ def _discard_shape(
         tiles_136[-1] = t34 * 4 + count
         if riichienv.calculate_shanten(tiles_136) < base_sh:
             improvements.append(t34)
-    return base_sh, improvements
+    return base_sh, tuple(improvements)
 
 
 def compute_discard_ukeire(
@@ -496,6 +503,7 @@ def analyze_puzzle_options(
     ranked_options: List[dict],
     *,
     public_worlds,
+    consume_worlds: bool = False,
     policy_seed: int,
     cancel_check: Optional[Callable[[], bool]] = None,
     on_progress: Optional[Callable[[int], None]] = None,
@@ -573,18 +581,23 @@ def analyze_puzzle_options(
 
             def _build_world_games(r: int):
                 world_id = world_offset + r
-                source, world_events = public_worlds[r]
-                det_env = source.clone()
+                source, _ = public_worlds[r]
+                # Streaming batches are owned exclusively by this invocation.
+                # Reusable public samples still need an independent last branch.
+                det_env = source if consume_worlds else source.clone()
                 world_log_len = len(det_env.mjai_log)
                 world_round_key = (int(det_env.round_wind), int(det_env.kyoku_idx), int(det_env.honba))
-                world_init_score = int(det_env.scores()[pov_seat])
-                ahead = sum(v > world_init_score for v in det_env.scores())
+                scores = det_env.scores()
+                world_init_score = int(scores[pov_seat])
+                ahead = sum(v > world_init_score for v in scores)
                 world_init_riichi = bool(det_env.riichi_declared[pov_seat])
                 world_init_calls = len(det_env.melds[pov_seat])
                 out_g = []
                 for opt_i, opt in enumerate(ranked_options):
                     g_env = det_env if opt_i == len(ranked_options) - 1 else det_env.clone()
-                    obs_map = {p: obs for p, obs in g_env.get_observations().items() if obs.legal_actions()}
+                    observations = g_env.get_observations()
+                    legal = {p: moves for p, obs in observations.items() if (moves := obs.legal_actions())}
+                    obs_map = {p: observations[p] for p in legal}
                     if pov_seat not in obs_map:
                         raise ValueError("重建局面缺少目标座位")
                     forced = forced_choice(opt, menus[len(out_g) * 4 + (r-start_r) * branches * 4 + pov_seat])
@@ -593,7 +606,7 @@ def analyze_puzzle_options(
                         "rngs": [random.Random(policy_seed + world_id * 7919 + p) for p in range(4)],
                         "opt_idx": option_key(opt),
                         "env": g_env,
-                        "obs_map": obs_map,
+                        "obs_map": obs_map, "legal": legal,
                         "cursor": world_log_len, "pending": {},
                         "init_log_len": world_log_len,
                         "init_round_key": world_round_key,

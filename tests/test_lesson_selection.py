@@ -339,6 +339,19 @@ class LessonSelection(unittest.TestCase):
             rollout.assert_called_once()
             self.assertEqual(rollout.call_args.kwargs["target_stage"], "all")
 
+    def test_short_foreground_request_still_interrupts_warmup(self):
+        def build(stage, count, cancelled, level, **kwargs):
+            self.assertFalse(cancelled())
+            with self.bank.pause_background():
+                pass
+            self.assertTrue(cancelled())
+
+        with patch.object(self.bank, "_build_one_puzzle", side_effect=build):
+            self.bank.warmup()
+            self.bank.warmup()
+        self.assertFalse(self.bank._prefetch_active)
+        self.assertEqual(self.bank._pause_bg, 0)
+
     def test_foreground_miss_pauses_prefetch_until_success_or_failure(self):
         def build(stage, choices, level):
             self.assertGreater(self.bank._pause_bg, 0)

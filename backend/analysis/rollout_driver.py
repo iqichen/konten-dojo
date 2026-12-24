@@ -49,6 +49,8 @@ def advance_tables(lane, games):
         if game["done"]:
             continue
         log = game["env"].mjai_log
+        if "turn_counts" in game:
+            game["tick_log"] = log
         events = log[game["cursor"]:]
         game["cursor"] = len(log)
         if events:

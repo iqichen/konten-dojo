@@ -14,6 +14,10 @@ class SessionRevision(BaseModel):
     rev: Optional[int] = None
 
 
+class UndoReq(SessionRevision):
+    target_step: Optional[int] = Field(default=None, ge=0)
+
+
 class ActionReq(SessionRevision):
     action_idx: int
     action_id: Optional[int] = Field(default=None, ge=0, le=681)

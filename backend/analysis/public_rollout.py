@@ -160,7 +160,7 @@ class PublicRun:
         target_n = self.n if expected_n is None else expected_n
         stats = analyze_puzzle_options(
             self.position.seat, self.position.board, missing,
-            public_worlds=self.worlds if worlds is None else worlds,
+            public_worlds=self.worlds if worlds is None else worlds, consume_worlds=worlds is not None,
             policy_seed=self.seed + 92821, on_progress=progress,
             world_offset=offset, seed_raw_stats=seed_stats, raw_stats_out=raw_out,
             cancel_check=cancelled, model=self.model, scheduler=scheduler)
