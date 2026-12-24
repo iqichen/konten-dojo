@@ -119,7 +119,7 @@ class PaipuMetaReq(BaseModel):
 
 
 class SavePaipuReq(PaipuMetaReq):
-    category: str = "puzzle"  # "puzzle" | "play" | "majsoul"
+    category: str = "puzzle"  # "puzzle" | "play" | "majsoul" | "mistake_set"
     payload: dict
     source: Optional[str] = None
     pov_seat: Optional[int] = None

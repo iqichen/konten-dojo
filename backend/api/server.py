@@ -414,12 +414,10 @@ def _review_and_archive_paipu(
     game = load_paipu_bytes(raw_bytes)
     if pov_override is not None:
         game["pov_seat"] = int(pov_override) % 4
-    pid = _cache_paipu_game(game)
     with get_puzzle_bank().pause_background():
         res = evaluate_all_seats(game, model=SatoriModel.get())
     if pov_override is not None:
         res["pov_seat"] = int(pov_override) % 4
-    res["paipu_id"] = pid
     entry = None
     try:
         entry = paipu_store.archive_majsoul(raw_bytes, res, source_uuid=source_uuid,
@@ -431,6 +429,12 @@ def _review_and_archive_paipu(
         entry = None
         res.update(archived_id=None, archive_ok=False, archive_error=str(arch_exc) or "归档失败")
         print(f"[牌谱归档] 自动归档跳过: {arch_exc}", flush=True)
+    # Keep the reviewed seats available even if archiving failed or the file is deleted.
+    game["review_seats"] = paipu_store.review_seats(entry or res)
+    if entry:
+        game["archived_id"] = entry["id"]
+        game["ms_uuid"] = entry.get("ms_uuid")
+    res["paipu_id"] = _cache_paipu_game(game)
     return res, entry
 
 
@@ -507,7 +511,10 @@ def api_paipu_file(entry_id: str):
 
 @app.post("/api/paipu/tags/manage")
 def api_paipu_manage_tag(req: PaipuTagManageRequest):
-    return paipu_store.manage_tag(req.old_tag, req.new_tag)
+    try:
+        return paipu_store.manage_tag(req.old_tag, req.new_tag)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.patch("/api/paipu/{entry_id}/meta")
@@ -633,6 +640,9 @@ def api_paipu_open_majsoul(req: OpenSavedMajsoulReq):
     job = {
         "job_id": jid,
         "game": load_paipu_bytes(raw),
+        "archived_id": meta["id"],
+        "ms_uuid": meta.get("ms_uuid"),
+        "review_seats": paipu_store.review_seats(meta),
         "mode": req.mode if req.mode in ("puzzle", "mistakes", "play") else "mistakes",
         "pov_seat": int(s_rec["seat"]) % 4,
         "player_name": s_rec.get("name") or "",
@@ -680,10 +690,47 @@ def api_majsoul_import_job(req: MajsoulImportJobReq):
 
 @app.get("/api/majsoul_import_job/{job_id}")
 def api_get_majsoul_import_job(job_id: str):
+    return _public_import_job(_import_job(job_id))
+
+
+def _import_job(job_id):
     with _import_lock:
         job = _import_jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="导入任务不存在或已过期，请重新导入牌谱")
+    return job
+
+
+@app.post("/api/paipu/save_mistake_set/{job_id}")
+def api_save_mistake_set(job_id: str):
+    job = _import_job(job_id)
+    try:
+        entry = paipu_store.mark_complete_mistake_set(job)
+        deduplicated = entry is not None
+        if not deduplicated:
+            payload = _public_import_job(job)
+            del payload["job_id"]
+            payload.update(kind="mistake_set", mode="mistakes", rounds=job["game"]["rounds"])
+            entry = paipu_store.save_mistake_set(payload, job=job)
+        return {"ok": True, "entry": entry, "archived_id": entry["id"], "archive_ok": True,
+                "archive_error": None, "deduplicated": deduplicated}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/paipu/open_mistake_set/{entry_id}")
+def api_open_mistake_set(entry_id: str):
+    try:
+        meta, payload = paipu_store.load_entry_payload(entry_id)
+        if meta.get("category") != "mistake_set":
+            raise ValueError("该条目不是错题集")
+        job = paipu_store.mistake_job(payload)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    job["job_id"] = uuid.uuid4().hex[:12]
+    _store_import_job(job)
     return _public_import_job(job)
 
 
@@ -706,11 +753,8 @@ def _public_import_job(job):
 @app.post("/api/majsoul_load_turn")
 @_foreground
 def api_majsoul_load_turn(req: MajsoulLoadTurnReq):
-    with _import_lock:
-        job = _import_jobs.get(req.job_id)
-        game = job["game"] if job else None
-    if not job or not game:
-        raise HTTPException(status_code=404, detail="导入任务或牌谱缓存已过期，请从雀魂重新点开导入")
+    job = _import_job(req.job_id)
+    game = job["game"]
     items = job["items"]
     idx = int(req.item_index)
     if idx < 0 or idx >= len(items):

@@ -11,8 +11,8 @@ const review = {model_tag:"satori-3.0", seats:[seat,...[0,1,3].map((seat,i)=>({s
   paipu_id:"cached", archived_id:"存档 /+?"};
 const job = {url:"http://127.0.0.1:8765/?import_job=demo"};
 
-function browser({statuses=[],blocked=false,fetchOnly=false,reply=review,size,jobReply=job,
-  health={model_tag:"satori-3.0",userscript_version:"5.0"},healthStatuses=[]}={}) {
+function browser({download,statuses=[],blocked=false,fetchOnly=false,reply=review,size,jobReply=job,
+  health={model_tag:"satori-3.0",userscript_version:"5.1"},healthStatuses=[]}={}) {
   const probes = [];
   const storage = new Map([["kd_panel_size",JSON.stringify(size)]]);
   const listeners = {};
@@ -40,6 +40,7 @@ function browser({statuses=[],blocked=false,fetchOnly=false,reply=review,size,jo
     window,document,console:{error:noop,warn:noop,log:noop}, TextEncoder,btoa,clearTimeout:noop,setTimeout:noop,setInterval:noop,
     GM_registerMenuCommand:(name,cb)=>menu.set(name,cb),
     GM_xmlhttpRequest:fetchOnly ? undefined : ({url,data,method,timeout,onload,onerror})=>{
+      if (download && method === "GET" && !url.endsWith("/api/health")) return download({onload,onerror});
       const response = respond(url,data,method,timeout);
       if (response.status === 0) onerror(); else onload(response);
     }
@@ -63,7 +64,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test("mount probes health once before replay capture and announces updates and model mismatch",async()=>{
   for (const fetchOnly of [false,true]) {
-    const health = {userscript_version:"5.1",model_tag:"satori-2.0<old>"};
+    const health = {userscript_version:"5.2",model_tag:"satori-2.0<old>"};
     const api = browser({health,fetchOnly});
     api.ensureMounted();
     api.listeners.load();
@@ -72,11 +73,11 @@ test("mount probes health once before replay capture and announces updates and m
       data:undefined,timeout:fetchOnly ? undefined : 3000}]);
     assert.equal(api.requests.length,0);
     assert.equal(api.state.dojoOnline,true);
-    assert.equal(api.state.serverScriptVersion,"5.1");
+    assert.equal(api.state.serverScriptVersion,"5.2");
     assert.equal(api.state.serverModelTag,health.model_tag);
     assert.equal(api.nodes.section.hidden,false);
     assert.equal(api.nodes["#upd"].hidden,false);
-    assert.match(api.nodes["#upd"].innerHTML,/发现新版 v5\.1[^]*本地一键更新/);
+    assert.match(api.nodes["#upd"].innerHTML,/发现新版 v5\.2[^]*本地一键更新/);
     assert.match(api.nodes.main.innerHTML,/模型不匹配[^]*satori-2\.0&lt;old&gt;[^]*Satori 3\.0/);
   }
 });
@@ -274,11 +275,11 @@ test("stale actions are harmless and replay labels preserve zero points",()=>{
   assert.equal(label(null),"4位");
 });
 
-test("5.0 mounts a compact panel with Pages update URL, inline settings tray and local update banner",async()=>{
+test("5.1 mounts a compact panel with Pages update URL, inline settings tray and local update banner",async()=>{
   const api = browser();
-  assert.equal(api.VERSION,"5.0");
+  assert.equal(api.VERSION,"5.1");
   assert.match(script,/@name\s+魂天道场 · 雀魂复盘\s*$/m);
-  assert.match(script,/@version\s+5\.0\s*$/m);
+  assert.match(script,/@version\s+5\.1\s*$/m);
   assert.match(script,/@updateURL\s+https:\/\/iqichen\.github\.io\/konten-dojo\/konten-dojo\.user\.js\s*$/m);
   assert.match(script,/@downloadURL\s+https:\/\/iqichen\.github\.io\/konten-dojo\/konten-dojo\.user\.js\s*$/m);
   assert.equal(fs.readFileSync(require.resolve("../scripts/konten-dojo.user.js"),"utf8"),script);
@@ -532,7 +533,8 @@ test("queued WebSocket frames retain socket identity, consume once and expire",(
 });
 
 test("incomplete protobuf events never reach Satori and complete records retain the wire format",async()=>{
-  const api = browser();
+  const pending = [];
+  const api = browser({download:req=>pending.push(req)});
   const response = {toObject:()=>({head:{uuid:"game"},data:Uint8Array.of(9)})};
   let records = [];
   const types = ["RecordNewRound","RecordDiscardTile","RecordNoTile"];
@@ -551,18 +553,31 @@ test("incomplete protobuf events never reach Satori and complete records retain 
     assert.equal(api.state.replays.size,0);
   }
   records = types.map((_,i)=>Uint8Array.of(i));
+  const slow = {toObject:()=>({head:{uuid:"old"},dataUrl:"https://example.org/record"})};
+  const lateSuccess = api.handleSingleRecordResponse(slow,{});
+  const lateFailure = api.handleSingleRecordResponse(slow,{});
   await api.handleSingleRecordResponse(response,{});
   assert.equal(api.requests.length,1);
   const [url,payload] = api.requests[0];
   assert.equal(url,"/api/review_all_seats");
   const game = JSON.parse(Buffer.from(payload.content_b64,"base64"));
   assert.equal(game.uuid,"game");
-  assert.equal(game.exporterVersion,"5.0");
+  assert.equal(game.exporterVersion,"5.1");
   assert.deepEqual(game.actions.map(a=>a.type),types);
   assert.equal(game.actions[0].data.paishan,"wall");
   assert.equal(game.rounds[0].index,1);
   assert.equal(game.rounds[0].initialHands.length,4);
   assert.deepEqual(game.rounds[0].events,game.actions);
+  api.state.activeReviewSeat = 2;
+  api.state.excludedRounds.add(1);
+  pending[0].onload({status:200,response:Uint8Array.of(9).buffer});
+  pending[1].onerror(new Error("stale"));
+  await Promise.all([lateSuccess,lateFailure]);
+  assert.equal(api.state.activeReplayUuid,"game");
+  assert.equal(api.state.activeReviewSeat,2);
+  assert.deepEqual([...api.state.excludedRounds],[1]);
+  assert.equal(api.state.captureError,"");
+  assert.equal(api.requests.length,1);
 });
 
 test("both FIFO caches protect the active entry even with late review responses",async()=>{
@@ -606,4 +621,45 @@ test("published copies match and missing pt explicitly requests a rescore", asyn
   api.click({seat:"2"});
   assert.match(api.nodes.main.innerHTML,/请用 Satori 3.0 重评/);
   assert.doesNotMatch(api.nodes.main.innerHTML,/ΔQ|-0\.57/);
+});
+
+test("refresh keeps exclusions for surviving rounds and checkboxes remain above faded rows",async()=>{
+  const api = browser();
+  api.cacheReplay(rep);
+  await api.requestDojoAllSeats(rep);
+  api.state.activeReviewSeat = 2;
+  api.nodes.section.onchange({target:{dataset:{pick:"1"},checked:false}});
+  api.state.excludedRounds.add(99);
+  await api.requestDojoAllSeats(rep);
+  assert.deepEqual([...api.state.excludedRounds],[1]);
+  api.nodes.section.onchange({target:{dataset:{pick:"1"},checked:true}});
+  assert.equal(api.state.excludedRounds.size,0);
+  assert.match(script,/\.round input \{[^}]*z-index:\s*2/);
+  assert.match(script,/section \{[^}]*overflow:hidden/);
+  assert.match(script,/main \{[^}]*overflow:auto[^}]*margin-right:11px/);
+});
+
+test("drag and resize share one pointer and release on pointerup or blur",()=>{
+  const {host,nodes,handle,listeners} = browser();
+  host.getBoundingClientRect = ()=>({width:432,height:320,right:1100,top:80});
+  const captures = [];
+  const header = nodes.header;
+  for (const el of [header,handle]) {
+    el.setPointerCapture = id=>captures.push(id);
+    el.hasPointerCapture = ()=>true;
+  }
+  const a = {button:0,pointerId:1,clientX:10,clientY:10,target:{closest:()=>null},stopPropagation:noop};
+  const b = {...a,pointerId:2};
+  header.onpointerdown(a);
+  header.onpointerdown(b);
+  header.onpointerup(b);
+  handle.onpointerdown(b);
+  listeners.blur();
+  handle.onpointerdown(b);
+  handle.onpointerup(b);
+  handle.onpointerdown(a);
+  listeners.blur();
+  header.onpointerdown(b);
+  header.onpointercancel(b);
+  assert.deepEqual(captures,[1,2,1,2]);
 });

@@ -262,7 +262,7 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   let state = "error";
   ui.fetch = async (url, options) => {
     if (url === "/api/health") return {ok:true, json:async () => ({
-      version:"5.2.2", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
+      version:"5.2.3", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
     })};
     assert.equal(url, "/api/check_update");
     assert.equal(options.method, "POST");
@@ -277,12 +277,12 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   nodes.brandVer.onclick();
   assert.equal(nodes.updatePanel.hidden, false);
   assert.equal(nodes.updatePanel.style.left, "332px");
-  assert.equal(nodes.updateVersion.textContent, "v5.2.2 · Satori 3.0");
+  assert.equal(nodes.updateVersion.textContent, "v5.2.3 · Satori 3.0");
   await nodes.checkUpdate.onclick();
   assert.equal(nodes.brandVer.dataset.state, "error");
-  assert.equal(nodes.brandVer.textContent, "v5.2.2");
+  assert.equal(nodes.brandVer.textContent, "v5.2.3");
   await nodes.copyDiagnostics.onclick();
-  assert.equal(copied, "v5.2.2 · Satori 3.0\nerror\n检查结果\nGit timeout");
+  assert.equal(copied, "v5.2.3 · Satori 3.0\nerror\n检查结果\nGit timeout");
   assert.equal(toast, "诊断信息已复制");
   state = "up_to_date";
   await nodes.checkUpdate.onclick();
@@ -418,25 +418,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.2.2 and userscript 5.0 share the Satori model", () => {
+test("dojo 5.2.3 and userscript 5.1 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.2.2 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.2\.2<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.2.3 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.2\.3<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 5\.2\.2，/);
-    assert.match(plugin, /@version\s+5\.0\s*$/m);
-    assert.ok(plugin.includes("const VERSION = '5.0'"));
+    assert.match(plugin, /@description.*魂天道场 5\.2\.3，/);
+    assert.match(plugin, /@version\s+5\.1\s*$/m);
+    assert.ok(plugin.includes("const VERSION = '5.1'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.2.2"));
+  assert.ok(assets.includes("js/table.js?v=5.2.3"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.2.2", file);
+    assert.equal(query, "v=5.2.3", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -1436,6 +1436,65 @@ test("Paipu format only matches full reviews and puzzle clears incompatible filt
   assert.equal(nodes.plSortBtn["aria-pressed"],true);
 });
 
+test("mistake sets share the ledger and filters but never duplicate game averages", async () => {
+  const {ui,run,ids,list,nodes} = librarySession();
+  const avg = ui.paipuAverages(ui.rows);
+  const bads = [{label:"东1局",turn:3,actual:"1m",best:"2m",relative_pt:-.2},{label:"南2局",turn:6}];
+  const seats = [0,1,2,3].map(seat=>({seat,name:"玩家"+seat,rank:seat+1,score:32000-seat*5000,
+    bads:seat===0?bads:[],bad_count:seat===0?2:0}));
+  ui.rows.push({category:"mistake_set",source:"tenhou",id:"set",room:"特上·半庄",
+    mistake_count:2,rank:1,score:32000,tags:["复习"],pov_seat:0,seats,match_rate:91,overall_play:88,overall_luck:65},
+    {category:"mistake_set",id:"old",mistake_count:12},
+    {category:"mistake_set",id:"east",is_hanchan:false,rank:2,mistake_count:3});
+  assert.equal(ui.paipuAverages(ui.rows),avg);
+  ui.setPaipuCondition("rank","1");
+  ui.setPaipuCondition("format","hanchan");
+  ui.setPaipuCondition("source","mistake_set");
+  assert.equal(ids(),"set");
+  assert.equal(run("plConditions.format + plConditions.rank"),"hanchan1");
+  assert.match(nodes.plSortPop.innerHTML,/来源[^]*雀魂[^]*天凤[^]*全局[^]*何切[^]*错题集[^]*局制/);
+  assert.doesNotMatch(nodes.plSortPop.innerHTML,/ disabled/);
+  assert.match(list.innerHTML,/pl-badge [^>]+>错题集<[^]*pl-rank">1位[^]*pl-score">32,000[^]*openSavedMistakeSet\('set',0,'puzzle'\)">错题\(2\)[^]*详情▾/);
+  assert.match(list.innerHTML,/妙手[^]*91.0%[^]*操作[^]*88[^]*运气[^]*65[^]*特上·半庄[^]*#复习/);
+  assert.doesNotMatch(list.innerHTML,/均顺|重评|补算/);
+  ui.togglePaipuExpand("set");
+  assert.equal((list.innerHTML.match(/class="pl-seat-pill /g)||[]).length,4);
+  assert.match(list.innerHTML,/东1局 3巡[^]*-0.200 pt[^]*南2局 6巡[^]*openSavedMistakeSet\('set',1,'puzzle'\)[^]*openSavedMistakeSet\('set',1,'play'\)/);
+  assert.match(list.innerHTML,/exportPaipuLibrary\('set'\)[^]*deletePaipuLibrary\('set'\)/);
+  ui.setPaipuSeat("set",2);
+  assert.match(list.innerHTML,/错题\(2\)[^]*仅收录原视角/);
+  ui.setPaipuCondition("rank","");
+  ui.setPaipuCondition("format","east");
+  assert.equal(ids(),"east");
+  ui.setPaipuCondition("format","");
+  ui.fetch = async path => {
+    assert.equal(path,"/api/paipu/file/old");
+    return ok({payload:{kind:"mistake_set",pov_seat:2,player_name:"旧视角",items:bads}});
+  };
+  await ui.togglePaipuExpand("old");
+  assert.match(list.innerHTML,/旧视角[^]*openSavedMistakeSet\('old',1,'puzzle'\)/);
+  assert.match(list.innerHTML,/pl-rank">—<[^]*pl-score">—<[^]*错题\(12\)/);
+  assert.doesNotMatch(list.innerHTML,/NaN|undefined|重评|补算|均顺/);
+  ui.setPaipuCondition("source","tenhou");
+  assert.equal(ids(),"b");
+});
+
+test("saved mistake detail opens the requested queue position or play turn", async () => {
+  const {ui,run} = playScene();
+  const job = {job_id:"new",wall_mode:"random",items:[{}, {}, {}]};
+  ui.fetch = async () => ok(job);
+  ui.requestAnimationFrame = () => {};
+  run("renderPuzzleStats=_applyDockModeUi=()=>{}");
+  let index, play;
+  ui.loadMajsoulMistakeItem = i => {index=i;};
+  ui.loadMajsoulPlayTurn = (...args) => {play=args;};
+  await ui.openSavedMistakeSet("set",2,"puzzle");
+  assert.equal(index,2);
+  assert.equal(run("msJob.items.length"),3);
+  await ui.openSavedMistakeSet("set",1,"play");
+  assert.deepEqual(play,["new",1,"random"]);
+});
+
 test("Paipu sort, room search, rank, smart views, tags and menu counts", () => {
   const {ui,ids,run,nodes} = librarySession();
   assert.match(nodes.plViews.innerHTML,/#押引<small>2/);
@@ -1764,6 +1823,65 @@ test("settlement never offers a persistent link for an unarchived review", () =>
     assert.match(node("modalContent").innerHTML,/牌谱保存失败/);
     assert.doesNotMatch(node("modalContent").innerHTML,/已保存|openPlayReview/);
   }
+});
+
+test("saved mistake set starts at 1/N, prewarms and saves together or separately", async () => {
+  const {ui,node,run} = playScene();
+  ui.requestAnimationFrame = () => {};
+  run("renderPuzzleStats=syncPuzzleRoom=_applyDockModeUi=setPuzzlePrefetch=()=>{}");
+  const calls = [], saved = [], messages = [];
+  let refreshes = 0;
+  ui.refreshPaipuLibrary = async () => ++refreshes;
+  ui.showToast = m => messages.push(m);
+  ui.buildCurrentExportPayload = () => ({payload:{stage:"本题"}});
+  const job = {job_id:"fresh",source:"tenhou",wall_mode:"random",items:[{label:"东1局"},{label:"南3局"}]};
+  ui.fetch = async (path,opts) => {
+    assert.equal(opts.method,"POST");
+    const body = opts.body && JSON.parse(opts.body);
+    let data;
+    if (path === "/api/paipu/open_mistake_set/set") data = job;
+    else if (path === "/api/majsoul_load_turn") {
+      calls.push(body);
+      data = {model_tag:MODEL,majsoul_meta:body};
+    } else {
+      saved.push([path,body]);
+      data = {entry:{title:"本题",mistake_count:2}};
+    }
+    return {ok:true,json:async()=>data};
+  };
+  await ui.openSavedMistakeSet("set");
+  assert.equal(run("msJobIdx"),0);
+  assert.equal(node("pzSaveBtn").textContent,"保存错题集");
+  assert.match(node("msQueueBar").innerHTML,/天凤错题 1\/2[^]*saveCurrentToLibrary\(true\)[^]*存本题/);
+  assert.deepEqual(calls.map(c=>[c.job_id,c.item_index,c.wall_mode]),[["fresh",0,"random"],["fresh",1,"random"]]);
+  await ui.loadMajsoulMistakeItem(1);
+  assert.equal(calls.length,2);
+  assert.match(node("msQueueBar").innerHTML,/2\/2/);
+  await ui.saveCurrentToLibrary();
+  await ui.saveCurrentToLibrary(true);
+  assert.deepEqual(saved,[["/api/paipu/save_mistake_set/fresh",undefined],
+    ["/api/paipu/save",{category:"puzzle",payload:{stage:"本题"}}]]);
+  assert.ok(messages.includes("已保存错题集（2题）"));
+  assert.equal(refreshes,2);
+  const fetch = ui.fetch;
+  ui.fetch = async path => {
+    assert.equal(path,"/api/paipu/save_mistake_set/fresh");
+    return ok({deduplicated:true,entry:{category:"majsoul",starred:true,tags:["押引","复习","错题集"]}});
+  };
+  await ui.saveCurrentToLibrary();
+  assert.equal(messages.at(-1),"该局已在牌谱库，已收藏并标记 #错题集");
+  assert.equal(refreshes,3);
+  assert.match(ui.paipuChips({tags:["押引","复习","错题集"]}),/>#错题集<\/button>/);
+  ui.fetch = fetch;
+  ui.exitMajsoulQueue(true);
+  assert.equal(node("pzSaveBtn").textContent,"保存牌谱");
+  await ui.startMajsoulMistakeJob({...job,items:[job.items[0]]});
+  assert.equal(node("pzSaveBtn").textContent,"保存牌谱");
+  assert.doesNotMatch(node("msQueueBar").innerHTML,/存本题/);
+  await ui.applyImportedJson({kind:"mistake_set",items:job.items,starred:true,tags:["复习"]});
+  assert.equal(saved.at(-1)[1].category,"mistake_set");
+  assert.equal(saved.at(-1)[1].starred,true);
+  assert.deepEqual(saved.at(-1)[1].tags,["复习"]);
 });
 
 test("mistake queue commits only successful requests and follows puzzle history", async () => {

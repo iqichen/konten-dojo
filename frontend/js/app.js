@@ -532,7 +532,7 @@ async function importPaipuBundle(entries) {
   for (let i = entries.length - 1; i >= 0; i--) {
     try {
       const { category, payload, source, pov_seat, starred, tags } = entries[i];
-      if (!["puzzle", "play", "majsoul"].includes(category) || !payload ||
+      if (!["puzzle", "play", "majsoul", "mistake_set"].includes(category) || !payload ||
           typeof payload !== "object" || Array.isArray(payload)) throw new Error("无效的牌谱条目");
       const res = await fetch("/api/paipu/save", {
         method: "POST",
@@ -552,6 +552,10 @@ async function importPaipuBundle(entries) {
 }
 
 async function applyImportedJson(data, targetTab = null) {
+  if (data?.kind === "mistake_set") {
+    const {starred, tags, ...payload} = data;
+    return importPaipuBundle([{category:"mistake_set", payload, starred, tags}]);
+  }
   if (data?.format === "konten-dojo-paipu-bundle" && Array.isArray(data.entries)) {
     return importPaipuBundle(data.entries);
   }
@@ -796,7 +800,7 @@ function prewarmNextMajsoulMistake(jobId, nextIdx, numChoices) {
       job_id: jobId,
       item_index: nextIdx,
       target_mode: "puzzle",
-      wall_mode: "original",
+      wall_mode: msJob.wall_mode || "original",
       num_choices: numChoices,
     }),
   })
@@ -804,7 +808,16 @@ function prewarmNextMajsoulMistake(jobId, nextIdx, numChoices) {
     .catch(() => null);
 }
 
+function hasMistakeSet() {
+  return msJob?.items?.length > 1;
+}
+
 function renderMajsoulQueueBar() {
+  const save = document.getElementById("pzSaveBtn");
+  if (save) {
+    save.textContent = hasMistakeSet() ? "保存错题集" : "保存牌谱";
+    save.title = hasMistakeSet() ? "保存整套错题到本地牌谱" : "保存本题到本地牌谱";
+  }
   const bar = document.getElementById("msQueueBar");
   if (!bar) return;
   if (!msJob || !msJob.items || !msJob.items.length) {
@@ -814,13 +827,14 @@ function renderMajsoulQueueBar() {
   }
   const it = msJob.items[msJobIdx] || {};
   const total = msJob.items.length;
-  const tag = total > 1
-    ? `雀魂错题 ${msJobIdx + 1}/${total} · ${it.label || ""} 第${it.turn || "?"}巡`
-    : `雀魂复刻 · ${it.label || ""} 第${it.turn || "?"}巡`;
+  const source = msJob.source === "tenhou" ? "天凤" : msJob.source === "dojo" ? "全局" : "雀魂";
+  const mode = total > 1 ? `错题 ${msJobIdx + 1}/${total}` : "复刻";
+  const tag = evidenceText(`${source}${mode} · ${it.label || ""} 第${it.turn || "?"}巡`);
   bar.style.display = "flex";
   bar.innerHTML = `
     <span class="ms-queue-title" title="${tag}">${tag}</span>
     <span class="ms-queue-btns">
+      ${total > 1 ? `<button class="ms-q-btn" onclick="saveCurrentToLibrary(true)" ${pzLoading || msJobIdx < 0 ? "disabled" : ""}>存本题</button>` : ""}
       ${total > 1 ? `<button class="ms-q-btn" onclick="loadMajsoulMistakeItem(${msJobIdx - 1})" ${msJobIdx <= 0 || pzLoading ? "disabled" : ""}>◀</button>` : ""}
       ${total > 1 ? `<button class="ms-q-btn" onclick="loadMajsoulMistakeItem(${msJobIdx + 1})" ${msJobIdx >= total - 1 || pzLoading ? "disabled" : ""}>▶</button>` : ""}
       <button class="ms-q-btn" onclick="exitMajsoulQueue()">退出</button>
@@ -897,7 +911,7 @@ async function loadMajsoulMistakeItem(idx) {
           job_id: msJob.job_id,
           item_index: idx,
           target_mode: "puzzle",
-          wall_mode: "original",
+          wall_mode: msJob.wall_mode || "original",
           num_choices: pzNumChoices,
         }),
       });
@@ -948,7 +962,7 @@ function reloadMajsoulPlayTurn(wallMode) {
   loadMajsoulPlayTurn(msPlayContext.job_id, msPlayContext.item_index || 0, wallMode);
 }
 
-async function startMajsoulMistakeJob(job) {
+async function startMajsoulMistakeJob(job, itemIndex = 0) {
   cancelPuzzleRequest();
   msPrewarmed = null;
   msJobIdx = -1;
@@ -957,7 +971,7 @@ async function startMajsoulMistakeJob(job) {
   _applyDockModeUi("puzzle");
   renderPuzzleStats();
   requestAnimationFrame(rescaleAllTableStages);
-  await loadMajsoulMistakeItem(0);
+  await loadMajsoulMistakeItem(itemIndex);
 }
 
 async function initMajsoulImportFromUrl() {

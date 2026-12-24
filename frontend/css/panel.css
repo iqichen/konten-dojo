@@ -462,7 +462,8 @@
     border-color: #6ee7b7;
     color: #8be3bf;
   }
-  .pl-seat-pill small { display: block; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .pl-seat-pill small { display: block; font-size: 10px; font-variant-numeric: tabular-nums; }
+  .pl-no-moves { font-size: 11px; color: #7fa699; padding: 4px 2px; }
   .pl-averages, .pl-metrics {
     color: #99b6aa; font-size: 11px; font-variant-numeric: tabular-nums;
     line-height: 1.5;
@@ -945,7 +946,7 @@
   .pl-row-date { color: #7ea89a; font-size: 11px; }
   .pl-list { container-type: inline-size; }
   @container (max-width: 340px) {
-    .pl-ledger-head, .pl-row-main { grid-template-columns: 39px 30px 26px 52px 1fr; }
+    .pl-ledger-head, .pl-row-main { grid-template-columns: 39px 36px 26px 52px 1fr; }
   }
   .pl-row-card[data-selected="true"] { background: rgba(53, 196, 139, 0.11); }
   .pl-row-card[data-selected="true"]::before { background: #35c48b; width: 3px; }

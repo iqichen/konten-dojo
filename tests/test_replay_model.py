@@ -30,9 +30,196 @@ class ArchiveSourceTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.index = self.root / "index.json"
         paths = {key: self.root / value.name for key, value in store.SUBDIRS.items()}
-        redirect = patch.multiple(store, REPLAYS_DIR=self.root, SUBDIRS=paths, INDEX_PATH=self.index)
+        redirect = patch.multiple(store, REPLAYS_DIR=self.root, SUBDIRS=paths, INDEX_PATH=self.index,
+                                  _legacy_migrated=True)
         redirect.start()
         self.addCleanup(redirect.stop)
+
+    def mistake_fixture(self):
+        report = review(pov=0)
+        report["seats"][2]["rounds"].append(dict(idx=4, bad_moves=[dict(ev_idx=2)]))
+        events = [dict(type="start_kyoku")] + [dict(type="tsumo")] * 12
+        game = dict(source="majsoul", room="测试", wall_provenance="original",
+                    is_hanchan=True, rounds=[dict(idx=i, events=events) for i in (3, 4)])
+        return report, game
+
+    def test_complete_set_marks_existing_archive_without_duplicate(self):
+        from collections import OrderedDict
+        from backend.api import server
+
+        report, game = self.mistake_fixture()
+        with (patch.object(server, "_import_jobs", OrderedDict()),
+              patch.object(server, "_paipu_cache", OrderedDict()),
+              patch.object(server, "load_paipu_bytes", return_value=game),
+              patch.object(server, "get_puzzle_bank"), patch.object(server.SatoriModel, "get"),
+              patch.object(server, "evaluate_all_seats", return_value=report)):
+            result, archive = server._review_and_archive_paipu(RAW)
+            entry_id = archive["id"]
+            store.update_meta(entry_id, tags=["押引", "复习"])
+            initial = set(self.root.rglob("*.json"))
+            script = server.api_majsoul_import_job(server.MajsoulImportJobReq(
+                model_tag=MODEL_TAG, paipu_id=result["paipu_id"], pov_seat=2,
+                items=[dict(round_idx=4, ev_idx=2), dict(round_idx=3, ev_idx=12)]))
+            library = server.api_paipu_open_majsoul(server.OpenSavedMajsoulReq(entry_id=entry_id, pov_seat=2))
+            for job in (script, library):
+                saved = server.api_save_mistake_set(job["job_id"])
+                self.assertTrue(saved["deduplicated"])
+                self.assertEqual(saved["archived_id"], entry_id)
+                self.assertTrue(saved["archive_ok"])
+                self.assertIsNone(saved["archive_error"])
+                self.assertTrue(saved["entry"]["starred"])
+                self.assertEqual(saved["entry"]["tags"], ["押引", "复习", "错题集"])
+            self.assertEqual(store.list_entries(), [saved["entry"]])
+            self.assertEqual(set(self.root.rglob("*.json")), initial)
+            self.assertEqual(store.load_entry_bytes(entry_id)[1], RAW)
+
+    def test_partial_or_different_positions_save_independently(self):
+        from backend.api import server
+
+        report, game = self.mistake_fixture()
+        archive = store.archive_majsoul(RAW, report)
+        first, second = dict(round_idx=3, ev_idx=12), dict(round_idx=4, ev_idx=2)
+        job = dict(job_id="set", game=game, mode="mistakes", player_name="A", room="测试",
+                   ms_uuid=archive["ms_uuid"], wall_mode="original", pov_seat=2, items=[first, second])
+        with patch.object(server, "_import_jobs", {"set": job}):
+            for items in ([first], [first, dict(round_idx=4, ev_idx=3)], [first, first]):
+                job["items"] = items
+                saved = server.api_save_mistake_set("set")
+                self.assertFalse(saved["deduplicated"])
+                self.assertEqual(saved["entry"]["category"], "mistake_set")
+                self.assertEqual(saved["entry"]["mistake_count"], len(items))
+            self.assertFalse(store.list_entries("majsoul")[0]["starred"])
+            job["items"] = [first, second]
+            job["pov_seat"] = 1
+            self.assertFalse(server.api_save_mistake_set("set")["deduplicated"])
+            job["pov_seat"] = 2
+            self.assertTrue(server.api_save_mistake_set("set")["deduplicated"])
+
+    def test_mistake_ledger_uses_selected_seat_and_only_selected_moves(self):
+        from collections import OrderedDict
+        from backend.api import server
+
+        report = review(pov=0)
+        report["seats"][2].update(match_rate=87.5, decisions=8, best_count=7, wins=2,
+                                  deal_ins=1, overall_luck_tag="好调")
+        report["seats"].reverse()
+        original = store.archive_majsoul(RAW, report)
+        items = [dict(round_idx=4, ev_idx=2, label="南1局"), dict(round_idx=4, ev_idx=1)]
+        game = dict(source="majsoul", room="金之间·半庄", wall_provenance="original",
+                    is_hanchan=True, rounds=[dict(idx=4, events=[dict(type="start_kyoku"),dict(type="tsumo")])])
+        job = dict(job_id="queue", game=game, items=items, mode="mistakes", player_name="",
+                   room=game["room"], wall_mode="original", pov_seat=2)
+        with (patch.object(server, "_import_jobs", OrderedDict(queue=job)),
+              patch.object(server, "evaluate_all_seats", side_effect=AssertionError)):
+            for link in (dict(archived_id=original["id"]), dict(ms_uuid=original["ms_uuid"]),
+                         dict(review_seats=store.review_seats(report))):
+                server._import_jobs["queue"] = dict(job, **link)
+                row = server.api_save_mistake_set("queue")["entry"]
+                self.assertEqual((row["pov_name"], row["rank"], row["score"]), ("player2", 3, 20000))
+                self.assertEqual((row["overall_play"], row["match_rate"], row["overall_luck"]), (82, 87.5, 58))
+                self.assertEqual([s["bads"] for s in row["seats"]], [[], [], items, []])
+                self.assertEqual(row["bad_count"], len(items))
+                meta, payload = store.load_entry_payload(row["id"])
+                for key in ("seats", "pov_name", "pov_seat", "room", "is_hanchan", "bad_count", *store._LEDGER_FIELDS):
+                    self.assertEqual(meta[key], payload[key])
+            store.delete_entry(original["id"])
+            imported, = store.import_bundle(store.export_bundle([row["id"]]))
+            self.assertEqual(imported["seats"], row["seats"])
+            reopened = server.api_open_mistake_set(imported["id"])
+            saved = server.api_save_mistake_set(reopened["job_id"])["entry"]
+            self.assertEqual(saved["overall_luck_tag"], "好调")
+            self.assertEqual((saved["decisions"],saved["best_count"],saved["wins"],saved["deal_ins"]), (8,7,2,1))
+            game.update(players=list("ABCD"),final_scores=[29000,29000,30000,12000])
+            server._import_jobs["queue"] = job
+            fallback = server.api_save_mistake_set("queue")["entry"]
+            self.assertEqual([s["rank"] for s in fallback["seats"]], [2,3,1,4])
+            self.assertEqual((fallback["pov_name"], fallback["score"]), ("C",30000))
+            self.assertIsNone(fallback["overall_play"])
+
+    def test_script_job_keeps_review_metrics_after_archive_removal(self):
+        from collections import OrderedDict
+        from backend.api import server
+
+        game = dict(source="majsoul", room="玉之间", wall_provenance="original",
+                    is_hanchan=True, rounds=[dict(idx=0, events=[dict(type="start_kyoku")])])
+        with (patch.object(server, "_import_jobs", OrderedDict()),
+              patch.object(server, "_paipu_cache", OrderedDict()),
+              patch.object(server, "load_paipu_bytes", return_value=game),
+              patch.object(server, "get_puzzle_bank"), patch.object(server.SatoriModel, "get"),
+              patch.object(server, "evaluate_all_seats", return_value=review()) as evaluate):
+            result, archive = server._review_and_archive_paipu(RAW)
+            store.delete_entry(archive["id"])
+            created = server.api_majsoul_import_job(server.MajsoulImportJobReq(
+                model_tag=MODEL_TAG, paipu_id=result["paipu_id"], pov_seat=1,
+                items=[dict(round_idx=0, ev_idx=1)]))
+            entry = server.api_save_mistake_set(created["job_id"])["entry"]
+            self.assertEqual((entry["pov_name"], entry["overall_play"]), ("player1", 81))
+            evaluate.assert_called_once()
+
+    def test_mistake_set_survives_restart_and_bundle_without_review(self):
+        from collections import OrderedDict
+        from backend.api import server
+
+        events = [{"type":"start_kyoku"}, {"type":"tsumo"}, {"type":"dahai"}]
+        game = dict(source="tenhou", room="特上·半庄", wall_provenance="reconstructed",
+                    is_hanchan=True, rounds=[dict(idx=i, events=events) for i in (4, 7)])
+        items = [dict(round_idx=i, ev_idx=2, actual_id=i+10) for i in (7, 4)]
+        job = dict(job_id="old", game=game, items=items, mode="mistakes", player_name="A",
+                   room=game["room"], wall_mode="random", pov_seat=2)
+        with (patch.object(server, "_import_jobs", OrderedDict(old=job)),
+              patch.object(server, "_paipu_cache", OrderedDict()),
+              patch.object(server, "_review_and_archive_paipu", side_effect=AssertionError),
+              patch.object(server, "get_puzzle_bank") as bank,
+              patch.object(server, "pause_prefetch"),
+              patch.object(server, "build_majsoul_replay_spec") as spec):
+            saved = server.api_save_mistake_set("old")
+            self.assertFalse(saved["deduplicated"])
+            entry = saved["entry"]
+            self.assertEqual(entry["category"], "mistake_set")
+            self.assertIsNone(entry["rank"])
+            self.assertIsNone(entry["score"])
+            self.assertEqual(entry["title"], "特上·半庄 · 错题集")
+            self.assertEqual((entry["mistake_count"], entry["subtitle"]), (2, "2道错题"))
+            self.assertEqual(store.list_entries("mistake_set")[0]["id"], entry["id"])
+            self.assertNotIn("rounds", entry)
+            store.update_meta(entry["id"], True, ["复习"])
+            bundle = store.export_bundle()
+            payload = bundle["entries"][0]["payload"]
+            self.assertNotIn("job_id", payload)
+            self.assertEqual(payload["rounds"], game["rounds"])
+            self.assertTrue(store.delete_entry(entry["id"]))
+            self.assertFalse((self.root / entry["rel_path"]).exists())
+            server._import_jobs.clear()
+            restored, = store.import_bundle(bundle)
+            self.assertTrue(restored["starred"])
+            self.assertEqual(restored["tags"], ["复习"])
+            public = server.api_open_mistake_set(restored["id"])
+            self.assertNotEqual(public["job_id"], "old")
+            self.assertEqual(public, server.api_get_majsoul_import_job(public["job_id"]))
+            self.assertEqual(public["items"], items)
+            self.assertNotIn("rounds", public)
+            bank.assert_not_called()
+            spec.return_value = dict(seed=1, game_mode="4p-red-half", pov_seat=2, steps=[],
+                                     init_state={}, meta=game)
+            bank.return_value.build_puzzle_from_replay.return_value = {}
+            req = server.MajsoulLoadTurnReq(job_id=public["job_id"], item_index=1)
+            result = server.api_majsoul_load_turn(req)
+            spec.assert_called_once_with(game, round_idx=4, ev_idx=2, pov_seat=2, wall_mode="random")
+            self.assertEqual(result["majsoul_meta"]["item_index"], 1)
+            self.assertEqual(result["majsoul_meta"]["actual_id"], 14)
+            with (patch.object(server, "GameSession") as session,
+                  patch.object(server, "_resume", return_value={}),
+                  patch.object(server, "_replace_session", side_effect=lambda _, state, req: state)):
+                req.target_mode = "play"
+                req.item_index = 0
+                play = server.api_majsoul_load_turn(req)
+                self.assertEqual(play["majsoul_meta"]["item_index"], 0)
+                self.assertEqual(spec.call_args.kwargs["round_idx"], 7)
+                self.assertEqual(session.call_args.kwargs["human_seat"], 2)
+            payload["items"][0]["ev_idx"] = 999
+            with self.assertRaises(ValueError):
+                store.import_bundle(bundle)
+            self.assertEqual(len(store.list_entries()), 1)
 
     def test_metadata_limits_and_partial_updates(self):
         self.assertIsNone(store.update_meta("missing", starred=True))

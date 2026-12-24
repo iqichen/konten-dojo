@@ -350,6 +350,7 @@ def _convert_majsoul(data: dict) -> dict:
     half = str(mode) != "1" if str(mode) in ("1", "2") else str(mode_id) not in ("2", "5", "8", "11", "15")
     return {
         "source": "majsoul",
+        "ms_uuid": data.get("uuid"),
         "is_hanchan": head.get("is_hanchan", half),
         "wall_provenance": "original" if rounds_out and all(r["paishan"] for r in rounds_out) else "reconstructed",
         "room": head.get("roomName") or "雀魂四麻",

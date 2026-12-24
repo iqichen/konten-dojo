@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      5.0
+// @version      5.1
 // @updateURL    https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @downloadURL  https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
-// @description  雀魂历史牌谱复盘。连接本地魂天道场 5.2.2，使用 Satori 3.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
+// @description  雀魂历史牌谱复盘。连接本地魂天道场 5.2.3，使用 Satori 3.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
 // @author       iqichen / konten-dojo
 // @match        https://game.maj-soul.com/*
 // @match        https://game.maj-soul.net/*
@@ -24,7 +24,7 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '5.0';
+  const VERSION = '5.1';
   const SATORI_MODEL_TAG = 'satori-3.0';
   const SATORI_DISPLAY_NAME = SATORI_MODEL_TAG.replace(/^satori-/i, 'Satori ');
   const DOJO_URL = 'http://127.0.0.1:8765';
@@ -663,7 +663,9 @@
     };
   }
 
+  let captureRevision = 0;
   async function handleSingleRecordResponse(resType, decodedMsg) {
+    const revision = ++captureRevision;
     state.uiExpanded = true;
     state.activeReviewSeat = null;
     state.excludedRounds.clear();
@@ -698,6 +700,7 @@
         diag('info', `牌谱 ${uuid} 通过 data_url 下载中…`);
         showToast('正在下载并解析牌谱…');
         const buf = await gmFetchArrayBuffer(dataUrl);
+        if (revision !== captureRevision) return;
         detailBytes = new Uint8Array(buf);
       }
 
@@ -730,6 +733,7 @@
       diag('info', `成功解码牌谱 ${uuid}：共 ${rounds.length} 局 / ${actions.length} 条事件`);
       await requestDojoAllSeats(replay, true);
     } catch (e) {
+      if (revision !== captureRevision) return;
       state.captureError = '获取牌谱失败：' + (e.message || e);
       diag('error', state.captureError);
       showToast(state.captureError, true);
@@ -930,6 +934,8 @@
 
   async function requestDojoAllSeats(rep, silent = false) {
     const uuid = rep.uuid;
+    const revision = captureRevision;
+    const isCurrent = () => revision === captureRevision && uuid === state.activeReplayUuid && state.aiScores.get(uuid) === rec;
     const prev = state.aiScores.get(uuid);
     if (prev && prev.loading) return;
     // Mutate only this record so late responses cannot resurrect evicted entries.
@@ -944,11 +950,18 @@
       if (data?.model_tag !== SATORI_MODEL_TAG) throw new Error(`请启动支持 ${SATORI_DISPLAY_NAME} 的魂天道场后重新复盘`);
       if (!Array.isArray(data.seats) || !data.seats.length) throw new Error('评分结果缺少玩家数据');
       rec.data = data;
-      if (uuid === state.activeReplayUuid) state.excludedRounds.clear();
+      if (!isCurrent()) return;
+      const rounds = getPovSeatData(rep, data)?.rounds;
+      if (Array.isArray(rounds)) {
+        const valid = new Set(rounds.map(r => Number(r.idx)));
+        for (const idx of state.excludedRounds) {
+          if (!valid.has(idx)) state.excludedRounds.delete(idx);
+        }
+      }
       if (!silent) showToast(`四家 ${SATORI_DISPLAY_NAME} 评分完成`);
     } catch (e) {
       rec.error = e.message || String(e);
-      if (!silent) showToast(e.message || String(e), true);
+      if (!silent && isCurrent()) showToast(rec.error, true);
     } finally {
       rec.loading = false;
       scheduleUiUpdate();
@@ -1428,14 +1441,33 @@
     host.style.top = `${Math.max(0, Math.min(position.top, window.innerHeight - host.offsetHeight))}px`;
   }
 
+  // Only one pointer may move or resize the panel at a time.
+  let gesture = null;
+  function capturePointer(el, id, finish) {
+    el.setPointerCapture(id);
+    gesture = { el, id, finish };
+  }
+  function endGesture(e) {
+    if (!gesture || (e && (gesture.id !== e.pointerId || gesture.el !== this))) return;
+    const { el, id, finish } = gesture;
+    gesture = null;
+    if (el.hasPointerCapture(id)) el.releasePointerCapture?.(id);
+    finish();
+  }
+  window.addEventListener('blur', () => endGesture());
+
   function bindResizeHandles(panel) {
     let start = null;
     for (const handle of panel.querySelectorAll('.rsz')) {
       handle.onpointerdown = e => {
-        if (start || e.button !== 0) return;
+        if (gesture || e.button !== 0) return;
         e.stopPropagation();
         const rect = uiRefs.host.getBoundingClientRect();
-        handle.setPointerCapture(e.pointerId);
+        capturePointer(handle, e.pointerId, () => {
+          start = null;
+          savePanelSize(panelSize);
+          savePanelPos(position.right, position.top);
+        });
         start = {
           pointerId: e.pointerId, x: e.clientX, y: e.clientY,
           w: rect.width, h: rect.height,
@@ -1465,40 +1497,36 @@
         applyPanelSize(panel);
         placePanel();
       };
-      handle.onpointercancel = handle.onlostpointercapture = e => {
-        if (!start || start.pointerId !== e.pointerId) return;
-        start = null;
-        savePanelSize(panelSize);
-        savePanelPos(position.right, position.top);
-      };
+      handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = endGesture;
     }
   }
 
   function bindDrag(el, pill = false) {
     let start, moved;
     el.onpointerdown = e => {
-      if (e.button !== 0 || (!pill && e.target.closest('button'))) return;
+      if (gesture || e.button !== 0 || (!pill && e.target.closest('button'))) return;
       const rect = uiRefs.host.getBoundingClientRect();
-      start = { x: e.clientX, y: e.clientY, right: window.innerWidth - rect.right, top: rect.top };
+      start = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, right: window.innerWidth - rect.right, top: rect.top };
       moved = false;
-      el.setPointerCapture(e.pointerId);
+      capturePointer(el, e.pointerId, finishDrag);
     };
     el.onpointermove = e => {
-      if (!start || !el.hasPointerCapture(e.pointerId)) return;
+      if (!start || start.pointerId !== e.pointerId || !el.hasPointerCapture(e.pointerId)) return;
       const dx = e.clientX - start.x, dy = e.clientY - start.y;
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
       position = { right: start.right - dx, top: start.top + dy };
       placePanel();
     };
-    el.onlostpointercapture = () => {
+    el.onpointerup = el.onpointercancel = el.onlostpointercapture = endGesture;
+    function finishDrag() {
       start = null;
       if (moved) {
         const { style } = uiRefs.host;
         position = { right: parseFloat(style.right), top: parseFloat(style.top) };
         savePanelPos(position.right, position.top);
       }
-    };
+    }
     if (pill) el.onclick = e => {
       if (moved && e.detail) return;
       state.uiExpanded = true;
@@ -1605,7 +1633,7 @@
         box-shadow:0 18px 46px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(94, 234, 212, 0.16);
         color:#f2faf6; font:14px/1.55 "Microsoft YaHei","Segoe UI",sans-serif; font-variant-numeric:tabular-nums;
         -webkit-font-smoothing:auto; text-rendering:optimizeLegibility }
-      section { position:relative; width:min(432px,96vw); max-height:92vh; display:flex; flex-direction:column; overflow:auto }
+      section { position:relative; width:min(432px,96vw); max-height:92vh; display:flex; flex-direction:column; overflow:hidden }
       .rsz { position:absolute; z-index:4; touch-action:none }
       .rsz-n,.rsz-s { left:10px; right:10px; height:7px; cursor:ns-resize }
       .rsz-n { top:0 } .rsz-s { bottom:0 }
@@ -1651,7 +1679,7 @@
       .amber { color:#f6c465 }
       button.primary { background:linear-gradient(135deg,#5eead4,#34d399); color:#051e16; padding:7px 15px; font-weight:700; font-size:14px; border-radius:7px }
       button.primary:hover:enabled { color:#051e16; transform:translateY(-1px); box-shadow:0 4px 14px rgba(52,211,153,0.35) }
-      main { flex:1 1 auto; min-height:0; overflow:auto; max-height:none; padding:0 12px 10px; overscroll-behavior:contain }
+      main { flex:1 1 auto; min-height:0; overflow:auto; max-height:none; margin-right:11px; padding:0 1px 10px 12px; overscroll-behavior:contain }
       p { padding:18px; text-align:center }
       .grid,.move,.rd { display:grid; align-items:center; text-align:center; width:100%; min-width:368px; padding:8px 0; font-size:13.5px }
       .grid { grid-template-columns: 1fr 56px 56px 56px 48px }
@@ -1698,7 +1726,7 @@
       .round { position:relative }
       .round input {
         appearance:none; -webkit-appearance:none;
-        position:absolute; left:5px; top:14px; width:14px; height:14px; margin:0;
+        position:absolute; left:5px; top:14px; z-index:2; width:14px; height:14px; margin:0;
         border-radius:4px; border:1.3px solid rgba(154,206,184,.36);
         background:rgba(6,20,16,.72); cursor:pointer;
         transition:border-color .14s, background-color .14s;
@@ -1800,6 +1828,7 @@
         return;
       }
       state.excludedRounds.clear();
+      ++captureRevision;
       state.activeReplayUuid = e.target.value;
       state.activeReviewSeat = null;
       state.captureError = '';

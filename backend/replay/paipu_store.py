@@ -1,5 +1,5 @@
 """
-Unified local replay library manager (`data/replays/{majsoul,puzzles,plays}/` + `data/replays/index.json`).
+Unified local replay library manager (`data/replays/{majsoul,puzzles,plays,mistakes}/` + `data/replays/index.json`).
 
 Pure-ASCII directory layout with chronological human-readable filenames and a lightweight
 JSON index so the right-sidebar Paipu Library opens in 0ms even with dozens of Majsoul replays.
@@ -27,6 +27,7 @@ SUBDIRS = {
     "majsoul": REPLAYS_DIR / "majsoul",
     "puzzle": REPLAYS_DIR / "puzzles",
     "play": REPLAYS_DIR / "plays",
+    "mistake_set": REPLAYS_DIR / "mistakes",
 }
 INDEX_PATH = REPLAYS_DIR / "index.json"
 
@@ -179,13 +180,20 @@ def _clean_tag(value):
     return re.sub(r"^[#\s]+", "", value.strip()) if isinstance(value, str) else ""
 
 
+_MISTAKE_TAG = "错题集"
+
+
 def _normalize_tags(raw):
     tags = []
+    ordinary = 0
     for value in raw if isinstance(raw, list) else ():
         tag = _clean_tag(value)[:5].rstrip()
-        if tag and tag not in tags:
+        # The mistake marker must never displace either user tag.
+        if tag and tag not in tags and (tag == _MISTAKE_TAG or ordinary < 2):
             tags.append(tag)
-            if len(tags) == 2:
+            if tag != _MISTAKE_TAG:
+                ordinary += 1
+            if len(tags) == 3:
                 break
     return tags
 
@@ -206,6 +214,8 @@ def manage_tag(old_tag: str, new_tag: Optional[str] = None) -> dict:
         for entry in entries:
             tags = _normalize_tags(entry.get("tags"))
             if old in tags:
+                if old == _MISTAKE_TAG and len(tags) == 3 and new and new not in tags:
+                    raise ValueError("已有两个普通标签，请先腾出标签位置再重命名错题集")
                 entry["tags"] = _normalize_tags([new if tag == old else tag for tag in tags])
                 result["updated"] += 1
         if result["updated"]:
@@ -219,13 +229,17 @@ def update_meta(entry_id, starred=None, tags=None) -> dict | None:
         entry = next((e for e in entries if e["id"] == entry_id), None)
         if entry is None:
             return None
-        if starred is not None:
-            entry["starred"] = bool(starred)
-        if tags is not None:
-            entry["tags"] = _normalize_tags(tags)
-        if starred is not None or tags is not None:
-            _save_index_unlocked(entries)
-        return _visible_entry(entry)
+        return _update_meta_unlocked(entries, entry, starred, tags)
+
+
+def _update_meta_unlocked(entries, entry, starred, tags):
+    if starred is not None:
+        entry["starred"] = bool(starred)
+    if tags is not None:
+        entry["tags"] = _normalize_tags(tags)
+    if starred is not None or tags is not None:
+        _save_index_unlocked(entries)
+    return _visible_entry(entry)
 
 
 def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "", source: str = "majsoul") -> dict:
@@ -346,7 +360,6 @@ def refresh_review(entry_id: str, raw_bytes: bytes, review_res: dict) -> dict:
 
 def save_dojo_snapshot(payload: dict, category: str) -> dict:
     """Save a Dojo puzzle or live-play snapshot JSON into `data/replays/puzzles/` or `data/replays/plays/`."""
-    _ensure_dirs()
     cat = "puzzle" if category == "puzzle" else "play"
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     rd_lbl = (payload.get("round") or {}).get("label") or "东1局"
@@ -364,13 +377,17 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
         title = f"{rd_lbl} · 第{turn}巡"
         subtitle = sc_str or "全局存档"
 
-    sub_name = "puzzles" if cat == "puzzle" else "plays"
-    rel_path = f"{sub_name}/{fname}"
+    return _save_snapshot(payload, cat, entry_id, fname, title, subtitle)
 
+
+def _save_snapshot(payload, cat, entry_id, fname, title, subtitle, **metadata):
+    rel_path = f"{SUBDIRS[cat].name}/{fname}"
+
+    raw = json.dumps(payload, ensure_ascii=False, indent=None if cat == "mistake_set" else 2)
     with _lock:
         entries = _load_index_unlocked()
         with (REPLAYS_DIR / rel_path).open("x", encoding="utf-8") as out:
-            json.dump(payload, out, ensure_ascii=False, indent=2)
+            out.write(raw)
         entry = {
             "id": entry_id,
             "category": cat,
@@ -383,10 +400,153 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
             "time_str": datetime.now().strftime("%m-%d %H:%M"),
             "title": title,
             "subtitle": subtitle,
+            **metadata,
         }
         entries.insert(0, entry)
         _save_index_unlocked(entries)
     return entry
+
+
+def mistake_job(payload):
+    """Validate both imported and local archives before registering a fresh job."""
+    if (not isinstance(payload, dict) or payload.get("kind") != "mistake_set"
+            or payload.get("model_tag") != MODEL_TAG):
+        raise ValueError("错题集格式或模型版本不匹配")
+    rounds, items = payload.get("rounds"), payload.get("items")
+    seat = payload.get("pov_seat")
+    if (type(seat) is not int or not 0 <= seat < 4
+            or not isinstance(rounds, list) or not rounds or not isinstance(items, list) or not items
+            or not isinstance(payload.get("is_hanchan"), bool)
+            or payload.get("wall_mode") not in ("original", "random")
+            or not all(isinstance(payload.get(k), str) for k in ("source", "room", "player_name", "wall_provenance"))):
+        raise ValueError("错题集缺少有效的牌局或视角")
+    by_id = {}
+    for i, rd in enumerate(rounds):
+        if (not isinstance(rd, dict) or not isinstance(rd.get("events"), list)
+                or not all(isinstance(e, dict) and isinstance(e.get("type"), str) for e in rd["events"])
+                or type(rd.get("idx", i)) is not int):
+            raise ValueError("错题集牌局事件无效")
+        by_id.setdefault(rd.get("idx", i), rd)
+    for item in items:
+        if not isinstance(item, dict) or any(type(item.get(k)) is not int for k in ("round_idx", "ev_idx")):
+            raise ValueError("错题集题目位置无效")
+        idx = item["round_idx"]
+        rd = by_id.get(idx) or (rounds[idx] if 0 <= idx < len(rounds) else None)
+        if (not rd or not 1 <= item["ev_idx"] <= len(rd["events"])
+                or rd["events"][0]["type"] != "start_kyoku"):
+            raise ValueError("错题集题目位置超出牌局范围")
+    game = {key: payload[key] for key in ("rounds", "source", "room", "wall_provenance", "is_hanchan")}
+    return dict(mode="mistakes", game=game, items=items, pov_seat=seat, room=payload["room"],
+                review_seats=review_seats(payload),
+                wall_mode=payload["wall_mode"], player_name=payload["player_name"])
+
+
+_LEDGER_FIELDS = ("rank", "score", "overall_play", *_POV_FIELDS)
+
+
+def review_seats(review):
+    """Retain four-seat metrics without caching the full AI review or its bad moves."""
+    fields = ("seat", "name", "luck_summary", *_LEDGER_FIELDS)
+    seats = review.get("seats") or []
+    if not isinstance(seats, list):
+        raise ValueError("无效的四家评分")
+    return [{k: s.get(k) for k in fields} for s in seats
+            if isinstance(s, dict) and type(s.get("seat")) is int and 0 <= s["seat"] < 4]
+
+
+def _archive_for_job(entries, job):
+    game = job["game"]
+    entry_id = job.get("archived_id") or game.get("archived_id")
+    uid = job.get("ms_uuid") or game.get("ms_uuid")
+    if not entry_id and not uid:
+        return None
+    for entry in entries:
+        if entry.get("category") != "majsoul" or entry.get("model_tag") != MODEL_TAG:
+            continue
+        if entry_id and entry["id"] != entry_id:
+            continue
+        if uid and entry.get("ms_uuid") != uid:
+            continue
+        if (REPLAYS_DIR / entry["rel_path"]).is_file():
+            return entry
+    return None
+
+
+def _positions(moves):
+    if not moves or not all(isinstance(m, dict) and type(m.get("round_idx")) is int
+                            and type(m.get("ev_idx")) is int for m in moves):
+        return None
+    keys = {(m["round_idx"], m["ev_idx"]) for m in moves}
+    return keys if len(keys) == len(moves) else None
+
+
+def mark_complete_mistake_set(job):
+    """Compare and mark under one lock so a concurrent re-review cannot change the target."""
+    with _lock:
+        entries = _load_index_unlocked()
+        entry = _archive_for_job(entries, job)
+        if not entry:
+            return None
+        seat = next((s for s in entry.get("seats") or [] if s["seat"] == job["pov_seat"]), None)
+        positions = _positions(job["items"])
+        if not seat or not positions or positions != _positions(seat.get("bads")):
+            return None
+        tags = [*_metadata(entry)["tags"], _MISTAKE_TAG]
+        return _update_meta_unlocked(entries, entry, starred=True, tags=tags)
+
+
+def _job_seats(job):
+    game = job["game"]
+    seats = job.get("review_seats") or game.get("review_seats")
+    if seats:
+        return seats
+    if any(job.get(k) or game.get(k) for k in ("archived_id", "ms_uuid")):
+        with _lock:
+            match = _archive_for_job(_load_index_unlocked(), job)
+        if match:
+            return review_seats(match)
+    return review_seats(game)
+
+
+def _mistake_ledger(payload, job):
+    game = job["game"]
+    pov = payload["pov_seat"]
+    players = game.get("players") or []
+    scores = game.get("final_scores") or []
+    ranks = {}
+    if len(scores) == 4 and all(type(n) is int for n in scores):
+        order = sorted(range(4), key=lambda i: (-scores[i], i))
+        ranks = {seat: pos for pos, seat in enumerate(order, 1)}
+    reviewed = {s["seat"]: s for s in _job_seats(job)}
+    seats = []
+    for i in range(4):
+        row = reviewed.get(i, {})
+        name = row.get("name") or (players[i] if i < len(players) else "")
+        bads = payload["items"] if i == pov else []
+        seat = {k: row.get(k) for k in _LEDGER_FIELDS}
+        if seat["score"] is None and i < len(scores):
+            seat["score"] = scores[i]
+        if seat["rank"] is None:
+            seat["rank"] = ranks.get(i)
+        seats.append(dict(seat, seat=i, name=str(name or (payload["player_name"] if i == pov else "")),
+                          luck_summary=row.get("luck_summary") or [], bads=bads, bad_count=len(bads)))
+    own = seats[pov]
+    return {**{k: own[k] for k in _LEDGER_FIELDS}, "seats": seats, "pov_name": own["name"],
+            "bad_count": len(payload["items"]), "mistake_count": len(payload["items"])}
+
+
+def save_mistake_set(payload, *, job=None):
+    restored = mistake_job(payload)
+    ledger = _mistake_ledger(payload, job or restored)
+    payload = dict(payload, **ledger)
+    source, room = payload["source"], payload["room"]
+    name = {"tenhou": "天凤", "dojo": "全局"}.get(source, "雀魂")
+    title = f"{room} · 错题集" if room else f"{name}错题集"
+    count = ledger["mistake_count"]
+    entry_id = f"ms_{uuid.uuid4().hex[:12]}"
+    return _save_snapshot(payload, "mistake_set", entry_id, f"{entry_id}.json", title, f"{count}道错题",
+                          source=source, room=room, pov_seat=payload["pov_seat"],
+                          is_hanchan=payload["is_hanchan"], **ledger)
 
 
 def _visible_entry(entry: dict) -> dict:
@@ -462,6 +622,8 @@ def import_entry(item, review_and_archive=None):
                                       pov_override=item.get("pov_seat"))
         if entry is None:
             raise ValueError("牌谱归档失败")
+    elif category == "mistake_set":
+        entry = save_mistake_set(payload)
     elif category in ("play", "puzzle"):
         entry = save_dojo_snapshot(payload, category)
     else:
