@@ -44,6 +44,7 @@ async function run(browser) {
   });
   const checkWidth = async () => assert(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   await page.goto(testOrigin + "/");
+  await page.locator('[data-mode="puzzle"]').click();
   await ready();
   if (await page.locator("#pzStageSel").inputValue() !== "speed_value") {
     await page.click('[aria-controls="pzStageSelMenu"]');

@@ -20,6 +20,7 @@ async function run(browser) {
   const title = page.locator("#pzCardTitle");
 
   await page.goto(testOrigin + "/");
+  await page.locator('[data-mode="puzzle"]').click();
   await page.waitForFunction(() => pzData && !pzLoading);
   async function open(name) {
     await page.evaluate(data => applyImportedJson(data, "puzzle"), syntheticLesson(name));

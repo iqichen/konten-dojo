@@ -19,6 +19,7 @@ from backend.engine.board_utils import (
     extract_hidden_hands,
     find_legal_idx,
     reconstruct_kyoku_state,
+    rule_snapshot,
     rotate_kyoku_state,
     sort_tile_key,
 )
@@ -93,7 +94,8 @@ class GameSession:
         *, defer_sync: bool = False,
     ):
         self.lock = threading.Lock()
-        self.model = SatoriModel.get()
+        self._model = None
+        self._states = None
         self.game_mode = game_mode if game_mode in ("4p-red-half", "4p-red-east") else "4p-red-half"
         self.human_seat = (int(human_seat) % 4) if human_seat is not None else random.randint(0, 3)
         diffs = difficulties or ["saint", "saint", "saint"]
@@ -114,6 +116,40 @@ class GameSession:
         self._state_version = 0
         self._init_env_unlocked(defer_sync=defer_sync)
 
+    @property
+    def model(self):
+        if self._model is None:
+            self._model = SatoriModel.get()
+        return self._model
+
+    @model.setter
+    def model(self, value):
+        self._model = value
+
+    @property
+    def states(self):
+        # Keep the original observation deltas untouched until live AI/replay
+        # actually needs them. Replay owns its own batched synchronization.
+        if self._states is None:
+            model = self.model
+            seats = []
+            try:
+                for i in range(4):
+                    seats.append(PlayerState(i, model, live=True))
+                self._states = seats
+                if not self._defer_sync:
+                    self._sync_all_present()
+            except BaseException:
+                self._states = None
+                for state in seats:
+                    state.close()
+                raise
+        return self._states
+
+    @states.setter
+    def states(self, value):
+        self._states = value
+
     def _init_env_unlocked(self, *, defer_sync=False):
         self._state_version += 1
         self._ui_cache = None
@@ -124,9 +160,10 @@ class GameSession:
         self._human_eval_cache = None
         self._table_danger = None
         self._synced_step = [-1, -1, -1, -1]
-        for state in getattr(self, "states", ()):
+        for state in self._states or ():
             state.close()
-        self.states = [PlayerState(i, self.model, live=True) for i in range(4)]
+        self._states = None
+        self._defer_sync = defer_sync
         self._bot_reach = {}
         self.mjai_cursor = 0
         self.kyoku_start_idx = 0
@@ -135,8 +172,6 @@ class GameSession:
         self.pending_round_summary: Optional[dict] = None
         self._pending_feedback_history = None
         self._full_review_cache = None
-        if not defer_sync:
-            self._sync_all_present()
         self._process_new_log_events()
 
     def _ui_order(self) -> List[int]:
@@ -276,6 +311,8 @@ class GameSession:
         self._ui_cache = None
 
     def _replay_steps_unlocked(self, steps: List[Dict[str, int]]):
+        if self._states is None:
+            self._defer_sync = True
         total = len(steps)
         if not total:
             self._sync_all_present()
@@ -352,7 +389,7 @@ class GameSession:
     def close(self):
         with self.lock:
             self._undo_stack.clear()
-            for state in self.states:
+            for state in self._states or ():
                 state.close()
 
     def _push_undo_snapshot(self):
@@ -373,6 +410,7 @@ class GameSession:
             raise InvalidGameAction("本局暂无可撤销的操作")
 
     def _sync_player(self, p: int, obs, fast_only: bool = False):
+        state = self.states[p]
         if self._synced_step[p] == self._step_id:
             return
         evs = list(obs.new_events())
@@ -383,11 +421,11 @@ class GameSession:
         auto_draw = (
             len(legal) == 1 and self.auto_riichi_tsumogiri and not declaring
             and legal[0].action_type == riichienv.ActionType.DISCARD
-            and (self.states[p].self_riichi_accepted or getattr(self.states[p], "self_riichi_declared", False))
+            and (state.self_riichi_accepted or getattr(state, "self_riichi_declared", False))
         )
         coach = auto_draw or (not fast_only and not declaring and len(legal) > 1)
-        self.states[p].update_events(evs, encode_last=coach, need_outcome=coach, sequence=self._step_id)
-        self.states[p].sync_rules(self.env)
+        state.update_events(evs, encode_last=coach, need_outcome=coach, sequence=self._step_id)
+        state.sync_rules(self.env)
         self._synced_step[p] = self._step_id
 
     def _sync_all_present(self, fast_only: bool = False):
@@ -556,13 +594,16 @@ class GameSession:
         legal_h = self.obs_map[h].legal_actions()
         return len(legal_h) == 1 and legal_h[0].action_type == riichienv.ActionType.DISCARD
 
-    def _needs_bot_step(self) -> bool:
+    def _needs_bot_step(self, *, sync=True) -> bool:
         if self.env.done() or self.pending_round_summary is not None:
             return False
         h = self.human_seat
         if h not in self.obs_map:
             return True
-        self._sync_player(h, self.obs_map[h])
+        if sync:
+            self._sync_player(h, self.obs_map[h])
+        elif self._states is None:
+            return False
         return self._is_human_auto_riichi_tsumogiri()
 
     def _fast_discard(self, p, legal):
@@ -703,6 +744,21 @@ class GameSession:
 
     def _action_ids(self, act):
         h = self.human_seat
+        if self._states is None:
+            # Native discard identity encodes the tile kind, draw origin and red bit.
+            def discard_id(tile):
+                drawn = tile == self.obs_map[h].drawn_tile
+                return 20 * (tile // 4) + 2 * drawn + int(tile in (16, 52, 88))
+
+            if act.action_type == riichienv.ActionType.DISCARD:
+                return [discard_id(act.tile)]
+            if act.action_type == riichienv.ActionType.RIICHI:
+                # The declaration and its discard are one native action. Ask
+                # the rules engine for legal cuts without advancing the game.
+                after = self.env.clone().step({h: act})
+                return sorted({discard_id(a.tile) + 4 for a in after[h].legal_actions()
+                               if a.action_type == riichienv.ActionType.DISCARD})
+            return []
         pending = self._round_eval["reach_choice"]
         decision = pending[-1] if pending else self.states[h].last_decision
         if not decision:
@@ -799,9 +855,9 @@ class GameSession:
 
     def get_ui_state(self) -> dict:
         with self.lock:
-            return self._get_ui_state_unlocked()
+            return self._get_ui_state_unlocked(read_only=True)
 
-    def _get_ui_state_unlocked(self) -> dict:
+    def _get_ui_state_unlocked(self, *, read_only=False) -> dict:
         h = self.human_seat
         order = self._ui_order()
         key = (self._step_id, self.kyoku_start_idx, self._pending_round_end_idx)
@@ -813,7 +869,9 @@ class GameSession:
         _, kyoku_evs, snap, ron_tiles = self._ui_cache
         rot = rotate_kyoku_state(snap, h)
 
-        waiting_bots = self._needs_bot_step()
+        opening = self._states is None
+        waiting_bots = self._needs_bot_step(sync=not (opening or read_only))
+        rules = rule_snapshot(self.env, h) if opening else self.states[h]
         human_hand = rot["human_hand"]
         legal_ui = []
         if not self.env.done() and self.pending_round_summary is None and h in self.obs_map:
@@ -833,7 +891,7 @@ class GameSession:
                 seen_legal.add(dedup_key)
                 legal_ui.append(item)
 
-        shanten, waits = compute_hand_shanten_waits(list(self.env.hands[h]), self.states[h])
+        shanten, waits = compute_hand_shanten_waits(list(self.env.hands[h]), rules)
 
         # 1) Live unified Satori 3.0 Q-loss rating & stats for right sidebar
         d_h = self._round_eval["decisions"][h]
@@ -863,10 +921,10 @@ class GameSession:
                 w34 = TILE_NAMES_37.index(mjai_to_deaka(w))
                 wait_counts.append({"pai": w, "rem": max(0, 4 - vis_counts[w34])})
 
-        if legal_ui and not waiting_bots:
+        if not opening and not read_only and legal_ui and not waiting_bots:
             self._refresh_table_danger(rot, forced=len(legal_ui) == 1)
         ukeire_map, discard_previews = discard_maps(
-            rot, [] if waiting_bots else legal_ui, vis_counts, shanten, self.states[h]
+            rot, [] if waiting_bots else legal_ui, vis_counts, shanten, rules
         )
 
         # 3) Exact genbutsu (现物) against any riichi opponents
@@ -933,7 +991,7 @@ class GameSession:
             "session_id": self._match_uid,
             "rev": self._state_version,
             "game_mode": self.game_mode,
-            "model_tag": self.model.tag,
+            "model_tag": MODEL_TAG if opening else self.model.tag,
             "difficulties": ui_diffs,
             "presets": DIFFICULTY_PRESETS,
             "names": [self.names[s] for s in order],
@@ -956,7 +1014,7 @@ class GameSession:
             "discards": rot["discards"],
             "last_actor": rot["last_actor"],
             "last_tile": rot["last_tile"],
-            "turn": max(1, int(self.states[h].at_turn)),
+            "turn": max(1, int(rules.at_turn)),
             "legal_actions": [] if waiting_bots else legal_ui,
             "waiting_for_bots": waiting_bots,
             "shanten": shanten,
@@ -967,7 +1025,7 @@ class GameSession:
             "riichi_safe": riichi_safe,
             "live_eval": live_eval,
             "last_decision": self._round_eval["feedback"],
-            "at_furiten": bool(self.states[h].at_furiten),
+            "at_furiten": bool(rules.at_furiten),
             "pending_round_summary": self.pending_round_summary,
             "game_over": game_over_info,
             "hidden_hands": extract_hidden_hands(self.env, h),

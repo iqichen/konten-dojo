@@ -64,7 +64,7 @@ class TableDangerTests(TestCase):
         self.assertIsNone(build_table_danger(dict(decision, defense=None)))
         self.assertIsNone(build_table_danger(dict(decision, opponent_threats=None)))
 
-    def test_live_ui_and_choice_share_one_evaluation(self):
+    def test_opening_ui_defers_evaluation_until_live_choice(self):
         with (patch("backend.engine.session.SatoriModel.get") as get_model,
               patch("backend.engine.session.PlayerState") as player):
             player.return_value.configure_mock(last_decision=None, at_turn=1, at_furiten=False,
@@ -73,8 +73,13 @@ class TableDangerTests(TestCase):
             evaluate.return_value = self.decision()
             session = GameSession(seed=3104, human_seat=2, init_state={"oya": 2})
             first = session.get_ui_state()
-            self.assertIsNotNone(first["table_danger"])
+            self.assertIsNone(first["table_danger"])
             self.assertEqual(session.get_ui_state()["table_danger"], first["table_danger"])
+            get_model.assert_not_called()
+            player.assert_not_called()
+            session._sync_player(2, session.obs_map[2])
+            session._refresh_table_danger(first, forced=False)
+            self.assertIsNotNone(session._table_danger)
             legal = session.obs_map[2].legal_actions()
             chosen = legal[next(a["idx"] for a in first["legal_actions"] if a["kind"] == "discard")]
             with (patch("backend.engine.session.selected_row", return_value={"action_id": 1}),

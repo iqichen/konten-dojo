@@ -239,13 +239,40 @@ def menu_label(row, rows, fallback=None):
     return label
 
 
+def copy_payload(value):
+    """Detach native JSON containers without deepcopy's per-scalar bookkeeping."""
+    if type(value) is dict:
+        return {k: copy_payload(v) for k, v in value.items()}
+    if type(value) is list:
+        return [copy_payload(v) for v in value]
+    if value is None or type(value) in (str, int, float, bool):
+        return value
+    return deepcopy(value)
+
+
 def decode_actions(analysis):
     """Keep native identity and raw probability even when several rows share a slot."""
+    return _decode_actions(analysis, deepcopy)
+
+
+def decode_screen_actions(menu):
+    """Borrow nested actor data only for this tick. Detach before retaining a snapshot."""
+    return _decode_actions({"actions": menu}, None)
+
+
+def _decode_actions(analysis, clone):
     seen = set()
     rows = []
     table = analysis.get("defense")
     for source in analysis["actions"]:
-        row = deepcopy(source)
+        if clone is None:
+            row = dict(source)
+        elif table is not None and "defense" in source:
+            # Native rows alias the table. The slot-specific copy below replaces
+            # this field, so never traverse the same defense tree twice.
+            row = clone(dict(source, defense=None))
+        else:
+            row = clone(source)
         move = _move(row)
         slot = _slot(move)
         native = row["action_id"]
@@ -260,7 +287,7 @@ def decode_actions(analysis):
                    label=mjai_to_label(display, slot))
         if kind in ("dahai", "reach"):
             if table is not None:
-                row["defense"] = deepcopy(table[slot % 100])
+                row["defense"] = clone(table[slot % 100])
             defense = row.get("defense")
             if defense is not None and defense.get("tile", slot % 100) != slot % 100:
                 raise ValueError("Defense table tile mismatch")

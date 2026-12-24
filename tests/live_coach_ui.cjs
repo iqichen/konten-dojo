@@ -98,9 +98,10 @@ async function run(browser) {
       if (path === "/" || path.startsWith("/static/")) return route.continue();
       if (path === "/favicon.ico") return route.fulfill({status:204});
       if (path === "/api/state") return route.fulfill({json:start});
+      if (path === "/api/health") return route.fulfill({json:{model_tag:start.model_tag}});
     }
     if (url.origin === origin && path === "/api/puzzle/prefetch" && req.method() === "POST") {
-      assert.match(url.search, /^\?enabled=(true|false)$/);
+      assert.match(url.searchParams.get("enabled"), /^(true|false)$/);
       return route.fulfill({json:{ok:true}});
     }
     if (url.origin === origin && path === "/api/puzzle" && req.method() === "POST") {
@@ -161,9 +162,9 @@ async function run(browser) {
   }
 
   await page.goto(origin + "/");
-  await page.waitForFunction(() => gState && pzData && !pzLoading);
+  await page.waitForFunction(() => gState && activeTab === "play" && !pzLoading);
   await page.evaluate(() => setBotSpeed(200));
-  await page.locator('[data-mode="play"]').click();
+  assert.equal(await page.locator('[data-mode="play"].active').count(), 1);
   await two.waitFor();
   await empty();
 

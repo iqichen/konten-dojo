@@ -11,6 +11,7 @@ from weakref import WeakSet
 import numpy as np
 
 from .bundle import load_bundle
+from .rollout_bridge import project_puzzle_history, puzzle_event_filter
 from .satori_live_runner import live_runner
 from .satori_identity import DEFAULT_BOT, MODEL_DISPLAY_NAME, MODEL_TAG
 from .satori_actions import (
@@ -22,7 +23,7 @@ from .satori_actions import (
 from .satori_batch import CudaBatchRunner, GPU_ROLLOUT_SLOT, RolloutScheduler, _budget, _sequence_batches
 from .satori_scoring import (
     DISP_TEMP, Q_BAD_MIN, Q_BEST_MAX, decision_loss, display_weight, grade_q,
-    normalize_decision,
+    normalize_decision, normalize_puzzle_decision,
 )
 from .satori_state import PlayerState, visible_event
 
@@ -49,6 +50,30 @@ DIFFICULTY_PRESETS = {
     },
 }
 DIFFICULTY_PROFILES = DIFFICULTY_PRESETS
+
+
+def _last_outcome_arrays(torch, outputs, batch):
+    """Gather the last real frame of each padded history, one transfer per dtype."""
+    ends = [len(rows) - 1 for _, rows in batch]
+    groups = {}
+    for key, tensor in outputs.items():
+        last = torch.stack([tensor[i, end] for i, end in enumerate(ends)])
+        groups.setdefault(last.dtype, []).append((key, last))
+
+    arrays = dict.fromkeys(outputs)
+    for group in groups.values():
+        if len(group) == 1:
+            key, last = group[0]
+            arrays[key] = last.cpu().numpy()
+            continue
+        # Flatten only after gathering. No padding, casting or numeric reduction.
+        packed = torch.cat([last.reshape(-1) for _, last in group]).cpu().numpy()
+        offset = 0
+        for key, last in group:
+            end = offset + math.prod(last.shape)
+            arrays[key] = packed[offset:end].reshape(last.shape)
+            offset = end
+    return arrays
 
 
 def _choose(rows, difficulty, rng):
@@ -166,7 +191,10 @@ class SatoriModel(AbstractContextManager):
 
         def project(item):
             events, seat = item
-            hands = engine._project(events, seat, self.bot)
+            if private is None:
+                hands = engine._project(events, seat, self.bot)
+            else:
+                hands = project_puzzle_history(engine, events, seat, self.bot, private)
             if len(hands) != 1 or not hands[0] or hands[0][-1][0] != len(events) - 1:
                 return []
             return hands[0]
@@ -187,17 +215,19 @@ class SatoriModel(AbstractContextManager):
             out = self.engine.model.forward_sequence(cells.to("cuda", non_blocking=True),
                                                      masks.to("cuda", non_blocking=True), need_outcome=True)
             # Right padding cannot affect earlier causal frames. Never decode padding.
-            last = {k: torch.stack([v[i, len(rows)-1] for i, (_, rows) in enumerate(batch)]).cpu().numpy()
-                    for k, v in out.items()}
+            last = _last_outcome_arrays(torch, out, batch)
             for i, (index, rows) in enumerate(batch):
                 final = {k: v[i:i+1] for k, v in last.items()}
                 decoded = self.engine._decode_hand(rows[-1:], final, items[index][1], self.bot, 0)
                 if decoded:
-                    results[index] = normalize_decision(decoded[0])
+                    # Only the pinned decoder guarantees a fresh tree per frame.
+                    results[index] = (normalize_puzzle_decision(decoded[0], owned=True)
+                                      if private is not None else normalize_decision(decoded[0]))
 
         with self._infer_lock:
             self._check()
             engine = self.engine
+            private = puzzle_event_filter(engine)
             projected = enumerate(self._encode_pool.map(project, items))
         for batch in _sequence_batches((pair for pair in projected if pair[1]), frame_limit=256):
             with self._infer_lock, _budget(True):

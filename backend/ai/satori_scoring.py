@@ -4,7 +4,7 @@ import math
 from numbers import Real
 
 from backend.analysis.opponent_pressure import estimate_opponent_pressure, seat_riichi
-from .satori_actions import TILE_NAMES_37, decode_actions, mjai_to_deaka
+from .satori_actions import TILE_NAMES_37, _decode_actions, copy_payload, mjai_to_deaka
 from .satori_identity import MODEL_TAG
 
 DISP_TEMP = 0.85
@@ -108,9 +108,18 @@ def build_table_danger(decision, riichi_declared=None, hand_tiles=None, board=No
 
 
 def normalize_decision(analysis):
+    return _normalize_decision(analysis, deepcopy)
+
+
+def normalize_puzzle_decision(analysis, *, owned=False):
+    """Only transfer metadata from a freshly decoded, single-use native result."""
+    return _normalize_decision(analysis, copy_payload, owned=owned)
+
+
+def _normalize_decision(analysis, clone, *, owned=False):
     if analysis is None:
         return None
-    rows = decode_actions(analysis)
+    rows = _decode_actions(analysis, clone)
     if not rows:
         return None
     for row in rows:
@@ -134,13 +143,19 @@ def normalize_decision(analysis):
     best = rows[0]
     if best["q_loss"] not in (None, 0.):
         raise ValueError("Best action must have zero relative loss")
-    return dict(model_tag=MODEL_TAG, metadata=deepcopy(analysis.get("metadata", {})),
-                policy=deepcopy(analysis.get("policy")), actions=rows, candidates=rows,
+    # analyze() allocates these trees per decision. Actions above already own
+    # separate copies of the table entries, moves and ledgers they reference.
+    def field(name, default=None):
+        value = analysis.get(name, default)
+        return value if owned else clone(value)
+
+    return dict(model_tag=MODEL_TAG, metadata=field("metadata", {}),
+                policy=field("policy"), actions=rows, candidates=rows,
                 top=rows[:5], num_legal=len(rows), best_q=0., chosen_q=best["q"],
                 greedy_idx=best["idx"], chosen_idx=best["idx"], mjai=best["mjai"],
                 best_action_id=best["action_id"], chosen_action_id=best["action_id"],
                 chosen=best, kan_tile_idx=None,
-                value_dist=deepcopy(analysis.get("value_dist")),
-                opponent_threats=deepcopy(analysis.get("opponent_threats")),
-                defense=deepcopy(analysis.get("defense")), model_axes=best["model_axes"],
-                ledger_vs_best=deepcopy(analysis.get("ledger_vs_best")))
+                value_dist=field("value_dist"),
+                opponent_threats=field("opponent_threats"),
+                defense=field("defense"), model_axes=best["model_axes"],
+                ledger_vs_best=field("ledger_vs_best"))

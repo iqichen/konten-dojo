@@ -93,7 +93,7 @@ function _applyDockModeUi(dockMode) {
 
   const seg = document.getElementById("modeSeg");
   if (seg) {
-    const idxMap = { puzzle: "0", play: "1", paipu: "2" };
+    const idxMap = { play: "0", puzzle: "1", paipu: "2" };
     seg.setAttribute("data-idx", idxMap[dockMode] || "0");
     seg.querySelectorAll(".mode-seg-btn").forEach(b => {
       b.classList.toggle("active", b.getAttribute("data-mode") === dockMode);
@@ -160,17 +160,28 @@ async function convertPlayToPuzzle() {
 
 const prefetchClient = globalThis.crypto?.randomUUID?.() || Date.now() + "-" + Math.random();
 let prefetchTimer, prefetchKey;
+function puzzlePrefetchTarget() {
+  return "&stage=" + encodeURIComponent(pzStage) + "&level=" + encodeURIComponent(pzLevel)
+    + "&num_choices=" + pzNumChoices;
+}
+
+function warmFirstPuzzle() {
+  // One server-side generation only. Do not consume the question or start a heartbeat.
+  fetch("/api/puzzle/prefetch?enabled=true&first_only=true" + puzzlePrefetchTarget(),
+    {method:"POST"}).catch(() => {});
+}
+
 function setPuzzlePrefetch(enabled) {
   if (typeof document.hidden !== "boolean") return;
   enabled = enabled && !document.hidden;
-  const target = "&stage=" + encodeURIComponent(pzStage) + "&level=" + encodeURIComponent(pzLevel)
-    + "&num_choices=" + pzNumChoices;
+  if (!enabled && prefetchKey === undefined) return;
+  const target = puzzlePrefetchTarget();
   const key = enabled ? target : false;
   if (prefetchKey === key) return;
   clearTimeout(prefetchTimer);
   prefetchKey = key;
   if (enabled) prefetchTimer = setTimeout(() => {
-    prefetchKey = undefined;
+    prefetchKey = null;
     setPuzzlePrefetch(activeTab === "puzzle" && !libraryOpen);
   }, 25000);
   fetch("/api/puzzle/prefetch?enabled=" + enabled + "&client_id=" + encodeURIComponent(prefetchClient) + target,
@@ -1084,7 +1095,10 @@ initHandHoverHighlight("pzHumanHand", "pzTableWrap");
     if (params.has("review")) {
       return openPaipuReview(params.get("review"), params.get("seat"));
     }
-    await switchTab("puzzle");
-    if (!libraryOpen && !gState && !busy) ensurePlayState();
+    if (["level", "stage", "num_choices"].some(key => params.has(key))) {
+      return switchTab("puzzle");
+    }
+    switchTab("play");
+    warmFirstPuzzle();
   }
 })();

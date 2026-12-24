@@ -7,7 +7,15 @@ import time
 import webbrowser
 from backend.ai.satori_identity import MODEL_DISPLAY_NAME
 from backend import APP_VERSION
-from backend.api.server import app
+
+
+def _preimport_torch():
+    # Python's module lock also gates the regular import in bundle._check_cuda.
+    # Leave device probing and the CPU fallback to that single initialization path.
+    try:
+        import torch  # noqa: F401
+    except Exception:
+        pass
 
 
 class _QuietPollFilter(logging.Filter):
@@ -28,6 +36,10 @@ def _open_browser_when_ready(host: str, port: int):
 
 
 def main():
+    if os.getenv("DOJO_SKIP_WARMUP") != "1":
+        threading.Thread(target=_preimport_torch, name="torch-import", daemon=True).start()
+
+    from backend.api.server import app
     import uvicorn
 
     if os.name == "nt":

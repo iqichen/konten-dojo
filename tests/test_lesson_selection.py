@@ -1,7 +1,10 @@
 """Self-contained examples. No checkpoint, service, opponent hands or rollout."""
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from copy import deepcopy
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -43,7 +46,6 @@ class LessonSelection(unittest.TestCase):
             self.bank = PuzzleBank()
 
     def test_padded_outcomes_decode_last_real_frame_and_keep_input_order(self):
-        from contextlib import nullcontext
         import numpy as np
 
         class Buffer(np.ndarray):
@@ -80,7 +82,6 @@ class LessonSelection(unittest.TestCase):
         self.assertEqual(result, [(2, 1, 21), None, (1, 2, 12)])
 
     def test_directed_actor_waits_for_target_and_keeps_multiple_snapshots(self):
-        from contextlib import nullcontext
         from backend.puzzle import puzzle_gen
         self.bank.model._encode_pool = SimpleNamespace(map=map)
         snap = snapshot(.7)
@@ -107,7 +108,6 @@ class LessonSelection(unittest.TestCase):
         self.assertEqual(env.clone.call_count, 3)
 
     def test_tick_preemption_keeps_first_snapshot(self):
-        from contextlib import nullcontext
         from backend.puzzle import puzzle_gen
         item = snapshot(.07)
         env = SimpleNamespace(round_wind=0, kyoku_idx=0, honba=0, melds=[[]]*4,
@@ -338,6 +338,239 @@ class LessonSelection(unittest.TestCase):
                 self.bank.warmup()
             rollout.assert_called_once()
             self.assertEqual(rollout.call_args.kwargs["target_stage"], "all")
+
+    def test_promoted_warmup_is_claimed_once_by_two_concurrent_requests(self):
+        started = Event()
+
+        def build(stage, count, cancelled=None, level=None, **kwargs):
+            if cancelled is None:
+                return {"puzzle_id": "second"}, {}
+            started.set()
+            self.assertTrue(kwargs["generation"].promoted.wait(2))
+            self.assertFalse(cancelled())
+            return {"puzzle_id": "first"}, {}
+
+        with (patch.object(self.bank, "start_worker"),
+              patch.object(self.bank, "_build_one_puzzle", side_effect=build) as generate,
+              ThreadPoolExecutor(3) as threads):
+            warm = threads.submit(self.bank.warmup)
+            self.assertTrue(started.wait(2))
+            requests = [threads.submit(self.bank.get_puzzle) for _ in range(2)]
+            warm.result(2)
+            self.assertCountEqual([r.result(2)["puzzle_id"] for r in requests], ["first", "second"])
+            self.assertEqual(generate.call_count, 2)
+        self.assertFalse(self.bank._ready)
+        self.assertFalse(self.bank._inflight)
+        self.assertEqual(self.bank._pause_bg, 0)
+
+    def test_promoted_warmup_continues_past_first_batch(self):
+        started = Event()
+        item = self.scored(.035, 98)
+        item.update(stage="all", outcome_rows=item["valid_cands"])
+
+        def rollout(**kwargs):
+            if not started.is_set():
+                task = self.bank._inflight[self.bank.DEFAULT_KEY]
+                started.set()
+                self.assertTrue(task.promoted.wait(2))
+                self.assertFalse(kwargs["cancel_check"]())
+                return []
+            return [(["all"], item)]
+
+        with (patch.object(self.bank, "start_worker"),
+              patch.object(self.bank, "_sample_target_turn", return_value=6) as target,
+              patch.object(self.bank, "_rollout_batch_rounds", side_effect=rollout) as simulate,
+              ThreadPoolExecutor(2) as threads):
+            warm = threads.submit(self.bank.warmup)
+            self.assertTrue(started.wait(2))
+            request = threads.submit(self.bank.get_puzzle)
+            warm.result(2)
+            self.assertEqual(request.result(2)["replay"]["seed"], 98)
+            target.assert_called_once()
+            self.assertEqual(simulate.call_count, 2)
+
+    def test_other_room_interrupts_warmup_and_keeps_snapshots(self):
+        started = Event()
+        item = self.scored(.07, 20)
+        item.update(outcome_rows=item["valid_cands"])
+
+        def rollout(**kwargs):
+            started.set()
+            with self.bank._worker_cv:
+                self.assertTrue(self.bank._worker_cv.wait_for(kwargs["cancel_check"], 2))
+            return [(["all", "efficiency"], item)]
+
+        with (patch.object(self.bank, "start_worker"),
+              patch.object(self.bank, "_sample_target_turn", return_value=6),
+              patch.object(self.bank, "_rollout_batch_rounds", side_effect=rollout) as simulate,
+              ThreadPoolExecutor(2) as threads):
+            warm = threads.submit(self.bank.warmup)
+            self.assertTrue(started.wait(2))
+            request = threads.submit(self.bank.get_puzzle, "efficiency", 4, "silver")
+            warm.result(2)
+            self.assertEqual(request.result(2)["replay"]["seed"], 20)
+            simulate.assert_called_once()
+        self.assertFalse(self.bank._inflight)
+        self.assertFalse(self.bank.pool["all"])
+
+    def test_failed_warmup_releases_waiter_and_allows_retry(self):
+        started = Event()
+
+        def build(stage, count, cancelled=None, level=None, **kwargs):
+            if cancelled is None:
+                return {"puzzle_id": "retry"}, {}
+            started.set()
+            self.assertTrue(kwargs["generation"].promoted.wait(2))
+            raise ValueError("warmup failure")
+
+        with (patch.object(self.bank, "start_worker"),
+              patch.object(self.bank, "_build_one_puzzle", side_effect=build),
+              ThreadPoolExecutor(2) as threads):
+            warm = threads.submit(self.bank.warmup)
+            self.assertTrue(started.wait(2))
+            request = threads.submit(self.bank.get_puzzle)
+            with self.assertRaisesRegex(ValueError, "warmup failure"):
+                warm.result(2)
+            self.assertEqual(request.result(2)["puzzle_id"], "retry")
+        self.assertFalse(self.bank._inflight)
+        self.assertFalse(self.bank._prefetch_active)
+        self.assertEqual(self.bank._pause_bg, 0)
+
+    def test_prefetch_handoff_preserves_running_job(self):
+        bank = self.bank
+        bank._prefetch_target = ("efficiency", 4, "silver")
+        started = Event()
+        finish = bank._finish_generation
+
+        def build(stage, count, cancelled, level, *, generation):
+            started.set()
+            self.assertTrue(generation.promoted.wait(2))
+            self.assertFalse(cancelled())
+            return {"puzzle_id": "prefetched"}, {}
+
+        def finish_once(key, puzzle):
+            finish(key, puzzle)
+            raise StopIteration  # exit the worker loop without leaving a daemon
+
+        with (patch.object(bank, "start_worker"),
+              patch.object(bank, "_finish_generation", side_effect=finish_once),
+              patch.object(bank, "_build_one_puzzle", side_effect=build) as generate,
+              ThreadPoolExecutor(2) as threads):
+            worker = threads.submit(bank._worker_loop)
+            self.assertTrue(started.wait(2))
+            request = threads.submit(bank.get_puzzle, "efficiency", 4, "silver")
+            with self.assertRaises(StopIteration):
+                worker.result(2)
+            self.assertEqual(request.result(2)["puzzle_id"], "prefetched")
+            generate.assert_called_once()
+        self.assertFalse(bank._inflight)
+        self.assertFalse(bank._ready)
+
+    def test_promoted_miss_does_not_repeat_entire_budget(self):
+        bank = self.bank
+        started = Event()
+
+        def empty(**kwargs):
+            task = bank._inflight[bank.DEFAULT_KEY]
+            started.set()
+            self.assertTrue(task.promoted.wait(2))
+            return []
+
+        with (patch.object(bank, "start_worker"),
+              patch.object(bank, "_rollout_batch_rounds", side_effect=empty) as simulate,
+              ThreadPoolExecutor(2) as threads):
+            warm = threads.submit(bank.warmup)
+            self.assertTrue(started.wait(2))
+            request = threads.submit(bank.get_puzzle)
+            warm.result(2)
+            with self.assertRaisesRegex(RuntimeError, bank.NO_LESSON):
+                request.result(2)
+            self.assertEqual(simulate.call_count, bank.MAX_BATCHES)
+        self.assertFalse(bank._inflight)
+        self.assertEqual(bank._pause_bg, 0)
+
+    def test_live_tick_scores_four_and_keeps_unseen_seeds(self):
+        from backend.puzzle import puzzle_gen as gen
+        bank = self.bank
+        bank._recent_seeds.append(99)
+        seeds = [99, 1, 2, 3, 4, 5, 1]
+        bank._batch_rounds = len(seeds)
+        sample = self.scored(.07, 1)
+        bank.model.is_cuda = True
+
+        def score(inputs):
+            self.assertFalse(bank.lock.locked())
+            self.assertEqual(len(inputs), 4)
+            return [{"candidates": sample["valid_cands"]}] * 4
+
+        bank.model.evaluate_puzzle_batch = Mock(side_effect=score)
+        env = SimpleNamespace(round_wind=0, kyoku_idx=0, honba=0, melds=[[]]*4,
+                              riichi_declared=[False]*4, mjai_log=sample["kyoku_events"],
+                              clone=lambda: SimpleNamespace(hands=[HAND]))
+
+        def advance(lane, rounds):
+            for r in rounds:
+                r["turn_counts"] = [SimpleNamespace(turn=6)] * 4
+            return [sample["valid_cands"], [], [], []] * len(rounds)
+
+        with (patch.object(bank, "_deal_round", side_effect=[(s, env, {0: object()}) for s in seeds]),
+              patch.object(bank, "_sample_target_turn", return_value=6),
+              patch.object(bank, "_classify_scenarios", return_value=("efficiency", ["efficiency", "all"], 1)),
+              patch.object(gen, "actor_lane", return_value=nullcontext(SimpleNamespace(size=len(seeds)*4))),
+              patch.object(gen, "advance_tables", side_effect=advance) as tick,
+              patch.object(gen, "table_actions", return_value={}),
+              patch.object(gen, "screen_topic", return_value=(1., sample["rule_cache"])),
+              patch.object(gen, "rule_snapshot", return_value=sample["state"]),
+              patch.object(gen, "compute_hand_shanten_waits", return_value=(1, [])),
+              patch.object(gen, "compute_ron_tiles", return_value=[]),
+              patch.object(gen, "extract_hidden_hands", return_value={})):
+            puzzle, _ = bank._build_one_puzzle("efficiency", 4, level="silver")
+        tick.assert_called_once()
+        bank.model.evaluate_puzzle_batch.assert_called_once()
+        self.assertEqual(puzzle["replay"]["seed"], 1)
+        for topic in ("all", "efficiency"):
+            remaining = {bank._snap_seed(s): s for s in bank.pool[topic]}
+            self.assertEqual(set(remaining), {2, 3, 4, 5})
+            self.assertNotIn("outcome_rows", remaining[5])
+            self.assertIn("outcome_rows", remaining[2])
+
+    def test_incremental_groups_and_partial_tail_are_scored_only_once(self):
+        bank = self.bank
+        bank.model.is_cuda = True
+        items = [self.scored(.03, i) for i in range(9)]
+        items[-1] = self.scored(.07, 8)
+        bank.model.evaluate_puzzle_batch = Mock(side_effect=[
+            [{"candidates": s["valid_cands"]} for s in items[i:i+4]] for i in (0, 4, 8)])
+
+        def rollout(*, on_tick, **kwargs):
+            collected = [(["efficiency"], item) for item in items]
+            for count, calls in ((2, 0), (4, 1), (7, 1), (9, 2)):
+                self.assertFalse(on_tick(collected[:count]))
+                self.assertEqual(bank.model.evaluate_puzzle_batch.call_count, calls)
+            return collected
+
+        with (patch.object(bank, "_sample_target_turn", return_value=6),
+              patch.object(bank, "_rollout_batch_rounds", side_effect=rollout) as simulate):
+            puzzle, _ = bank._build_one_puzzle("efficiency", 4, level="silver")
+        simulate.assert_called_once()
+        self.assertEqual(puzzle["replay"]["seed"], 8)
+        self.assertEqual([len(c.args[0]) for c in bank.model.evaluate_puzzle_batch.call_args_list],
+                         [4, 4, 1])
+
+    def test_pool_drains_past_sixteen_before_new_rollout(self):
+        bank = self.bank
+        bank.model.is_cuda = True
+        items = [self.scored(.07, i) for i in range(17)]
+        bank.pool["efficiency"] = items.copy()
+        bank.model.evaluate_puzzle_batch = Mock(
+            side_effect=[[None] * 4 for _ in range(4)] + [[{"candidates": items[0]["valid_cands"]}]])
+        with (patch.object(bank, "_sample_target_turn", return_value=6),
+              patch.object(bank, "_rollout_batch_rounds") as simulate):
+            puzzle, _ = bank._build_one_puzzle("efficiency", 4, level="silver")
+        simulate.assert_not_called()
+        self.assertEqual(puzzle["replay"]["seed"], 0)
+        self.assertEqual([len(c.args[0]) for c in bank.model.evaluate_puzzle_batch.call_args_list],
+                         [4, 4, 4, 4, 1])
 
     def test_short_foreground_request_still_interrupts_warmup(self):
         def build(stage, count, cancelled, level, **kwargs):

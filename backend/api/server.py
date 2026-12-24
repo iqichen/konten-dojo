@@ -209,14 +209,12 @@ def _foreground(handler):
 
 
 @app.get("/api/state")
-@_foreground
 def api_state():
     with _session_lock:
         return get_session().get_ui_state()
 
 
 @app.post("/api/new_game")
-@_foreground
 def api_new_game(req: NewGameReq):
     sess = GameSession(req.game_mode, req.difficulties, req.auto_riichi_tsumogiri)
     return _replace_session(sess, sess.get_ui_state())
@@ -302,9 +300,13 @@ def api_public_rollout(req: PublicRolloutReq):
 @app.post("/api/puzzle/prefetch")
 def api_puzzle_prefetch(enabled: bool, client_id: Optional[str] = None,
                         stage: Optional[str] = None, num_choices: Optional[int] = None,
-                        level: Optional[str] = None):
+                        level: Optional[str] = None, first_only: bool = False):
     try:
-        get_puzzle_bank().set_prefetch(enabled, client_id, stage=stage, num_choices=num_choices, level=level)
+        bank = get_puzzle_bank()
+        if enabled and first_only:
+            bank.request_first(stage, num_choices, level)
+        else:
+            bank.set_prefetch(enabled, client_id, stage=stage, num_choices=num_choices, level=level)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"ok": True}

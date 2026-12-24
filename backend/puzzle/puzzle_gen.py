@@ -4,7 +4,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -34,6 +34,7 @@ from backend.puzzle.lesson_quality import (
 )
 from backend.analysis.public_rollout import PublicRun
 from backend.ai.satori_state import TurnCounter
+from backend.ai.satori_actions import copy_payload, decode_screen_actions
 from backend.ai.satori_scoring import build_table_danger
 from backend.engine.seat_history import public_history
 from backend.engine.board_utils import rule_snapshot
@@ -43,13 +44,20 @@ from backend.ai.satori_engine import (
     grade_q,
     SatoriModel,
     TILE_CN,
-    decode_actions,
     mjai_to_deaka,
     tile136_to_mjai,
 )
 
 
 PrefetchKey = Tuple[str, int, str]
+
+
+@dataclass
+class _Generation:
+    promoted: threading.Event = field(default_factory=threading.Event)
+    first: bool = False
+    claimed: Optional[dict] = None
+    exhausted: bool = False
 
 
 @dataclass
@@ -106,6 +114,8 @@ class PuzzleBank:
     READY_LIMIT = 24
     DEFAULT_KEY = ("all", 4, "gold")
     MAX_BATCHES = 8
+    SCORE_GROUP = 4
+    NO_LESSON = "未能生成足够有效选项的题目，请重试"
     POOL_CAP = 40
     ANALYSIS_CACHE_LIMIT = 20
     SCENARIO_CN = TOPIC_NAMES
@@ -118,6 +128,9 @@ class PuzzleBank:
 
         self._batch_rounds = self.model.hw_profile["batch_rounds"]
         self._worker_cv = threading.Condition()
+        # One actor lane. Serialize misses, but allow ready hits during inference.
+        self._request_lock = threading.Lock()
+        self._inflight: Dict[PrefetchKey, _Generation] = {}
         self._worker_started = False
         self._pause_bg = 0
         self._foreground_epoch = 0
@@ -126,6 +139,7 @@ class PuzzleBank:
         self._prefetch_after = 0.
         self._prefetch_active = False
         self._prefetch_target: Optional[PrefetchKey] = None
+        self._first_target: Optional[PrefetchKey] = None
         self._ready = OrderedDict()
         self._retry = {}
         self._job_metas: Dict[str, dict] = {}
@@ -139,12 +153,22 @@ class PuzzleBank:
             t.start()
             self._worker_started = True
 
+    @staticmethod
+    def _public_actions(options):
+        keys = ("action_idx", "action_id", "native_mjai", "mjai_type", "pai", "consumed")
+        counts = ("shanten", "ukeire", "ukeire_kinds")
+        return [{**{k: copy_payload(o.get(k)) for k in keys}, **{k: o[k] for k in counts if k in o}}
+                for o in options]
+
     def _store_job_meta(self, puzzle_id: str, job_meta: dict):
+        # Retain only the detached fields used by public_inputs, never the
+        # published option trees or their mutable native actions.
+        record = dict(kyoku_events=copy_payload(job_meta["kyoku_events"]),
+                      pov_seat=job_meta["pov_seat"],
+                      all_legal=self._public_actions(job_meta["all_legal"]),
+                      ranked_keys=tuple(option_key(row) for row in job_meta.get("ranked") or ()))
         with self.lock:
-            self._job_metas[puzzle_id] = {k: job_meta[k] for k in (
-                "kyoku_events", "pov_seat", "all_legal")}
-            self._job_metas[puzzle_id]["ranked_keys"] = tuple(
-                option_key(row) for row in job_meta.get("ranked") or ())
+            self._job_metas[puzzle_id] = record
             if len(self._job_metas) > self.ANALYSIS_CACHE_LIMIT:
                 del self._job_metas[next(iter(self._job_metas))]
 
@@ -154,15 +178,12 @@ class PuzzleBank:
             if not meta:
                 raise ValueError("这道题的模拟数据已过期，请重新打开题目")
             seat = meta["pov_seat"]
-            keys = ("action_idx", "action_id", "native_mjai", "mjai_type", "pai", "consumed")
-            counts = ("shanten", "ukeire", "ukeire_kinds")
-            actions = [{**{k: o.get(k) for k in keys}, **{k: o[k] for k in counts if k in o}}
-                       for o in meta["all_legal"]]
+            actions = self._public_actions(meta["all_legal"])
             # Displayed contrasts can differ from policy ranks. Keep every free
             # action addressable by its native ID after the displayed pair.
             order = {key: i for i, key in enumerate(meta.get("ranked_keys", ()))}
             actions.sort(key=lambda row: order.get(option_key(row), len(order)))
-            return public_history(meta["kyoku_events"], seat), seat, actions
+            return copy_payload(public_history(meta["kyoku_events"], seat)), seat, actions
 
     def start_analysis(self, events, seat, options, n, other_idx=None, other_id=None):
         if n != 500 or len(options) < 2:
@@ -210,14 +231,20 @@ class PuzzleBank:
             return dict(job.result, job_id=job_id, status=job.status, model_tag=self.model.tag)
 
     @contextmanager
-    def pause_background(self):
+    def pause_background(self, request_key=None):
         """Signal even a request that finishes between two prefetch ticks."""
         with self._worker_cv:
+            task = self._inflight.get(request_key)
+            if request_key is not None:
+                self._first_target = None
+                self._prefetch_target = request_key
+                if task is not None:
+                    task.promoted.set()
             self._pause_bg += 1
             self._foreground_epoch += 1
             self._worker_cv.notify_all()
         try:
-            yield
+            yield task
         finally:
             with self._worker_cv:
                 self._prefetch_after = time.monotonic() + .15
@@ -234,32 +261,71 @@ class PuzzleBank:
         now = time.monotonic()
         return any(expiry > now for expiry in self._prefetch_clients.values())
 
+    def _begin_generation(self, key, *, first=False):
+        # All publication and ownership changes happen under _worker_cv.
+        self._prefetch_active = True
+        task = self._inflight[key] = _Generation(first=first)
+        return task
+
+    def _finish_generation(self, key, puzzle):
+        with self._worker_cv:
+            task = self._inflight.pop(key)
+            try:
+                if puzzle is not None:
+                    if self._first_target == key:
+                        self._first_target = None
+                    if task.promoted.is_set():
+                        task.claimed = puzzle
+                    else:
+                        self._enqueue(key, puzzle)
+                    self._retry.pop(key, None)
+            finally:
+                self._prefetch_active = False
+                self._worker_cv.notify_all()
+
     def warmup(self):
         """One normal actor batch captures the default 96-seat graph on CUDA."""
         with self._worker_cv:
-            if (self._prefetch_active or self._prefetch_target or self._prefetch_clients is not None
+            if (self._prefetch_active or self._prefetch_target
                     or self._pause_bg or self._worker_started or self._ready.get(self.DEFAULT_KEY)):
                 return
-            self._prefetch_active = True
+            task = self._begin_generation(self.DEFAULT_KEY, first=True)
             epoch = self._foreground_epoch
 
         def cancelled():
             with self._worker_cv:
-                return bool(epoch != self._foreground_epoch or self._pause_bg or self._pending() or self._prefetch_target
-                            or self._prefetch_clients is not None)
+                if task.promoted.is_set():
+                    return False
+                target = self._first_target or self._prefetch_target
+                return bool(epoch != self._foreground_epoch or self._pause_bg or self._pending()
+                            or (target and target != self.DEFAULT_KEY))
 
+        built = None
         try:
             stage, count, level = self.DEFAULT_KEY
-            built = self._build_one_puzzle(stage, count, cancelled, level, max_batches=1)
-            if built:
-                with self._worker_cv:
-                    self._enqueue(self.DEFAULT_KEY, built[0])
+            built = self._build_one_puzzle(stage, count, cancelled, level, max_batches=1,
+                                           generation=task)
         except InterruptedError:
             pass
         finally:
-            with self._worker_cv:
-                self._prefetch_active = False
-                self._worker_cv.notify_all()
+            self._finish_generation(self.DEFAULT_KEY, built[0] if built else None)
+
+    def request_first(self, stage=None, num_choices=None, level=None):
+        """One live puzzle for the opening play screen, independent of tab leases."""
+        room = LEVEL_ALIASES.get(level, level) if level is not None else self.DEFAULT_KEY[2]
+        if room not in LEVELS:
+            raise ValueError("未知的训练场")
+        count = self.DEFAULT_KEY[1] if num_choices is None else self._normalize_num_choices(num_choices)
+        key = (self._normalize_stage(stage), count, room)
+        with self._worker_cv:
+            # A late startup hint must not override a subsequent puzzle request.
+            if ((self._pause_bg and self._prefetch_target)
+                    or (self._prefetch_clients and self._prefetch_enabled)):
+                return
+            self._first_target = None if self._ready.get(key) else key
+            if self._first_target:
+                self.start_worker()
+            self._worker_cv.notify_all()
 
     def set_prefetch(self, enabled, client_id=None, *, stage=None, num_choices=None, level=None):
         with self._worker_cv:
@@ -276,6 +342,7 @@ class PuzzleBank:
                 self._prefetch_clients.pop(client_id, None)
             self._prefetch_after = time.monotonic() + .15
             if enabled:
+                self._first_target = None
                 self._prefetch_target = (
                     old_stage if stage is None else self._normalize_stage(stage),
                     old_count if num_choices is None else self._normalize_num_choices(num_choices),
@@ -320,20 +387,22 @@ class PuzzleBank:
                         self._worker_cv.wait()
                         continue
                     job = self._pending()
-                    target = self._prefetch_target
+                    first = self._first_target
+                    target = first or self._prefetch_target
                     if not self._pause_bg and job:
                         break
                     delay = None
-                    if not self._pause_bg and self._prefetch_enabled and target:
+                    if not self._pause_bg and target and (first or self._prefetch_enabled):
                         now = time.monotonic()
                         key = target
-                        if len(self._ready.get(key, ())) < self.READY_PER_KEY:
+                        if len(self._ready.get(key, ())) < (1 if first else self.READY_PER_KEY):
                             retry_at = self._retry.get(key, (0, 0))[1]
                             delay = max(self._prefetch_after, retry_at) - now
                             if delay <= 0:
                                 break
                     self._worker_cv.wait(delay)
-                self._prefetch_active = job is None
+                if not job:
+                    task = self._begin_generation(key, first=bool(first))
                 epoch = self._foreground_epoch
             if job:
                 try:
@@ -356,30 +425,31 @@ class PuzzleBank:
 
             def cancelled():
                 with self._worker_cv:
-                    return bool(epoch != self._foreground_epoch or not self._prefetch_enabled
+                    if task.promoted.is_set():
+                        return False
+                    return bool(epoch != self._foreground_epoch
+                                or not (self._first_target or self._prefetch_enabled)
                                 or self._pause_bg or self._pending()
-                                or target != self._prefetch_target)
+                                or target != (self._first_target or self._prefetch_target))
 
             built = None
             try:
-                built = self._build_one_puzzle(key[0], key[1], cancelled, key[2])
+                built = self._build_one_puzzle(key[0], key[1], cancelled, key[2],
+                                               generation=task)
                 with self._worker_cv:
-                    if built:
-                        self._enqueue(key, built[0])
-                        self._retry.pop(key, None)
-                    elif not cancelled():
+                    if not built and not cancelled():
                         raise RuntimeError("预取未生成题目")
             except InterruptedError:
                 continue
             except Exception as exc:
                 with self._worker_cv:
+                    if self._first_target == key:
+                        self._first_target = None
                     failures = min(6, self._retry.get(key, (0, 0))[0] + 1)
                     self._retry[key] = failures, time.monotonic() + 2 ** (failures - 1)
                 print(f"[Satori] 预取题面失败 {exc}", flush=True)
             finally:
-                with self._worker_cv:
-                    self._prefetch_active = False
-                    self._worker_cv.notify_all()
+                self._finish_generation(key, built[0] if built else None)
 
     @classmethod
     def _normalize_stage(cls, stage: str) -> str:
@@ -576,6 +646,7 @@ class PuzzleBank:
         level: str = "gold",
         num_choices: int = 4,
         target_turn: Optional[int] = None,
+        on_tick: Optional[Callable[[list], bool]] = None,
     ) -> List[tuple]:
         """Keep directed and incidental snapshots on separate budgets."""
         topic = TOPIC_ALIASES.get(target_stage, target_stage) or "all"
@@ -683,7 +754,7 @@ class PuzzleBank:
                                 continue
                             if screen == topic or screen in r["shared"]:
                                 continue
-                        decoded = decode_actions({"actions": menu})
+                        decoded = decode_screen_actions(menu)
                         all_cands, potential = actor_screen(decoded, topic=screen, level=room)
                         if not all_cands:
                             continue
@@ -694,7 +765,7 @@ class PuzzleBank:
                             if turn < r["target_turn"] + 2 and potential < .78:
                                 continue
                         if snapshot is None:
-                            log = r.get("tick_log") or env.mjai_log
+                            log = r["tick_log"] if "tick_log" in r else env.mjai_log
                             kyoku_slice = log[find_last_kyoku_start(log):]
                             snapshot = reconstruct_kyoku_state(kyoku_slice)
                         board = rotate_kyoku_state(snapshot, p)
@@ -720,7 +791,7 @@ class PuzzleBank:
                             "screened_level": room,
                             "tags": tags, "turn": turn, "shanten": shanten, "rule_cache": cached_rules,
                             "target_turn": r["target_turn"],
-                            "board": board, "valid_cands": all_cands,
+                            "board": board, "valid_cands": copy_payload(all_cands),
                             "env_snap": env.clone(), "kyoku_events": kyoku_slice, "pov_seat": p,
                             "replay": {
                                 "seed": r["seed"], "game_mode": game_mode,
@@ -747,6 +818,10 @@ class PuzzleBank:
                     if not r["done"]:
                         steps.append((r, table_actions(r, menus, ri, difficulty)))
 
+                # Menus are on the host and every table has finished screening.
+                # Outcome uses a fresh sequence, never the actor's live KV cache.
+                if on_tick and on_tick(collected):
+                    return shared + collected
                 if len(collected) >= 2 * SAMPLE_SIZE and len(near_seeds) >= SAMPLE_SIZE:
                     break
                 if cancel_check and cancel_check():
@@ -1015,22 +1090,29 @@ class PuzzleBank:
                     del pool[:-self.POOL_CAP]
 
     def _find_lesson(self, stage, level, num_choices, target_turn, cancel_check, *,
-                     fallback=None, exhaustive=False):
-        """Score a bounded shortlist together, retaining good unused seeds for prefetch."""
+                     fallback=None):
+        """Drain matching groups before paying for another simulation."""
         stage = self._normalize_stage(stage)
-        batch_size = 4 if getattr(self.model, "is_cuda", False) else 1
-        shortlist = []
-        with self.lock:
-            for _ in range(self.POOL_CAP if exhaustive else 2 * SAMPLE_SIZE):
-                # Avoid acquiring the condition while holding the pool lock.
-                if cancel_check and self._pause_bg:
-                    break
-                item = self._pop_matching(stage, num_choices, target_turn, level=level)
-                if item is None:
-                    break
-                events = item.get("kyoku_events")
-                if events and events[0].get("type") == "start_kyoku":
-                    shortlist.append(item)
+        while not (cancel_check and cancel_check()):
+            shortlist = []
+            with self.lock:
+                while len(shortlist) < self.SCORE_GROUP:
+                    item = self._pop_matching(stage, num_choices, target_turn, level=level)
+                    if item is None:
+                        break
+                    events = item.get("kyoku_events")
+                    if events and events[0].get("type") == "start_kyoku":
+                        shortlist.append(item)
+            if not shortlist:
+                return None
+            winner = self._score_shortlist(shortlist, stage, level, num_choices, target_turn,
+                                           cancel_check, fallback)
+            if winner:
+                return winner
+
+    def _score_shortlist(self, shortlist, stage, level, num_choices, target_turn,
+                         cancel_check, fallback):
+        batch_size = self.SCORE_GROUP if getattr(self.model, "is_cuda", False) else 1
 
         def interrupted():
             if not cancel_check or not cancel_check():
@@ -1099,6 +1181,46 @@ class PuzzleBank:
         self._purge_seed(self._snap_seed(item))
         return item, lesson
 
+    def _rollout_for_lesson(self, stage, level, num_choices, target_turn, cancel_check,
+                            fallback, promoted):
+        """Score complete groups at tick boundaries. Drain the tail via the pool."""
+        cursor = 0
+        pending = []
+        evaluated = set()
+        winner = None
+
+        def score_tick(collected):
+            nonlocal cursor, winner
+            if promoted is not None and not promoted.is_set():
+                return False
+            # Keep the original list for the existing seed/turn diversity checks.
+            for _, item in collected[cursor:]:
+                cursor += 1
+                if (self._snap_seed(item) in self._recent_seeds
+                        or not any(self._eligible_topics(stage, level, item, num_choices))):
+                    continue
+                pending.append(item)
+                if len(pending) == self.SCORE_GROUP:
+                    winner = self._score_shortlist(pending, stage, level, num_choices,
+                                                   target_turn, cancel_check, fallback)
+                    evaluated.update(map(id, pending))
+                    pending.clear()
+                    if winner:
+                        return True
+            return False
+
+        collected = self._rollout_batch_rounds(
+            target_stage=stage, level=level, num_choices=num_choices, n_rounds=self._batch_rounds,
+            cancel_check=cancel_check, target_turn=target_turn, on_tick=score_tick,
+        )
+        # Snapshots are shared by identity across topic pools. Only remove the
+        # scored topic; other topics can reuse the same Outcome without inference.
+        self._store_snapshots(
+            ([t for t in tags if t != stage] if id(item) in evaluated else tags, item)
+            for tags, item in collected
+        )
+        return winner
+
     def _build_one_puzzle(
         self,
         stage: str,
@@ -1107,11 +1229,17 @@ class PuzzleBank:
         level: str = "gold",
         *,
         max_batches: Optional[int] = None,
+        generation: Optional[_Generation] = None,
     ) -> Optional[Tuple[dict, dict]]:
         stage = self._normalize_stage(stage)
         target_turn = self._sample_target_turn(stage)
         fallback = []
-        limit = self.MAX_BATCHES if max_batches is None else max_batches
+        promoted = generation.promoted if generation is not None else None
+
+        def budget():
+            if max_batches is None or (promoted is not None and promoted.is_set()):
+                return self.MAX_BATCHES
+            return max_batches
 
         def interrupted():
             if not cancel_check or not cancel_check():
@@ -1119,37 +1247,42 @@ class PuzzleBank:
             self._store_snapshots(([stage], c[1]) for c in fallback)
             return True
 
-        if interrupted():
-            return None
-        for attempt in range(limit + 1):
-            if attempt:
-                try:
-                    collected = self._rollout_batch_rounds(
-                        target_stage=stage, level=level, num_choices=num_choices, n_rounds=self._batch_rounds,
-                        cancel_check=cancel_check, target_turn=target_turn,
-                    )
-                except InterruptedError:
-                    self._store_snapshots(([stage], c[1]) for c in fallback)
-                    raise
-                self._store_snapshots(collected)
-                if interrupted():
-                    return None
+        attempt = 0
+        while True:
+            if interrupted():
+                return None
             found = self._find_lesson(stage, level, num_choices, target_turn, cancel_check,
-                                      fallback=fallback, exhaustive=attempt >= 5)
+                                      fallback=fallback)
             if found:
                 break
             if interrupted():
                 return None
-            if attempt >= min(2, limit) and fallback:
+            if attempt >= min(2, budget()) and fallback:
                 with self.lock:
                     viable = [c for c in fallback if self._snap_seed(c[1]) not in self._recent_seeds]
                     if viable:
                         found = self._take_best(viable)
                         break
+            if attempt >= budget():
+                break
+            attempt += 1
+            try:
+                # Stream the first puzzle even before a click, while retaining
+                # background cancellation and the regular warmup budget.
+                wait_for_promotion = promoted if generation and not generation.first else None
+                found = self._rollout_for_lesson(stage, level, num_choices, target_turn,
+                                                 cancel_check, fallback, wait_for_promotion)
+            except InterruptedError:
+                self._store_snapshots(([stage], c[1]) for c in fallback)
+                raise
+            if found:
+                break
         if not found:
+            if generation is not None:
+                generation.exhausted = attempt >= self.MAX_BATCHES
             if max_batches is not None:
                 return None
-            raise RuntimeError("未能生成足够有效选项的题目，请重试")
+            raise RuntimeError(self.NO_LESSON)
 
         picked, (display_stage, selected) = found
         events = picked["kyoku_events"]
@@ -1258,16 +1391,22 @@ class PuzzleBank:
         stage = self._normalize_stage(stage)
         num_choices = self._normalize_num_choices(num_choices)
         key = (stage, num_choices, level)
-        with self.pause_background():
-            with self._worker_cv:
+        with self._worker_cv:
+            ready = self._dequeue(key)
+            if ready is not None:
+                self._first_target = None
                 self._prefetch_target = key
-                ready = self._dequeue(key)
-                if ready is not None:
-                    self.start_worker()
-                    return ready
-                # The worker returns partial snapshots before releasing this lease.
+                self.start_worker()
+                return ready
+        with self._request_lock, self.pause_background(key) as task:
+            with self._worker_cv:
                 self._worker_cv.wait_for(lambda: not self._prefetch_active)
-                ready = self._dequeue(key)
+                ready = task.claimed if task is not None else None
+                if ready is None:
+                    ready = self._dequeue(key)
+                # A promoted job has already spent the foreground budget.
+                if ready is None and task is not None and task.exhausted:
+                    raise RuntimeError(self.NO_LESSON)
             if ready is None:
                 ready = self._build_one_puzzle(stage, num_choices, level=level)[0]
         self.start_worker()
@@ -1276,17 +1415,34 @@ class PuzzleBank:
 
 _bank: Optional[PuzzleBank] = None
 _bank_lock = threading.Lock()
+_startup_lock = threading.Lock()
+_startup_pauses = set()
 
 
+@contextmanager
 def pause_prefetch():
-    # Rule-only endpoints should not initialize Satori just to pause an idle bank.
-    bank = _bank
-    return bank.pause_background() if bank is not None else nullcontext()
+    # A bot can arrive while the warmup thread is still constructing the bank.
+    # Register its pause without waiting on the model constructor or creating a bank.
+    with ExitStack() as lease:
+        with _startup_lock:
+            if _bank is None:
+                _startup_pauses.add(lease)
+            else:
+                lease.enter_context(_bank.pause_background())
+        try:
+            yield
+        finally:
+            with _startup_lock:
+                _startup_pauses.discard(lease)
 
 
 def get_puzzle_bank() -> PuzzleBank:
     global _bank
     with _bank_lock:
         if _bank is None:
-            _bank = PuzzleBank()
+            bank = PuzzleBank()
+            with _startup_lock:
+                for lease in _startup_pauses:
+                    lease.enter_context(bank.pause_background())
+                _bank = bank
         return _bank

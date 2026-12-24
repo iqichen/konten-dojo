@@ -1,12 +1,17 @@
 """Hot path for the pinned Mikiri projector ABI and fixed-width CUDA graphs."""
 import ctypes
+from contextlib import closing
 from functools import lru_cache
 import json
+import sys
 from types import SimpleNamespace
 
 import numpy as np
 
 from .satori_state import visible_event
+
+_CELL_PTR = ctypes.POINTER(ctypes.c_int16)
+_MASK_PTR = ctypes.POINTER(ctypes.c_uint8)
 
 
 @lru_cache(maxsize=4096)
@@ -16,9 +21,13 @@ def _payload(kind, fields):
 
 def project(proj, raw, seat, need_actions=True, *, buffer_slot=None):
     event = visible_event(raw, seat)
-    kind = event["type"]
-    if kind == "none":
+    if event["type"] == "none":
         return None
+    return _project_visible(proj, event, need_actions, buffer_slot)
+
+
+def _project_visible(proj, event, need_actions, buffer_slot=None):
+    kind = event["type"]
     if not hasattr(proj, "_ptr") or not hasattr(proj, "shape"):
         return proj.apply(event)
     # Same ABI as MikiriProjector._step. Only serialized public events are shared.
@@ -34,16 +43,17 @@ def project(proj, raw, seat, need_actions=True, *, buffer_slot=None):
         if not hasattr(proj, "_rollout_buffers"):
             proj._rollout_buffers = {}
         buffers = proj._rollout_buffers
-    if buffers is None or buffer_slot not in buffers:
+    slot = buffers.get(buffer_slot) if buffers is not None else None
+    if slot is None:
         cells = np.empty(proj.shape[:2], dtype=np.int16)
         mask = np.empty(proj.shape[2], dtype=np.uint8)
+        # Keep pointer lifetime tied to its backing arrays and projector.
+        slot = cells, mask, cells.ctypes.data_as(_CELL_PTR), mask.ctypes.data_as(_MASK_PTR)
         if buffers is not None:
-            buffers[buffer_slot] = cells, mask
-    else:
-        cells, mask = buffers[buffer_slot]
+            buffers[buffer_slot] = slot
+    cells, mask, cells_ptr, mask_ptr = slot
     response = proj._lib._lib.mikiri_projector_step(
-        proj._ptr, payload, False, cells.ctypes.data_as(ctypes.POINTER(ctypes.c_int16)),
-        mask.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)))
+        proj._ptr, payload, False, cells_ptr, mask_ptr)
     if not response:
         raise RuntimeError(proj._lib.last_error())
     if response == b"null":
@@ -51,6 +61,33 @@ def project(proj, raw, seat, need_actions=True, *, buffer_slot=None):
     # The decision JSON includes the held hand. Never cache it across viewpoints.
     actions = json.loads(response)["actions"] if need_actions and mask[:682].any() else ()
     return SimpleNamespace(cells=cells, mask=mask, actions=actions)
+
+
+def puzzle_event_filter(engine):
+    # The bundle is loaded under a verified, version-specific package name.
+    # Use its exact seat filter, including its event-specific field whitelist.
+    package = sys.modules.get(type(engine).__module__)
+    if getattr(package, "Satori3Engine", None) is type(engine):
+        return getattr(package, "private", None)
+    return None
+
+
+def project_puzzle_history(engine, events, seat, bot, private):
+    """Keep every frame, but decode the native decision JSON only at the end."""
+    hands = []
+    with closing(engine.projector(seat, bot)) as proj:
+        for i, raw in enumerate(events):
+            event = private(raw, seat)
+            if event["type"] == "start_kyoku":
+                hands.append([])
+            # Keep the complete original final frame for the native decoder.
+            frame = (proj.apply(event) if i == len(events) - 1
+                     else _project_visible(proj, event, False))
+            if frame is not None:
+                if not hands:
+                    raise ValueError("Missing start_kyoku")
+                hands[-1].append((i, frame))
+    return hands
 
 
 class GraphInputs:
