@@ -424,9 +424,6 @@ function puzzleScores(target, choices, pick, other, dt, diff) {
   const taught = other;
   const hasTile = o => o.pai && /^(?:[1-9][mps]|5[mps]r|[ESWNPFC])$/.test(o.pai);
   const isDiscard = o => hasTile(o) && ["dahai", "reach"].includes(o.mjai_type);
-  const validRisk = p => Number.isFinite(p) && p >= 0 && p <= 1;
-  const pressure = target.board?.riichi_declared?.slice(1).some(Boolean) ||
-    target.board?.melds?.slice(1).some(ms => ms.filter(m => m.type !== "ankan").length >= 2);
   const rows = choices.map((o, i) => {
     const mine = actionKey(o) === actionKey(pick);
     const tag = i === 0 ? (mine ? (target.live && !target.agreed ? "两手都好" : "同选") : "首选") : mine ? "你选"
@@ -450,8 +447,6 @@ function puzzleScores(target, choices, pick, other, dt, diff) {
       const furiten = !sh && key && diff?.[key + "_furiten"];
       shape = sh ? `${sh}向听·${count}枚` : `${furiten ? "振听" : "听牌"}·余${count}枚`;
     }
-    const p = o.p_deal_in_now;
-    const facts = pressure || p >= .03 ? moveEvidence(o) : "";
     const control = i && !target.live ? `role="button" tabindex="0" data-compare="${actionKey(o)}" aria-pressed="${other === o}"` : "";
     return `<div class="pz-score-row pz-choice ${grade}${i === 0 ? " first" : ""}${mine ? " mine" : ""}" ${control}>
       <div class="pz-score-action"><span class="pz-score-tile">
@@ -463,7 +458,6 @@ function puzzleScores(target, choices, pick, other, dt, diff) {
         <strong>${percent == null ? "—" : percent + "%"}</strong>
         <span class="pz-score-track" aria-hidden="true"><i style="width:${width}%"></i></span>
       </div>
-      ${facts ? `<small class="pz-model-facts" title="${moveEvidence(o,true)}">${facts}</small>` : ""}
     </div>`;
   });
   return heading + rows.join("") + "</div>";

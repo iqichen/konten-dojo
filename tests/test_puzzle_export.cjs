@@ -418,13 +418,13 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.0.2 and userscript 5.0 share the Satori model", () => {
+test("dojo 5.0.3 and userscript 5.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.0.2 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.0\.2<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.0.3 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.0\.3<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
     assert.match(plugin, /@description.*魂天道场 5\.0\.0，/);
@@ -433,10 +433,10 @@ test("dojo 5.0.2 and userscript 5.0 share the Satori model", () => {
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.0.2"));
+  assert.ok(assets.includes("js/table.js?v=5.0.3"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.0.2", file);
+    assert.equal(query, "v=5.0.3", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -595,7 +595,7 @@ test("four leaders plus only an outside pick, radar defaults and local switching
   const riskRows = (p, mjai_type = "dahai") => ui.puzzleScores(data,
     [{...a,p_deal_in_now:.01},{...b,mjai_type,p_deal_in_now:p}],a,null,[]);
   assert.doesNotMatch(riskRows(.02999),/pz-cut-risk|即铳 /);
-  assert.doesNotMatch(riskRows(.03),/pz-cut-risk|即铳 /);
+  assert.doesNotMatch(riskRows(.03),/pz-cut-risk|即铳 |pz-model-facts|[下对上]\d+(?:\.\d+)?%|放铳均损/);
   assert.doesNotMatch(riskRows(.9,"pon"),/pz-cut-risk|即铳 /);
   assert.match(render(a),/pz-radar/);
   assert.doesNotMatch(riskRows(.0001,"reach"),/即铳/);
