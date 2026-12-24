@@ -12,14 +12,28 @@ let paipuLibSeatByEntry = {};
 
 const plViews = {all:"全部牌谱", starred:"★ 我的收藏", majsoul:"雀魂", tenhou:"天凤",
   puzzle:"何切", play:"全局", bad:"高恶手", fourth:"四位对局", pending:"待补算"};
-const plSources = ["majsoul","tenhou","puzzle","play"];
-const plDefaults = {sort:"", source:"", rank:"", room:"", status:""};
+const plSources = ["majsoul","tenhou","play","puzzle"];
+const plDefaults = {sort:"", source:"", format:"", rank:"", status:""};
 let plConditions = {...plDefaults};
 let plQuery = "";
 let plMenuScope = false;
 
+function paipuLinkSource(value) {
+  const raw = value.trim();
+  if (/^\d{10}gm-[a-f\d]{4}-[a-f\d]{4,}-[a-f\d]{8}$/i.test(raw)) return "tenhou";
+  if (!raw.includes("?")) return "";
+  let url;
+  try {
+    url = new URL(/^https?:\/\//i.test(raw) ? raw : "https://" + raw);
+  } catch { return ""; }
+  if (/(^|\.)tenhou\.net$/.test(url.hostname) && url.searchParams.get("log")?.trim()) return "tenhou";
+  if (/(^|\.)(maj-soul\.(com|net)|mahjongsoul\.com|mahjongsoul\.game\.yo-star\.com)$/.test(url.hostname)
+      && url.searchParams.get("paipu")?.trim()) return "majsoul";
+  return "";
+}
+
 function isPaipuUrl(value) {
-  return /^(?:https?:\/\/|(?:www\.)?(?:tenhou|maj-soul|mahjongsoul)[./]|\d{10}gm-[a-f\d]{4}-[a-f\d]{4,}-[a-f\d]{8})/i.test(value.trim());
+  return !!paipuLinkSource(value);
 }
 
 function searchPaipu(value) {
@@ -27,7 +41,9 @@ function searchPaipu(value) {
   if (input && input.value !== value) input.value = value;
   const clear = document.getElementById("plClear");
   if (clear) clear.hidden = !value;
-  plQuery = isPaipuUrl(value) ? "" : value.trim().toLowerCase();
+  const ready = isPaipuUrl(value);
+  document.getElementById("plUrlBtn")?.classList.toggle("is-ready", ready);
+  plQuery = ready ? "" : value.trim().toLowerCase();
   renderPaipuLibrary();
 }
 
@@ -54,12 +70,27 @@ function matchesPaipuView(e, key) {
   }
 }
 
+function matchesPaipuFormat(e, format) {
+  if (!format) return true;
+  if (e.category !== "majsoul") return false;
+  const half = format === "hanchan";
+  return e.is_hanchan === half || String(e.room || "").includes(half ? "半庄" : "东风");
+}
+
+function setPaipuCondition(field, value) {
+  plConditions[field] = value;
+  if (plConditions.source === "puzzle") {
+    plConditions.format = plConditions.rank = "";
+  }
+  renderPaipuLibrary();
+}
+
 function paipuResults() {
-  const {source, rank, room, status, sort} = plConditions;
+  const {source, rank, format, status, sort} = plConditions;
   const rows = paipuLibEntries.filter(e => {
     if (!matchesPaipuView(e, paipuLibFilter) || (source && paipuSource(e) !== source) ||
         (rank && e.rank !== Number(rank)) ||
-        (room && e.room !== room) || (status === "bad" && !(e.bad_count > 0)) ||
+        !matchesPaipuFormat(e, format) || (status === "bad" && !(e.bad_count > 0)) ||
         (status === "pending" && !matchesPaipuView(e, status))) return false;
     if (!plQuery) return true;
     return [e.time_str, plViews[paipuSource(e)], e.room, e.pov_name, ...(e.seats || []).map(s => s.name),
@@ -217,7 +248,8 @@ function renderPaipuMenus(tags) {
   trigger.textContent = isTag ? `${paipuLibFilter} ×` : (plViews[paipuLibFilter] || paipuLibFilter) + " ▾";
   trigger.setAttribute?.("aria-pressed", String(isTag));
   trigger.title = isTag ? "点击取消标签筛选" : "牌谱分类与标签";
-  document.getElementById("plSortBtn").setAttribute("aria-pressed", Object.values(plConditions).some(Boolean));
+  const active = paipuFiltered();
+  document.getElementById("plSortBtn").setAttribute("aria-pressed", active);
   function view(key, count) {
     return `<button aria-pressed="${key === paipuLibFilter}" data-key="${evidenceText(key)}"
       onclick="choosePaipuView(this.dataset.key)">${evidenceText(plViews[key] || key)}<small>${count}</small></button>`;
@@ -228,21 +260,21 @@ function renderPaipuMenus(tags) {
     <button class="pl-tag-mgr-btn" onclick="togglePaipuTagManage(event)">${plTagManage ? "完成" : "管理"}</button></div>`
     + tags.map(([tag,n]) => paipuTagMenuRow(tag,n,view)).join(""));
   document.getElementById("plViews").innerHTML = groups.join("<hr>");
-  const rooms = [...new Set(paipuLibEntries.map(e => e.room).filter(r => r?.trim()))].sort((a,b) => a.localeCompare(b,"zh"));
-  function line(field, label, options) {
+  function line(field, label, options, tail = "") {
+    const disabled = plConditions.source === "puzzle" && (field === "format" || field === "rank");
     return `<div><b>${label}</b>${options.map(([key,text]) =>
-      `<button aria-pressed="${key === plConditions[field]}" data-key="${evidenceText(key)}"
-        onclick="plConditions['${field}']=this.dataset.key;renderPaipuLibrary()">${evidenceText(text)}</button>`
-    ).join("")}</div>`;
+      `<button aria-pressed="${key === plConditions[field]}" data-key="${key}" ${disabled ? "disabled" : ""}
+        onclick="setPaipuCondition('${field}',this.dataset.key)">${text}</button>`
+    ).join("")}${tail}</div>`;
   }
   const any = ["","不限"];
   document.getElementById("plSortPop").innerHTML =
     line("sort","排序",[["","最新"],["bad","恶手最多"],["play","操作最低"],["rate","妙手最低"],["score","终局点最高"]]) +
     line("source","来源",[any,...plSources.map(key => [key,plViews[key]])]) +
+    line("format","局制",[any,["hanchan","半庄"],["east","东风"]]) +
     line("rank","顺位",[any,...["1","2","3","4"].map(r => [r,r+"位"])]) +
-    (rooms.length ? line("room","房间",[any,...rooms.map(r => [r,r])]) : "") +
-    line("status","状态",[any,["bad","有恶手"],["pending","待补算"]]) +
-    '<button onclick="clearPaipuFilters()">重置筛选</button>';
+    line("status","状态",[any,["bad","有恶手"],["pending","待补算"]],
+      `<button class="pl-reset" onclick="clearPaipuFilters()" ${active ? "" : "disabled"}>重置</button>`);
 }
 
 const plSaving = new Set();
@@ -349,7 +381,8 @@ async function importPaipuFromUrl() {
   }
 
   // 1) Majsoul replay URL -> open in new tab so Tampermonkey passively captures & archives it
-  if (/maj-soul|mahjongsoul/i.test(raw) && /paipu=/i.test(raw)) {
+  const source = paipuLinkSource(raw);
+  if (source === "majsoul") {
     const targetUrl = /^https?:\/\//i.test(raw) ? raw : ("https://" + raw);
     window.addEventListener("focus", refreshPaipuLibrary, {once: true});
     window.open(targetUrl, "_blank", "noopener");
@@ -359,8 +392,7 @@ async function importPaipuFromUrl() {
   }
 
   // 2) Tenhou replay URL or raw log ID -> fetch & review directly on backend
-  const isTenhou = /tenhou\.net/i.test(raw) || /\d{10}gm-[0-9a-f]{4}-[0-9a-f]{4,}-[0-9a-f]{8}/i.test(raw);
-  if (!isTenhou) {
+  if (source !== "tenhou") {
     showToast("请粘贴天凤（tenhou.net）或雀魂牌谱链接");
     return;
   }

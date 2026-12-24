@@ -218,7 +218,7 @@ function session() {
   const noop = () => {};
   const list = {};
   const context = vm.createContext({
-    console, clearTimeout, setTimeout, window: {addEventListener:noop},
+    console, URL, clearTimeout, setTimeout, window: {addEventListener:noop},
     document:{addEventListener:noop, getElementById:id => id==="paipuLibList" ? list : null},
     localStorage:{getItem:() => null,setItem:noop},
     fetch:async (path, opts) => {
@@ -262,7 +262,7 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   let state = "error";
   ui.fetch = async (url, options) => {
     if (url === "/api/health") return {ok:true, json:async () => ({
-      version:"5.2.1", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
+      version:"5.2.2", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
     })};
     assert.equal(url, "/api/check_update");
     assert.equal(options.method, "POST");
@@ -277,12 +277,12 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   nodes.brandVer.onclick();
   assert.equal(nodes.updatePanel.hidden, false);
   assert.equal(nodes.updatePanel.style.left, "332px");
-  assert.equal(nodes.updateVersion.textContent, "v5.2.1 · Satori 3.0");
+  assert.equal(nodes.updateVersion.textContent, "v5.2.2 · Satori 3.0");
   await nodes.checkUpdate.onclick();
   assert.equal(nodes.brandVer.dataset.state, "error");
-  assert.equal(nodes.brandVer.textContent, "v5.2.1");
+  assert.equal(nodes.brandVer.textContent, "v5.2.2");
   await nodes.copyDiagnostics.onclick();
-  assert.equal(copied, "v5.2.1 · Satori 3.0\nerror\n检查结果\nGit timeout");
+  assert.equal(copied, "v5.2.2 · Satori 3.0\nerror\n检查结果\nGit timeout");
   assert.equal(toast, "诊断信息已复制");
   state = "up_to_date";
   await nodes.checkUpdate.onclick();
@@ -418,25 +418,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.2.1 and userscript 5.0 share the Satori model", () => {
+test("dojo 5.2.2 and userscript 5.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.2.1 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.2\.1<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.2.2 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.2\.2<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 5\.2\.1，/);
+    assert.match(plugin, /@description.*魂天道场 5\.2\.2，/);
     assert.match(plugin, /@version\s+5\.0\s*$/m);
     assert.ok(plugin.includes("const VERSION = '5.0'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.2.1"));
+  assert.ok(assets.includes("js/table.js?v=5.2.2"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.2.1", file);
+    assert.equal(query, "v=5.2.2", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -1155,6 +1155,7 @@ function librarySession() {
   const state = session();
   const {ui,run,list} = state;
   const nodes = {paipuLibList:list,plFabSummary:{},plExportBtn:{},plDeleteBtn:{},plUrlInput:{},
+    plUrlBtn:{classList:{toggle(key,on){this[key]=on;}}},
     plClear:{},plViews:{hidden:true},plSortPop:{hidden:true},plViewBtn:{},
     plSortBtn:{setAttribute(k,v){this[k]=v;}}};
   ui.document.getElementById = id => nodes[id];
@@ -1321,6 +1322,7 @@ test("Paipu local search updates averages and Enter only reviews links", () => {
   ui.reviewPaipuUrl = () => reviews++;
   for (const word of ["alice","对家","玉之间","12-20","uuid123","1位"]) {
     ui.searchPaipu(word);
+    assert.equal(nodes.plUrlBtn.classList["is-ready"],false);
     assert.equal(ids(),"a");
     assert.match(list.innerHTML,/均顺 · 1场/);
     ui.paipuSearchKey({key:"Enter",target:{value:word}});
@@ -1333,6 +1335,7 @@ test("Paipu local search updates averages and Enter only reviews links", () => {
   assert.doesNotMatch(list.innerHTML,/均顺/);
   for (const value of ["https://tenhou.net/?log=x","mahjongsoul.com/?paipu=x","maj-soul.com/?paipu=x","2025122201gm-0001-0000-12abcdef"]) {
     ui.searchPaipu(value);
+    assert.equal(nodes.plUrlBtn.classList["is-ready"],true);
     assert.equal(ids(),"abcde");
     ui.paipuSearchKey({key:"Enter",target:{value}});
   }
@@ -1340,6 +1343,15 @@ test("Paipu local search updates averages and Enter only reviews links", () => {
   assert.equal(nodes.plClear.hidden,false);
   ui.searchPaipu("");
   assert.equal(nodes.plClear.hidden,true);
+  assert.equal(nodes.plUrlBtn.classList["is-ready"],false);
+  for (const value of ["https://example.org/?paipu=x","https://tenhou.net/?log=","https://game.maj-soul.com/"]) {
+    ui.searchPaipu(value);
+    assert.equal(nodes.plUrlBtn.classList["is-ready"],false);
+  }
+  ui.searchPaipu(" https://game.maj-soul.com/1/?paipu=abc ");
+  assert.equal(nodes.plUrlBtn.classList["is-ready"],true);
+  ui.clearPaipuFilters();
+  assert.equal(nodes.plUrlBtn.classList["is-ready"],false);
 });
 
 test("Paipu snapshot titles stay separate from subtitles and quick tags", () => {
@@ -1364,10 +1376,10 @@ test("Paipu source options combine with views and rank, highlight and reset", ()
   assert.doesNotMatch(menu,/雀魂|天凤|何切|全局|四位对局|高恶手|待补算/);
   ui.togglePaipuMenu("plSortPop");
   assert.equal(nodes.plSortPop.hidden,false);
-  assert.match(nodes.plSortPop.innerHTML,/来源[^]*?不限[^]*?雀魂[^]*?天凤[^]*?何切[^]*?全局[^]*?顺位/);
+  assert.match(nodes.plSortPop.innerHTML,/来源[^]*?不限[^]*?雀魂[^]*?天凤[^]*?全局[^]*?何切[^]*?局制[^]*?顺位/);
   ui.rows.push({id:"f",category:"play",title:"全局"},{...ui.rows[0],id:"g",source:"dojo"});
   for (const [source,expected] of [["majsoul","ade"],["tenhou","b"],["puzzle","c"],["play","fg"]]) {
-    run(`plConditions.source='${source}';renderPaipuLibrary()`);
+    ui.setPaipuCondition("source",source);
     assert.equal(ids(),expected);
     assert.equal(nodes.plSortBtn["aria-pressed"],true);
     assert.equal(nodes.plExportBtn.textContent,`导出筛选结果(${expected.length})`);
@@ -1392,10 +1404,42 @@ test("Paipu source options combine with views and rank, highlight and reset", ()
   }
 });
 
-test("Paipu sort, rooms, rank, smart views, tags and menu counts", () => {
+test("Paipu format only matches full reviews and puzzle clears incompatible filters", () => {
+  const {ui,ids,run,nodes} = librarySession();
+  const menu = () => nodes.plSortPop.innerHTML;
+  const disabled = () => (menu().match(/ disabled/g) || []).length;
+  assert.deepEqual([...menu().matchAll(/<div><b>(.*?)<\/b>/g)].map(m=>m[1]),["排序","来源","局制","顺位","状态"]);
+  assert.match(menu(),/状态[^]*disabled>重置<\/button><\/div>$/);
+  ui.rows[0].is_hanchan = true;
+  ui.rows[1].is_hanchan = false;
+  ui.rows[2].room = "半庄";
+  ui.rows[3].room = "雀豪·半庄";
+  ui.rows.push({id:"f",category:"majsoul",room:"道场·东风"},{id:"g",category:"play",is_hanchan:false});
+  ui.setPaipuCondition("format","east");
+  assert.equal(ids(),"bf");
+  ui.setPaipuCondition("format","hanchan");
+  assert.equal(ids(),"ad");
+  ui.setPaipuCondition("rank","1");
+  assert.equal(ids(),"a");
+  ui.setPaipuCondition("source","puzzle");
+  assert.equal(ids(),"c");
+  assert.equal(run("plConditions.format + plConditions.rank"),"");
+  assert.equal(disabled(),8);
+  assert.equal(nodes.plSortBtn["aria-pressed"],true);
+  ui.setPaipuCondition("source","play");
+  assert.equal(disabled(),0);
+  ui.clearPaipuFilters();
+  assert.equal(nodes.plSortBtn["aria-pressed"],false);
+  assert.equal(disabled(),1);
+  ui.setPaipuCondition("sort","bad");
+  assert.equal(disabled(),0);
+  assert.equal(nodes.plSortBtn["aria-pressed"],true);
+});
+
+test("Paipu sort, room search, rank, smart views, tags and menu counts", () => {
   const {ui,ids,run,nodes} = librarySession();
   assert.match(nodes.plViews.innerHTML,/#押引<small>2/);
-  assert.match(nodes.plSortPop.innerHTML,/玉之间/);
+  assert.doesNotMatch(nodes.plSortPop.innerHTML,/玉之间|房间|重置筛选/);
   for (const [sort,expected] of [["bad","baecd"],["play","beacd"],["rate","abcde"],["score","adebc"]]) {
     run(`plConditions.sort='${sort}';renderPaipuLibrary()`);
     assert.equal(ids(),expected);
@@ -1404,7 +1448,7 @@ test("Paipu sort, rooms, rank, smart views, tags and menu counts", () => {
   ui.clearPaipuFilters();
   run("plConditions.rank='4'");
   assert.equal(ids(),"b");
-  run("plConditions.room='玉之间'");
+  ui.searchPaipu("玉之间");
   assert.equal(ids(),"");
   run("plConditions.rank=''");
   assert.equal(ids(),"a");
