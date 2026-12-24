@@ -660,7 +660,7 @@ class GameSession:
 
     def _refresh_table_danger(self, rot, *, forced):
         decision = self._human_decision(forced=forced)
-        danger = build_table_danger(decision, rot["riichi_declared"], rot["human_hand"])
+        danger = build_table_danger(decision, hand_tiles=rot["human_hand"], board=rot)
         if danger is not None:
             self._table_danger = danger
 

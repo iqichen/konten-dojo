@@ -55,11 +55,11 @@ class TableDangerTests(TestCase):
             dict(relative="kamicha", p=.02, loss=6800), dict(relative="toimen", p=.005, loss=6800)])
         self.assertIsNone(danger["seats"][0])
         self.assertEqual([(s["meter"], s["level"]) for s in danger["seats"][1:]],
-                         [(0, "low"), (12, "mid"), (45, "hi")])
+                         [(1, "low"), (16, "low"), (49, "mid")])
         decision["defense"] = decision["defense"][:34]
         hand = build_table_danger(decision, [False, True], ["5mr", "5m"])
         self.assertEqual(set(hand["tiles"]), {"5mr", "5m"})
-        self.assertEqual(hand["seats"][1]["meter"], 55)
+        self.assertEqual(hand["seats"][1]["meter"], 68)
         self.assertEqual(hand["seats"][1]["level"], "hi")
         self.assertIsNone(build_table_danger(dict(decision, defense=None)))
         self.assertIsNone(build_table_danger(dict(decision, opponent_threats=None)))

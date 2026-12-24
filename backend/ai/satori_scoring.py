@@ -3,6 +3,7 @@ from copy import deepcopy
 import math
 from numbers import Real
 
+from backend.analysis.opponent_pressure import estimate_opponent_pressure, seat_riichi
 from .satori_actions import TILE_NAMES_37, decode_actions, mjai_to_deaka
 from .satori_identity import MODEL_TAG
 
@@ -62,7 +63,7 @@ def decision_loss(action):
     return float(delta)
 
 
-def build_table_danger(decision, riichi_declared=None, hand_tiles=None):
+def build_table_danger(decision, riichi_declared=None, hand_tiles=None, board=None):
     """Summarize native defense in POV order, using all rows for seat pressure."""
     defense = (decision or {}).get("defense")
     threats = (decision or {}).get("opponent_threats")
@@ -70,21 +71,21 @@ def build_table_danger(decision, riichi_declared=None, hand_tiles=None):
         return None
 
     seats = [None]
+    flags = (board or {}).get("riichi_declared")
     for j, th in enumerate(threats):
         s = j + 1
         mass = sum(row["opponents"][j]["deal_in_prob"] for row in defense)
-        riichi = bool(riichi_declared and len(riichi_declared) > s and riichi_declared[s])
-        meter = min(100, round(mass / 1.2 * 100))
-        if riichi:
-            meter = max(55, meter)
+        riichi = seat_riichi(s, riichi_declared, flags)
+        pressure = estimate_opponent_pressure(board, s, mass, riichi=riichi)
+        top5 = (th.get("top5") or [])[:5]
         seats.append(dict(
-            seat=s, relative=th.get("relative"), meter=meter,
-            level="hi" if meter >= 45 else "mid" if meter >= 12 else "low",
+            seat=s, relative=th.get("relative"), riichi=riichi, **pressure,
+            top5=top5,
             mean_loss=round(th.get("mean_cond_loss_points") or 0),
             mangan_prob=round(float(th.get("mangan_plus_prob") or 0), 3),
             mangan_threat=bool(th.get("mangan_threat")),
             top3=[dict(pai=t["pai"], p=round(float(t["deal_in_prob"]), 4))
-                  for t in (th.get("top5") or [])[:3] if (t.get("deal_in_prob") or 0) >= .005],
+                  for t in top5[:3] if (t.get("deal_in_prob") or 0) >= .005],
         ))
 
     rows = {row.get("pai") or TILE_NAMES_37[row.get("tile", i)]: row

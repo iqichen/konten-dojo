@@ -1055,7 +1055,7 @@ class PuzzleBank:
                 item["outcome_rows"] = result["candidates"] if result else []
                 board = item["board"]
                 item["table_danger"] = build_table_danger(
-                    result, board.get("riichi_declared"), board.get("human_hand"))
+                    result, hand_tiles=board.get("human_hand"), board=board)
 
         strict = []
         for item in shortlist:
@@ -1244,7 +1244,7 @@ class PuzzleBank:
             pov_seat=pov,
             replay_info=replay_info,
             imported=True,
-            table_danger=build_table_danger(res, board["riichi_declared"], board["human_hand"]),
+            table_danger=build_table_danger(res, hand_tiles=board["human_hand"], board=board),
             must_include_idx=must_include_idx,
             must_include_label=must_include_label,
             must_include_id=must_include_id,

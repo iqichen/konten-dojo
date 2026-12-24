@@ -203,6 +203,7 @@
     pointer-events: auto;
     box-shadow: 0 3px 10px rgba(0,0,0,0.3);
   }
+  .seat-chip > .seat-labels { display: contents; }
   .seat-chip.has-threat { padding-bottom: 5.5px; }
   .seat-chip.threat-hi:not(.riichi-on) { border-color: rgba(239, 100, 97, 0.42); }
   .seat-threat-loss {
@@ -223,7 +224,11 @@
     height: 2.5px;
     background: rgba(255, 255, 255, 0.06);
   }
-  .seat-threat-fill { display: block; height: 100%; }
+  .seat-threat-fill {
+    display: block;
+    height: 100%;
+    transition: width 320ms cubic-bezier(.22, 1, .36, 1), background-color 280ms ease, opacity 280ms ease;
+  }
   .seat-threat-fill.low { background: #5eead4; opacity: 0.42; }
   .seat-threat-fill.mid { background: #f4a261; }
   .seat-threat-fill.hi { background: #ef6461; }

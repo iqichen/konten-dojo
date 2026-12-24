@@ -262,7 +262,7 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   let state = "error";
   ui.fetch = async (url, options) => {
     if (url === "/api/health") return {ok:true, json:async () => ({
-      version:"5.0.0", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
+      version:"5.1", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
     })};
     assert.equal(url, "/api/check_update");
     assert.equal(options.method, "POST");
@@ -277,12 +277,12 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   nodes.brandVer.onclick();
   assert.equal(nodes.updatePanel.hidden, false);
   assert.equal(nodes.updatePanel.style.left, "332px");
-  assert.equal(nodes.updateVersion.textContent, "v5.0.0 · Satori 3.0");
+  assert.equal(nodes.updateVersion.textContent, "v5.1 · Satori 3.0");
   await nodes.checkUpdate.onclick();
   assert.equal(nodes.brandVer.dataset.state, "error");
-  assert.equal(nodes.brandVer.textContent, "v5.0.0");
+  assert.equal(nodes.brandVer.textContent, "v5.1");
   await nodes.copyDiagnostics.onclick();
-  assert.equal(copied, "v5.0.0 · Satori 3.0\nerror\n检查结果\nGit timeout");
+  assert.equal(copied, "v5.1 · Satori 3.0\nerror\n检查结果\nGit timeout");
   assert.equal(toast, "诊断信息已复制");
   state = "up_to_date";
   await nodes.checkUpdate.onclick();
@@ -418,25 +418,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.0.3 and userscript 5.0 share the Satori model", () => {
+test("dojo 5.1 and userscript 5.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.0.3 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.0\.3<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.1 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.1<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 5\.0\.0，/);
+    assert.match(plugin, /@description.*魂天道场 5\.1，/);
     assert.match(plugin, /@version\s+5\.0\s*$/m);
     assert.ok(plugin.includes("const VERSION = '5.0'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.0.3"));
+  assert.ok(assets.includes("js/table.js?v=5.1"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.0.3", file);
+    assert.equal(query, "v=5.1", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -1813,6 +1813,21 @@ function puzzleScene(kind="dahai", actor=1) {
   return scene;
 }
 
+test("opponent chip retains its fill across level changes", ()=>{
+  const {ui} = playScene();
+  const fill = {style:{}};
+  const chip = {firstElementChild:{}, querySelector:sel => sel === ".seat-threat-fill" ? fill : null};
+  const el = {firstElementChild:chip, set innerHTML(_) { assert.fail("chip replaced"); }};
+  for (const [level,meter] of [["low",7], ["low",8], ["hi",82]]) {
+    const parts = ui.seatThreatParts({level,meter,mean_loss:6800,mangan_prob:.46,reasons:["第9巡","2副露"]},1);
+    ui.updateSeatChip(el,"seat-chip"+parts.cls,parts.title,parts.loss,parts);
+    assert.equal(fill.style.width,meter+"%");
+    assert.equal(fill.className,"seat-threat-fill "+level);
+    assert.match(chip.title,/第9巡 · 2副露 · 放铳均损/);
+    assert.equal(chip.firstElementChild.innerHTML.includes("6.8k"),level==="hi");
+  }
+});
+
 test("both tables show opponent pills and aligned total danger bars only with native data", async ()=>{
   const threat = {mean_loss:6800,mangan_prob:.46,top3:[{pai:"6s",p:.092}]};
   const danger = {
@@ -1835,7 +1850,7 @@ test("both tables show opponent pills and aligned total danger bars only with na
     };
     await draw(danger);
     assert.doesNotMatch(seat(0),/seat-threat-track/);
-    assert.match(seat(1),/seat-chip.*has-threat threat-low.*seat-threat-fill low" style="width:8%/s);
+    assert.match(seat(1),/seat-chip.*has-threat threat-low.*seat-threat-fill low" style="width:6%/s);
     assert.doesNotMatch(seat(1),/seat-threat-loss/);
     assert.match(seat(2),/对家 · 放铳均损 6800 点 · 满贯\+ 46% · 高危牌：六索 9.2%/);
     assert.match(seat(2),/seat-threat-loss hi mangan">6.8k.*seat-threat-fill hi" style="width:55%/s);
@@ -1900,7 +1915,10 @@ test("puzzle stamps are immediate, single-shot and cleared on navigation",()=>{
     assert.deepEqual(seals.map(s=>s.className),["opponent-seal seat-0 "+variant]);
     if(kind==="pon") run("pushPuzzleToHistory();restorePuzzleFromHistory(0)");
     else if(kind==="chi") run("pzData={...question,trigger_cue:null};resetPuzzlePicks();renderPuzzle()");
-    else ui.switchTab("play",false);
+    else {
+      run("gState = {board: question.board}");
+      ui.switchTab("play",false);
+    }
     assert.ok(seals[0].removed);
     assert.ok(!node("#pzRiver1 > :nth-child(1) > :nth-child(1)").classList.contains("opponent-pulse"));
   }

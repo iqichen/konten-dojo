@@ -81,16 +81,35 @@ const dangerSeats = {shimocha:"下家", toimen:"对家", kamicha:"上家"};
 const dangerPct = p => (p * 100).toFixed(1) + "%";
 
 function seatThreatParts(threat, seat) {
-  if (!threat) return {cls:"", title:"", loss:"", bar:""};
+  if (!threat) return {cls:"", title:"", loss:""};
   const level = ["hi", "mid"].includes(threat.level) ? threat.level : "low";
   const name = ["", "下家", "对家", "上家"][seat];
   const top = (threat.top3 || []).map(t => `${previewTileName(t.pai)} ${dangerPct(t.p)}`).join(" / ");
   const lossVal = Number(threat.mean_loss);
-  const title = `${name} · 放铳均损 ${lossVal} 点 · 满贯+ ${Math.round(threat.mangan_prob * 100)}%`
-    + (top ? ` · 高危牌：${top}` : "");
+  const details = [name, ...(threat.reasons || []), `放铳均损 ${lossVal} 点`,
+    `满贯+ ${Math.round(threat.mangan_prob * 100)}%`];
+  if (top) details.push(`高危牌：${top}`);
   const loss = level === "low" ? "" : `<span class="seat-threat-loss ${level}${threat.mangan_threat ? " mangan" : ""}">${(lossVal / 1000).toFixed(1)}k</span>`;
-  const bar = `<span class="seat-threat-track"><i class="seat-threat-fill ${level}" style="width:${Math.max(8, threat.meter)}%"></i></span>`;
-  return {cls:` has-threat threat-${level}`, title, loss, bar};
+  const width = Math.max(6, threat.meter) + "%";
+  return {cls:` has-threat threat-${level}`, title:details.join(" · "), loss, level, width};
+}
+
+function updateSeatChip(el, cls, tip, labels, {level, width}) {
+  const chip = el.firstElementChild;
+  const fill = chip?.querySelector(".seat-threat-fill");
+  if (!chip || Boolean(fill) !== Boolean(level)) {
+    const bar = level ? `<span class="seat-threat-track"><i class="seat-threat-fill ${level}" style="width:${width}"></i></span>` : "";
+    const title = tip.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+    el.innerHTML = `<div class="${cls}" title="${title}"><span class="seat-labels">${labels}</span>${bar}</div>`;
+    return;
+  }
+  chip.className = cls;
+  chip.title = tip;
+  chip.firstElementChild.innerHTML = labels;
+  if (fill) {
+    fill.className = "seat-threat-fill " + level;
+    fill.style.width = width;
+  }
 }
 
 function handTileHtml(pai, board, extra, clickJs, tagHtml="") {
@@ -453,7 +472,8 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
       const chipCls = "seat-chip" + (isRiichi ? " riichi-on" : "") + (board.last_actor === s ? " active-turn" : "") + threat.cls;
       const rTxt = isRiichi ? ` <span class="riichi-tag">立直</span>` : "";
       const tip = `${board.names[s]} · ${board.scores[s]}点` + (threat.title ? `｜${threat.title}` : "");
-      document.getElementById(id("seatInfo") + s).innerHTML = `<div class="${chipCls}" title="${tip}"><span>${seatRanks[s]}位</span> <span style="color:${diffCol};font-weight:700;">${diffTxt}</span>${rTxt}${threat.loss}${threat.bar}</div>`;
+      const labels = `<span>${seatRanks[s]}位</span> <span style="color:${diffCol};font-weight:700;">${diffTxt}</span>${rTxt}${threat.loss}`;
+      updateSeatChip(document.getElementById(id("seatInfo") + s), chipCls, tip, labels, threat);
     }
 
     // Melds
