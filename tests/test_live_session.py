@@ -96,7 +96,7 @@ class DecisionGradeTests(unittest.TestCase):
         pick = dict(action_idx=1, action_id=20, native_mjai={}, mjai_type="dahai", pai="2m", consumed=[])
         note = dict(turn=6, puzzle_id="live:test", other=first, pick=pick)
         snap = dict(hands=[[] for _ in range(4)], melds=[[] for _ in range(4)],
-                    scores=[25000]*4, last_tile="2m", bakaze_cn="东", kyoku=1, honba=0,
+                    scores=[25000]*4, last_tile="2m", bakaze_cn="东", kyoku=1, honba=0, kyotaku=1, oya=0,
                     dora_markers=[], dora_tiles=[])
         for event in (dict(type="hora", actor=1, target=0),
                       dict(type="hora", actor=2, target=2), dict(type="ryukyoku")):
@@ -111,7 +111,8 @@ class DecisionGradeTests(unittest.TestCase):
                 session.mjai_cursor = 1
                 session.env = SimpleNamespace(
                     mjai_log=history + [event], done=lambda: False,
-                    win_results={1: SimpleNamespace(han=6, fu=30, yakuman=False)},
+                    last_agari_results={1: SimpleNamespace(han=6, fu=30, yakuman=False,
+                                                           yaku=[29], ron_agari=12000)},
                 )
                 session._round_flags = dict(riichi=False, call=False)
                 session._round_eval = session._make_empty_round_eval()
@@ -123,11 +124,15 @@ class DecisionGradeTests(unittest.TestCase):
                 with patch("backend.engine.session.reconstruct_kyoku_state", return_value=snap):
                     self.assertTrue(session._process_new_log_events(skip_ratings=True))
                 summary = session.pending_round_summary
+                self.assertEqual((summary["honba"], summary["kyotaku"]), (0, 1))
                 if event["type"] == "ryukyoku":
                     self.assertEqual(summary["draw_label"], "流局")
                 else:
                     winner = summary["winners"][0]
                     self.assertFalse(winner["is_chankan"])
+                    if event["actor"] == 1:
+                        self.assertEqual(winner["yaku"][0]["name"], "清一色")
+                        self.assertEqual(winner["base_points"], 12000)
                     self.assertEqual(winner["limit_name"], "跳满" if event["actor"] == 1 else "")
                 final = session.pending_round_summary["final_decision"]
                 puzzle_id = final["puzzle_id"]

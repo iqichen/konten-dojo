@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from backend.analysis.intent_analyzer import count_visible_tiles
 from unittest.mock import patch
 
-from backend.engine.board_utils import discard_maps, reconstruct_kyoku_state, rotate_kyoku_state
+from backend.engine.board_utils import discard_maps, discard_waits, reconstruct_kyoku_state, rotate_kyoku_state
 from backend.puzzle import puzzle_gen
 
 
@@ -35,6 +35,15 @@ class DiscardPreviewTests(unittest.TestCase):
         self.assertFalse(self.previews("N")["N"]["furiten"])
         self.state.at_furiten = True
         self.assertTrue(self.previews("N")["N"]["furiten"])
+
+    def test_discard_waits_keep_alternatives_separate(self):
+        previews = self.previews("N", "5mr")
+        self.assertEqual(discard_waits(previews), (["3m", "6m"], []))
+        previews["E"] = dict(shanten=0, waits=["6m", "3m"])
+        self.assertEqual(discard_waits(previews), (["3m", "6m"], []))
+        previews["E"] = dict(shanten=0, waits=["6m", "9m"])
+        self.assertEqual(discard_waits(previews), ([], ["3m", "6m", "9m"]))
+        self.assertTrue(previews["N"]["furiten"])
 
     def test_no_discard(self):
         self.assertEqual(self.previews(), {})

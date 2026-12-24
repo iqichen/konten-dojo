@@ -146,7 +146,31 @@
     background: rgba(0,0,0,0.3); border-radius: 10px; padding: 12px; margin-bottom: 12px;
     border: 1px solid rgba(255,255,255,0.1);
   }
-  .win-box .melds-wrap { flex-wrap: wrap; }
+  .win-line, .win-hand, .yaku-chips, .win-rank, .win-indicators {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  }
+  .win-line { justify-content: space-between; gap: 6px 10px; }
+  .win-line > b { margin-right: auto; font-size: 15px; }
+  .win-rank { color: var(--gold); font-size: 15px; font-weight: 700; }
+  .win-rank .mangan-stamp {
+    height: auto; margin: 0; padding: 4px 8px; background: rgba(245,197,66,.09);
+    color: var(--gold); border: 1px solid #f5c54280; outline: none;
+    font: inherit; letter-spacing: normal; box-shadow: none; text-shadow: none; transform: none;
+  }
+  .win-indicators, .win-hand { gap: 2px; font-size: 12px; color: var(--gold); }
+  .win-indicators { max-width: 100%; color: #b7cfc5; }
+  .win-indicators .tile.sm { width: 16px; height: 22px; }
+  .win-hand:not(:empty) { margin: 10px 0; }
+  .win-hand > span, .win-hand .meld-group { margin-left: 6px; }
+  .yaku-chips { flex: 1 1 240px; gap: 5px; }
+  .yaku-chip {
+    padding: 3px 8px; border-radius: 99px; font-size: 12px; white-space: nowrap;
+    color: #cce8dc; background: #ffffff0b; border: 1px solid #ffffff20;
+  }
+  .yaku-chip.gold { color: var(--gold); background: #f5c54210; border-color: #f5c54245; }
+  .win-points { margin-left: auto; text-align: right; font-weight: 700; line-height: 1.2; font-size: 24px; }
+  .yaku-chips + .win-points { padding-left: 12px; border-left: 1px solid #ffffff26; }
+  .win-points small { display: block; font-size: 12px; font-weight: 400; color: #b7cfc5; }
   .round-lesson {
     display: flex; align-items: center; gap: 5px 12px; flex-wrap: wrap;
     padding: 8px 12px; background: rgba(245,197,66,0.06); border-radius: 8px;

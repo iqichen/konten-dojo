@@ -192,6 +192,77 @@ function previewDiscard() {
   updateTableSection(document.getElementById("playHandStatus"), "");
 }
 
+function winRank(w, animate) {
+  const limit = w.limit_name
+    ? `<span class="mangan-stamp${animate ? " land" : ""}">${evidenceText(w.limit_name)}</span>` : "";
+  const score = !w.yakuman && w.han > 0 ? `${w.han}番${w.fu > 0 ? ` ${w.fu}符` : ""}` : "";
+  return limit || score ? `<span class="win-rank">${limit}${score}</span>` : "";
+}
+
+function winIndicators(label, markers, tiles, flip) {
+  if (!markers?.length) return "";
+  const row = (list, cls) => (list || []).map(t =>
+    tileHtmlForBoard(t, [], "sm", cls + (flip ? " ura-flip" : ""), "", true)).join("");
+  const to = tiles?.length ? ` → ${label === "宝指" ? "宝牌" : "里宝"} ${row(tiles, "dora")}` : "";
+  return `<span class="win-indicators">${label} ${row(markers, "")}${to}</span>`;
+}
+
+function winBreakdown(r, w) {
+  const {tsumo_ko:ko, tsumo_oya:oya, is_dealer:dealer} = w;
+  let base = w.base_points;
+  let label = `基本 ${base}`;
+  if (w.is_tsumo) {
+    if (!ko || (!dealer && !oya)) return "";
+    base = dealer ? ko * 3 : ko * 2 + oya;
+    label = dealer ? `${ko} ALL` : `${ko}/${oya}`;
+  }
+  if (!(base > 0)) return "";
+  const extra = w.delta - base;
+  const repeat = (r.honba || 0) * 300;
+  const pot = (r.kyotaku || 0) * 1000;
+  if (extra === repeat || extra === repeat + pot) {
+    if (repeat) label += ` · 本场 +${repeat}`;
+    if (extra > repeat) label += ` · 供托 +${pot}`;
+  }
+  return `<small>${label}</small>`;
+}
+
+function winBox(r, w, animate) {
+  const ura = w.ura_markers ?? r.ura_markers;
+  const uraTiles = w.ura_tiles ?? r.ura_tiles;
+  const bonus = [...(r.dora_tiles || []), ...(ura?.length ? uraTiles || [] : [])];
+  const tiles = (list, size) => (list || []).map(t => tileHtmlForBoard(t, bonus, size)).join("");
+  const melds = (w.melds || []).map(m => `<div class="meld-group">${tiles(m.tiles, "sm")}</div>`).join("");
+  const chips = (w.yaku || []).map(y => {
+    const value = y.is_yakuman ? (y.yakuman_mult === 2 ? "双倍役满" : "役满") : `${y.han}番`;
+    return `<span class="yaku-chip${y.is_dora || y.is_yakuman ? " gold" : ""}">${evidenceText(y.name)} <b>${value}</b></span>`;
+  }).join("");
+  const who = evidenceText(w.actor_name || "") + (w.is_tsumo ? " 自摸" : " 荣和 " + evidenceText(w.target_name || ""));
+  return `<div class="win-box">
+    <div class="win-line"><b>${who}</b>
+      ${r.winners.length > 1 ? winRank(w, animate) : ""}
+      ${winIndicators("宝指", r.dora_markers, r.dora_tiles, false)}
+      ${winIndicators("里指", ura, uraTiles, animate)}
+    </div>
+    <div class="win-hand">${tiles(w.hand, "win-md")}${melds}
+      ${w.win_tile ? `<span>和牌</span>${tileHtmlForBoard(w.win_tile, bonus, "win-md", "latest")}` : ""}
+    </div>
+    <div class="win-line">
+      ${chips ? `<div class="yaku-chips">${chips}</div>` : ""}
+      ${Number.isFinite(w.delta) ? `<div class="win-points delta-pos">+${w.delta}${winBreakdown(r, w)}</div>` : ""}
+    </div>
+  </div>`;
+}
+
+function settlementHeader(r, animate) {
+  const title = evidenceText(r.round_label || "");
+  if (r.is_ryukyoku) return `<h2>${title} — ${evidenceText(r.draw_label || "流局")}</h2>`;
+  const winners = r.winners || [];
+  const rank = winners.length === 1 ? winRank(winners[0], animate) : "";
+  return `<h2 class="win-line">${title} — 和了结算${rank}</h2>` +
+    winners.map(w => winBox(r, w, animate)).join("");
+}
+
 function render(suppressModal = false) {
   if (!gState) return;
   document.getElementById("modeSel").value = gState.game_mode;
@@ -284,36 +355,7 @@ function render(suppressModal = false) {
     const animate = animateSettlement;
     animateSettlement = false;
     const r = gState.pending_round_summary;
-    let body = `<h2>${r.round_label} — ${r.is_ryukyoku ? evidenceText(r.draw_label || "流局") : "和了结算"}</h2>`;
-    if (!r.is_ryukyoku) {
-      const sumDora = [...(r.dora_tiles || []), ...(r.ura_tiles || [])];
-      for (const w of r.winners) {
-        const who = w.is_tsumo ? `${w.actor_name} 自摸` : `${w.actor_name} 荣和 ${w.target_name}`;
-        const hHtml = w.hand.map(t => tileHtmlForBoard(t, sumDora, "win-md")).join("");
-        const mHtml = w.melds.map(m => `<div class="meld-group">${m.tiles.map(t => tileHtmlForBoard(t, sumDora, "sm")).join("")}</div>`).join("");
-        body += `<div class="win-box">
-          <div style="margin-bottom:8px;font-size:15px;"><b>${who}</b> <span class="delta-pos">+${w.delta}</span>
-            ${w.limit_name ? `<span class="mangan-stamp${animate ? " land" : ""}${w.limit_name === "役满" ? " yakuman" : ""}">${evidenceText(w.limit_name)}</span>` : ""}</div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <div style="display:flex;gap:2px;flex-wrap:wrap;">${hHtml}</div>
-            ${w.win_tile ? `<span style="color:#f5c542;font-size:12px;">和牌:</span>${tileHtmlForBoard(w.win_tile, sumDora, "win-md", "latest")}` : ""}
-            <div class="melds-wrap">${mHtml}</div>
-          </div>
-        </div>`;
-      }
-      if (r.dora_markers && r.dora_markers.length > 0) {
-        body += `<div style="margin-bottom:6px;font-size:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span class="dora-lbl">宝指</span>${r.dora_markers.map(t => tileHtmlForBoard(t, sumDora, "sm", "", "", true)).join("")}
-          <span class="dora-lbl gold" style="margin-left:6px;">宝牌</span>${(r.dora_tiles || []).map(t => tileHtmlForBoard(t, sumDora, "sm", "dora", "", true)).join("")}
-        </div>`;
-      }
-      if (r.ura_markers && r.ura_markers.length > 0) {
-        body += `<div style="margin-bottom:10px;font-size:12px;display:flex;align-items:center;gap:6px;">
-          <span class="dora-lbl">里指</span>${r.ura_markers.map(t => tileHtmlForBoard(t, sumDora, "sm", animate ? "ura-flip" : "", "", true)).join("")}
-          <span class="dora-lbl gold" style="margin-left:6px;">里宝</span>${(r.ura_tiles || []).map(t => tileHtmlForBoard(t, sumDora, "sm", animate ? "dora ura-flip" : "dora", "", true)).join("")}
-        </div>`;
-      }
-    }
+    let body = settlementHeader(r, animate);
     const rt = r.ratings;
     body += `<table class="score-table"><tr><th>玩家</th><th>本局变动</th><th>最新点数</th><th title="${SATORI_DISPLAY_NAME} 操作分">操作分</th><th>运气分</th></tr>`;
     for (let s = 0; s < 4; s++) {
@@ -486,7 +528,7 @@ function scheduleBotStep(delay = botSpeedMs) {
 }
 
 const lastDiscard = seat => `#river${seat} .river-row:last-child > :last-child`;
-const inTenpai = state => state.shanten === 0 && !!state.waits?.length;
+const inTenpai = state => state.shanten === 0 && !state.preview_waits && !!state.waits?.length;
 
 function playTableChanges(before, now) {
   const indicators = state => state.dora_markers || state.dora_indicators || [];

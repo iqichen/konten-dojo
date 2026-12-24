@@ -262,7 +262,7 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   let state = "error";
   ui.fetch = async (url, options) => {
     if (url === "/api/health") return {ok:true, json:async () => ({
-      version:"5.2", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
+      version:"5.2.1", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
     })};
     assert.equal(url, "/api/check_update");
     assert.equal(options.method, "POST");
@@ -277,12 +277,12 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   nodes.brandVer.onclick();
   assert.equal(nodes.updatePanel.hidden, false);
   assert.equal(nodes.updatePanel.style.left, "332px");
-  assert.equal(nodes.updateVersion.textContent, "v5.2 · Satori 3.0");
+  assert.equal(nodes.updateVersion.textContent, "v5.2.1 · Satori 3.0");
   await nodes.checkUpdate.onclick();
   assert.equal(nodes.brandVer.dataset.state, "error");
-  assert.equal(nodes.brandVer.textContent, "v5.2");
+  assert.equal(nodes.brandVer.textContent, "v5.2.1");
   await nodes.copyDiagnostics.onclick();
-  assert.equal(copied, "v5.2 · Satori 3.0\nerror\n检查结果\nGit timeout");
+  assert.equal(copied, "v5.2.1 · Satori 3.0\nerror\n检查结果\nGit timeout");
   assert.equal(toast, "诊断信息已复制");
   state = "up_to_date";
   await nodes.checkUpdate.onclick();
@@ -418,25 +418,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.2 and userscript 5.0 share the Satori model", () => {
+test("dojo 5.2.1 and userscript 5.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.2 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.2<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.2.1 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.2\.1<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 5\.2，/);
+    assert.match(plugin, /@description.*魂天道场 5\.2\.1，/);
     assert.match(plugin, /@version\s+5\.0\s*$/m);
     assert.ok(plugin.includes("const VERSION = '5.0'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.2"));
+  assert.ok(assets.includes("js/table.js?v=5.2.1"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.2", file);
+    assert.equal(query, "v=5.2.1", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -2141,4 +2141,32 @@ test("settlement uses the selected lesson and undoes through its original decisi
   await ui.redoRoundLesson();
   assert.equal(run("gState.replay.steps.length"),2);
   assert.equal(replies.length,0);
+});
+
+test("settlement chips, split payments and per-winner ranks", () => {
+  const {ui,summary} = playScene();
+  const w = {actor_name:"你",target_name:"对家",limit_name:"满贯",han:5,fu:30,
+    delta:9300,base_points:8000,yaku:[{name:"宝牌",han:2,is_dora:true}]};
+  const r = {...summary,honba:1,kyotaku:1,winners:[w]};
+  const html = ui.settlementHeader(r,false);
+  assert.match(html, /5番 30符.*<\/h2>/);
+  assert.match(html, /yaku-chip gold">宝牌 <b>2番/);
+  assert.match(html, /基本 8000 · 本场 \+300 · 供托 \+1000/);
+  assert.match(ui.winBreakdown(r,{is_tsumo:true,tsumo_ko:2000,tsumo_oya:4000}), /2000\/4000/);
+  assert.match(ui.winBreakdown(r,{is_tsumo:true,tsumo_ko:4000,is_dealer:true}), /4000 ALL/);
+  r.winners.push({...w,delta:8300});
+  const multi = ui.settlementHeader(r,false);
+  assert.equal(multi.match(/mangan-stamp/g).length,2);
+  assert.equal(multi.match(/供托/g).length,1);
+  assert.doesNotMatch(ui.settlementHeader({...r,is_ryukyoku:true}), /yaku-chip|win-rank/);
+});
+
+test("tenpai badge distinguishes alternative discards from one wait set", () => {
+  const {ui,node,base,run} = playScene();
+  assert.equal(run('inTenpai({shanten:0,waits:["3m"],preview_waits:true})'),false);
+  assert.equal(run('inTenpai({shanten:0,waits:["3m"]})'),true);
+  for (const [waits,options,expected] of [[["3m","6m"],[], "听 3m 6m"],[[],["3m","6m"],"可听 3m 6m（选切）"]]) {
+    ui.renderSharedTable("", {...base,wait_options:options}, 0, waits, false);
+    assert.ok(node("shantenBadge").innerHTML.includes(expected));
+  }
 });

@@ -15,6 +15,7 @@ from backend.engine.board_utils import (
     compute_ron_tiles,
     menu_weight,
     discard_maps,
+    discard_waits,
     dora_from_marker,
     extract_hidden_hands,
     find_legal_idx,
@@ -42,7 +43,7 @@ from backend.ai.satori_engine import (
 from backend.ai.satori_actions import menu_label, selected_row, play_action
 from backend.replay.review_paipu import review_round_totals, round_label
 from backend import APP_VERSION
-from backend.engine.round_metadata import draw_label, winner_metadata
+from backend.engine.round_metadata import draw_label, settlement_details
 
 
 class InvalidGameAction(ValueError):
@@ -507,7 +508,7 @@ class GameSession:
             total_deltas = [0, 0, 0, 0]
             ura_markers = []
             if hora_evs:
-                for he in hora_evs:
+                for index, he in enumerate(hora_evs):
                     actor = he["actor"]
                     target = he["target"]
                     deltas = he.get("deltas", [0, 0, 0, 0])
@@ -517,13 +518,13 @@ class GameSession:
                         ura_markers = list(he["ura_markers"])
                     is_tsumo = (actor == target)
                     win_hand = list(snap["hands"][actor])
-                    win_tile = snap["last_tile"]
+                    win_tile = he.get("pai") or snap["last_tile"]
                     if is_tsumo and win_tile and win_tile in win_hand:
                         win_hand.remove(win_tile)
                     win_hand.sort(key=sort_tile_key)
                     winners_info.append({
-                        **winner_metadata(he, kyoku_slice, getattr(self.env, "win_results", {}).get(actor),
-                                          actor == snap.get("oya")),
+                        **settlement_details(self.env, he, kyoku_slice, snap, win_hand, win_tile,
+                                             index, len(hora_evs)),
                         "actor": (actor - self.human_seat) % 4,
                         "actor_name": self.names[actor],
                         "target": (target - self.human_seat) % 4,
@@ -558,6 +559,8 @@ class GameSession:
                 "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局 {snap['honba']}本场",
                 "is_ryukyoku": len(hora_evs) == 0,
                 "draw_label": draw_label(ryu_ev) if ryu_ev else "",
+                "honba": snap["honba"],
+                "kyotaku": snap["kyotaku"],
                 "winners": winners_info,
                 "deltas": [total_deltas[s] for s in order],
                 "scores": [new_scores[s] for s in order],
@@ -915,17 +918,23 @@ class GameSession:
 
         # 2) 0ms exact ukeire map & wait remaining counts (uses rotated board!)
         vis_counts = count_visible_tiles(rot)
-        wait_counts = []
-        if shanten == 0 and waits:
-            for w in waits:
-                w34 = TILE_NAMES_37.index(mjai_to_deaka(w))
-                wait_counts.append({"pai": w, "rem": max(0, 4 - vis_counts[w34])})
-
         if not opening and not read_only and legal_ui and not waiting_bots:
             self._refresh_table_danger(rot, forced=len(legal_ui) == 1)
         ukeire_map, discard_previews = discard_maps(
             rot, [] if waiting_bots else legal_ui, vis_counts, shanten, rules
         )
+
+        # A unique discard preview can populate the badge, but it is not
+        # a committed 13-tile wait for the tenpai animation.
+        wait_options = []
+        preview_waits = shanten == 0 and not waits and bool(discard_previews)
+        if preview_waits:
+            waits, wait_options = discard_waits(discard_previews)
+        wait_counts = []
+        if shanten == 0 and waits:
+            for w in waits:
+                w34 = TILE_NAMES_37.index(mjai_to_deaka(w))
+                wait_counts.append({"pai": w, "rem": max(0, 4 - vis_counts[w34])})
 
         # 3) Exact genbutsu (现物) against any riichi opponents
         riichi_safe = []
@@ -1020,6 +1029,8 @@ class GameSession:
             "shanten": shanten,
             "waits": waits,
             "wait_counts": wait_counts,
+            "wait_options": wait_options,
+            "preview_waits": preview_waits,
             "ukeire_map": ukeire_map,
             "discard_previews": discard_previews,
             "riichi_safe": riichi_safe,

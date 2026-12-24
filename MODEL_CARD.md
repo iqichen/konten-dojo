@@ -1,4 +1,4 @@
-# Satori 3.0 ｜ 魂天道场 v5.2 模型说明
+# Satori 3.0 ｜ 魂天道场 v5.2.1 模型说明
 
 **[Miai Mahjong by nanomena](https://riichi.miai.moe/)**
 

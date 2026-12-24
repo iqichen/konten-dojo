@@ -528,7 +528,11 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
   } else if (shanten === 0 && waits && waits.length > 0) {
     statusHtml = `<span class="tenpai-pill">听 ${waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
   } else if (shanten === 0) {
-    statusHtml = `<span class="tenpai-pill">0 向听（可听牌）</span>`;
+    const options = board.wait_options || [];
+    const hint = options.length && options.length <= 6
+      ? `可听 ${options.map(w => Z_CN[w] || w).join(" ")}（选切）`
+      : "选切看听口";
+    statusHtml = `<span class="tenpai-pill">${hint}</span>`;
   } else {
     statusHtml = `<span style="color:#9ec4b6;">${shanten} 向听</span>`;
   }

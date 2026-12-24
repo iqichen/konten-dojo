@@ -15,7 +15,7 @@ from backend.api.schemas import MajsoulImportJobReq
 class Distribution(unittest.TestCase):
     def test_release_identity(self):
         html = index().body.decode()
-        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.2", "satori-3.0"))
+        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.2.1", "satori-3.0"))
         self.assertEqual(app.version, APP_VERSION)
         self.assertIn(f"魂天道场 v{APP_VERSION} · {MODEL_DISPLAY_NAME}", html)
         self.assertEqual(MajsoulImportJobReq(model_tag=MODEL_TAG).model_tag, MODEL_TAG)

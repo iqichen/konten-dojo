@@ -63,6 +63,14 @@ def discard_maps(board, legal, visible, current_shanten, state):
     return ukeire, previews
 
 
+def discard_waits(previews):
+    """Keep alternate lines separate from the player's actual waits."""
+    lines = {frozenset(p["waits"]) for p in previews.values()
+             if p["shanten"] == 0 and p["waits"]}
+    tiles = sorted(set().union(*lines), key=sort_tile_key)
+    return (tiles, []) if len(lines) == 1 else ([], tiles)
+
+
 def find_legal_idx(obs, chosen_act) -> int:
     """Return deterministic index of chosen_act within obs.legal_actions()."""
     key = (chosen_act.action_type, chosen_act.tile, tuple(chosen_act.consume_tiles))
