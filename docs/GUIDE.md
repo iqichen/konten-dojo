@@ -12,25 +12,45 @@
 
 > 小提示：Chrome 在地址栏输入 `chrome://extensions` 回车、Edge 输入 `edge://extensions` 回车，就能直接进扩展管理页；旧版浏览器如果找不到「允许用户脚本」，打开右上角的「开发者模式」就行。
 
-## 第二步　一键部署并启动道场
+## 第二步　逐条命令部署并启动道场
 
 新建一个你喜欢的文件夹（比如 `D:\Mahjong`），双击进去。点一下窗口上方显示路径的地址栏，输入 `powershell` 后按回车，就会弹出一个蓝底或黑底的命令行窗口。
 
-下面两条命令**二选一**，整行复制进去按回车。接下来窗口里会滚过很多英文，说明正在下载依赖，耐心等它跑完就好（中途如果报错会自动停住）：
+下面几条命令**一次复制一条、跑完再贴下一条**。这样哪一步卡住了，一眼就能看出来，不用从头重来：
 
-**CPU 通用版**（大多数电脑、或者不确定自己显卡的，直接选这条）
-
-```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
-```
-
-**NVIDIA 独显加速版**（有 N 卡选这条，模拟推演快很多）
+**1. 下载道场代码**（如果国内镜像连不上，把链接里的 `https://gh-proxy.com/` 去掉再试）
 
 ```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128 && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
+git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
 ```
 
-等窗口里重新出现光标、上面也没有红字报错，这一步就搞定了。如果中途卡住了别急着删文件夹，翻到下面「逐条安装」跟着看卡在哪一行就行。
+**2. 进入刚下载的文件夹**
+
+```powershell
+cd konten-dojo
+```
+
+**3. 创建独立的 Python 3.12 环境**
+
+```powershell
+py -3.12 -m venv .venv
+```
+
+**4. 安装 CUDA 版 PyTorch（仅 NVIDIA 独显电脑执行；CPU 版直接跳过这步）**
+
+> 有 N 卡装这一步，模拟推演快很多；没有 N 卡或不确定显卡类型，直接看第 5 步。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+**5. 安装项目依赖**
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+全部跑完、窗口里重新出现光标且没有红字报错，部署就搞定了。
 
 接着回到刚才的文件夹，点进新多出来的 `konten-dojo`，双击 **`启动魂天道场.bat`**。首次启动会自动下载并校验 Satori 3.0 模型权重，稍微等一会儿；黑框里出现「就绪」后，浏览器会自动打开 [魂天道场](http://127.0.0.1:8765)。
 
@@ -62,20 +82,17 @@ cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo
 </details>
 
 <details>
-<summary>一键部署中途报错了，怎么逐条排查？</summary>
+<summary>部署中途报错了，怎么排查？</summary>
 
-别慌，咱们把上面那条长命令拆开，一次复制一行回车，这样马上就能看清卡在哪一步。如果 `konten-dojo` 文件夹已经下载好了，直接 `cd konten-dojo` 进去，接着跑没完成的那几行就行。国内镜像偶尔连不上时，可以把下载链接里的 `https://gh-proxy.com/` 去掉再试：
+不用删整个文件夹！直接看上面第 1～5 步停在哪一条：如果 `konten-dojo` 文件夹已经下载好了，重新打开 PowerShell 先 `cd konten-dojo` 进去，再从报错的那一步继续跑就行。国内镜像偶尔连不上时，可以把 `git clone` 链接里的 `https://gh-proxy.com/` 去掉再试。
+
+如果提示找不到 `git` 或 `py`，先回第一步确认安装完成，再关掉 PowerShell 重新打开一次。另外可以跑下面这条命令，确认输出是 `64`（确保装的是 64 位 Python 3.12）：
 
 ```powershell
-git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
-cd konten-dojo
-py -3.12 -m venv .venv
-# 只有 NVIDIA 独显版需要跑下一行，CPU 版直接跳过
-.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+py -3.12 -c "import struct; print(struct.calcsize('P') * 8)"
 ```
 
-如果提示找不到 `git` 或 `py`，先回第一步确认安装完成，再关掉 PowerShell 重新打开一次。另外可以跑一句 `py -3.12 -c "import struct; print(struct.calcsize('P') * 8)"`，确认输出是 `64`（确保装的是 64 位 Python 3.12）。全部跑完后双击 `启动魂天道场.bat` 即可。
+全部跑完后双击 `启动魂天道场.bat` 即可。
 
 </details>
 

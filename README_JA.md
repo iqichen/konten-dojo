@@ -20,20 +20,38 @@
 2. [Git for Windows](https://git-scm.com/downloads/win) を標準設定でインストールします。
 3. 雀魂を遊ぶブラウザーに [Tampermonkey](https://www.tampermonkey.net/) を追加し、拡張機能の詳細画面で「ユーザースクリプトを許可する」を有効にします。
 
-### ステップ 2　コマンドで環境を構築し、道場を起動する
+### ステップ 2　コマンドを 1 つずつ実行して環境を構築し、道場を起動する
 
-書き込み可能なフォルダーで PowerShell を開き、初回のみ次のどちらか一方を実行します。途中でエラーが発生すると、その時点で処理が止まります。
+書き込み可能なフォルダーで PowerShell を開き、初回のみ次のコマンドを **上から 1 行ずつ** 実行してください。
 
-**CPU 版**（迷った場合はこちら）
+1. **リポジトリを取得**（ミラーが繋がらない場合は `https://gh-proxy.com/` を外してください）
 
 ```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
+git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
 ```
 
-**NVIDIA GPU 版**（重複ダウンロードを避けるため、CUDA 版 PyTorch を先に導入します）
+2. **フォルダーに移動**
 
 ```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128 && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
+cd konten-dojo
+```
+
+3. **仮想環境を作成**
+
+```powershell
+py -3.12 -m venv .venv
+```
+
+4. **CUDA 版 PyTorch を導入（NVIDIA GPU 版のみ実行、CPU 版はスキップ）**
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+5. **依存パッケージを導入**
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
 作成された `konten-dojo` フォルダーで [启动魂天道场.bat](启动魂天道场.bat) をダブルクリックします。起動時に更新を確認し、初回は Satori 3.0 の重みを自動でダウンロードして検証します。[ローカル道場](http://127.0.0.1:8765) が開いたら、利用中はターミナルを開いたままにしてください。次回からは同じ起動ファイルをダブルクリックするだけです。

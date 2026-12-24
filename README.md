@@ -24,20 +24,38 @@
 2. 安装 [Git for Windows](https://git-scm.com/downloads/win)，保持默认设置。安装后重新打开终端。
 3. 在玩雀魂的浏览器安装 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)。打开扩展管理页 → 篡改猴 → 详细信息 → 开启 **允许用户脚本**。
 
-### 第二步　一键部署并启动魂天道场
+### 第二步　逐条部署并启动魂天道场
 
-首次安装时，在有写入权限的文件夹中打开 **PowerShell**。下面两条命令只运行一条，遇到错误会自动停止。
+首次安装时，在有写入权限的文件夹中打开 **PowerShell**，按顺序**一次执行一条命令**（哪一步报错能直接看到，不用重头再来）：
 
-**CPU 通用版**（没有 NVIDIA 显卡或不确定时选这条）
+1. **下载代码**（国内镜像失败时可去掉链接里的 `https://gh-proxy.com/`）
 
 ```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
+git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
 ```
 
-**NVIDIA GPU 加速版**（先安装 CUDA 版 PyTorch，再安装其余依赖，避免重复下载）
+2. **进入项目目录**
 
 ```powershell
-cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git && cd konten-dojo && py -3.12 -m venv .venv && .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128 && .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'
+cd konten-dojo
+```
+
+3. **创建虚拟环境**
+
+```powershell
+py -3.12 -m venv .venv
+```
+
+4. **安装 CUDA 版 PyTorch（仅 NVIDIA 独显选跑，CPU 通用版跳过这步）**
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+5. **安装项目依赖**
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
 安装成功后，打开新建的 `konten-dojo` 文件夹，双击 **`启动魂天道场.bat`**。启动时会检查更新，首次运行自动下载并校验 Satori 3.0 完整模型包。等黑框显示「就绪」，浏览器会打开 [本地道场](http://127.0.0.1:8765)。

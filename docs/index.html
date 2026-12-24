@@ -136,16 +136,20 @@
       <h2>Windows 安装与启动</h2>
       <h3>第一步　安装前置环境</h3>
       <p>安装 <a href="https://www.python.org/downloads/release/python-31210/">Python 3.12（64 位）</a>，勾选 <code>Add python.exe to PATH</code>。安装 <a href="https://git-scm.com/downloads/win">Git for Windows</a>。在雀魂浏览器中安装 <a href="https://www.tampermonkey.net/">Tampermonkey（篡改猴）</a>，在扩展详情中开启「允许用户脚本」。</p>
-      <h3>第二步　一键部署并启动魂天道场</h3>
-      <p>在可写文件夹中重新打开 PowerShell，展开下方其中一项，复制完整命令并运行一次。</p>
+      <h3>第二步　逐条部署并启动魂天道场</h3>
+      <p>在可写文件夹中重新打开 PowerShell，按顺序一次复制运行一条命令（CPU 版直接跳过第 4 步）。</p>
+      <p><strong>1. 下载代码</strong>（镜像失败可去掉 <code>https://gh-proxy.com/</code>）</p>
+      <pre><code>git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git</code></pre>
+      <p><strong>2. 进入文件夹</strong></p>
+      <pre><code>cd konten-dojo</code></pre>
+      <p><strong>3. 创建虚拟环境</strong></p>
+      <pre><code>py -3.12 -m venv .venv</code></pre>
       <details>
-        <summary>CPU 通用版 · 不确定时选这条</summary>
-        <pre><code>cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git &amp;&amp; cd konten-dojo &amp;&amp; py -3.12 -m venv .venv &amp;&amp; .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'</code></pre>
+        <summary>4. 安装 CUDA 版 PyTorch（仅 NVIDIA 独显需要，CPU 版跳过）</summary>
+        <pre><code>.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128</code></pre>
       </details>
-      <details>
-        <summary>NVIDIA GPU 加速版 · 先装 CUDA 版 PyTorch，避免重复下载</summary>
-        <pre><code>cmd /d /c 'git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git &amp;&amp; cd konten-dojo &amp;&amp; py -3.12 -m venv .venv &amp;&amp; .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128 &amp;&amp; .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple'</code></pre>
-      </details>
+      <p><strong>5. 安装项目依赖</strong></p>
+      <pre><code>.\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple</code></pre>
       <p>成功后进入 <code>konten-dojo</code> 文件夹，双击 <code>启动魂天道场.bat</code>。程序会检查更新，首次启动自动下载并校验 Satori 3.0 完整模型包，随后打开 <a href="http://127.0.0.1:8765/">http://127.0.0.1:8765</a>。使用期间请保持黑框运行。</p>
       <h3>第三步　安装「魂天道场·雀魂助手 v5.1」</h3>
       <p>道场启动后，推荐直接用本地直装（从本机读取安装包，不依赖外网）；也可以使用 GitHub Pages 备用入口。</p>
