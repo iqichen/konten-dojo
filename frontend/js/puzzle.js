@@ -30,7 +30,7 @@ function syncPuzzleRoom(level, stage, preferred = pzPreferredChoices) {
   document.getElementById("pzChoiceSel").value = String(pzNumChoices);
   try {
     localStorage.setItem(PZ_FILTER_KEY, JSON.stringify({
-      level:pzLevel, stage:pzStage, num_choices:pzPreferredChoices,
+      level:pzLevel, num_choices:pzPreferredChoices,
     }));
   } catch {}
 }
@@ -40,12 +40,11 @@ function initPuzzleRoom(level, stage, count) {
   try {
     saved = JSON.parse(localStorage.getItem(PZ_FILTER_KEY)) || {};
     level ||= saved.level || localStorage.getItem("level");
-    stage ||= saved.stage || localStorage.getItem("stage");
     count ??= saved.num_choices ?? saved.count ?? localStorage.getItem("num_choices");
   } catch {}
   const aliases = {guided:"silver", standard:"gold", challenge:"jade"};
   if (Object.hasOwn(aliases, level)) level = aliases[level];
-  syncPuzzleRoom(level, stage, Number(count ?? 4));
+  syncPuzzleRoom(level, stage || "all", Number(count ?? 4));
 }
 let pzData = null;
 let pzBestPick = null;      // letter ("A"~"D") in choice mode, or action_id (number) in free mode
@@ -53,12 +52,22 @@ let pzRevealed = false;
 let pzShowHiddenHands = false;
 let pzLoading = false;
 let puzzleRequest = 0;
+let puzzleAbortController = null;
+
+function beginPuzzleRequest() {
+  pzLoading = true;
+  puzzleAbortController = globalThis.AbortController && new AbortController();
+  return ++puzzleRequest;
+}
 
 function cancelPuzzleRequest() {
   ++puzzleRequest;
+  puzzleAbortController?.abort();
+  puzzleAbortController = null;
   if (!pzLoading) return;
   pzLoading = false;
-  document.querySelectorAll("#subPuzzle select").forEach(el => { el.disabled = false; });
+  const prev = document.getElementById("prevPzBtn");
+  if (prev) prev.disabled = pzHistIdx <= 0;
   const btn = document.getElementById("genPuzzleBtn");
   if (btn) {
     btn.disabled = false;
@@ -102,10 +111,6 @@ function togglePuzzleHiddenHands() {
 }
 
 function setPuzzleLevel(level) {
-  if (pzLoading) {
-    document.getElementById("pzLevelSel").value = pzLevel;
-    return;
-  }
   syncPuzzleRoom(level, pzStage);
   if (msJob) exitMajsoulQueue(true);
   loadPuzzle(true);
@@ -122,7 +127,9 @@ function setPuzzleChoices(n) {
   syncPuzzleRoom(pzLevel, pzStage, n);
   if (previous === pzNumChoices && !msJob) return;
   if (msJob) {
-    loadMajsoulMistakeItem(msJobIdx);
+    const idx = msPendingIdx ?? msJobIdx;
+    if (pzLoading) cancelPuzzleRequest();
+    loadMajsoulMistakeItem(idx);
     return;
   }
   loadPuzzle(true);
@@ -207,7 +214,7 @@ async function rolloutPost(path, body) {
   return data.job_id;
 }
 
-function stopRollout() {
+function stopRollout(failed = false) {
   const job = rollout;
   if (!job) return;
   rollout = null;
@@ -217,7 +224,7 @@ function stopRollout() {
   // The start may still be in flight. Cancel its own ID even after navigation.
   const cancel = job_id => rolloutPost("cancel_analysis", {job_id});
   (job.job_id ? cancel(job.job_id) : job.id.then(cancel)).catch(() => {});
-  job.target.analysis_status = job.target.analysis ? "ready" : "cancelled";
+  job.target.analysis_status = failed ? "error" : job.target.analysis ? "ready" : "cancelled";
   if (job.target.live) drawLiveCard();
 }
 
@@ -226,14 +233,43 @@ function pickedAlternative() {
 }
 
 function launchRollout(target, other) {
-  if (other == null || rollout || !target.puzzle_id || (target.n_rollouts === 500 && target.analysis?.[other])) return;
+  if (other == null || rollout || !target.puzzle_id) return;
   const move = (target.all_legal || target.ranked).find(o => actionKey(o) === other);
-  if (!move) return;
+  if (!move || rolloutResult(target, [target.ranked[0], move])?.n === 500) return;
   const id = rolloutPost("public_rollout", {puzzle_id:target.puzzle_id, n:500,
     ...(move.action_id != null ? {other_id:move.action_id} : {other_idx:other})});
   target.simulatedPair = [target.ranked[0], move].map(puzzleActionName).join(" vs ");
-  rollout = {target, id, controller:globalThis.AbortController && new AbortController()};
+  rollout = {target, other, id, controller:globalThis.AbortController && new AbortController()};
   watchRollout(rollout);
+}
+
+function saveRolloutResult(target, other, data) {
+  // Keep each paired baseline and its uncertainty together. The flat
+  // action map remains available to option rendering and JSON export.
+  const first = target.ranked[0];
+  const rows = [data.data?.[actionKey(first)], data.data?.[other]];
+  if (!target.rolloutPairs) {
+    const pairs = {};
+    // Snapshot any results loaded from a legacy flat analysis before
+    // replacing the baseline with the new pair's sample.
+    if (target.analysis) {
+      for (const move of target.all_legal || target.ranked) {
+        if (actionKey(move) === actionKey(first)) continue;
+        const old = rolloutResult(target, [first, move]);
+        if (old) pairs[actionKey(move)] = old;
+      }
+    }
+    target.rolloutPairs = pairs;
+  }
+  const result = {rows, n:data.n, rollout_report:data.report,
+    rollout_status:data.truncated ? "truncated" : data.insufficient_samples ? "insufficient_samples"
+      : data.uncertain ? "uncertain" : data.uncertainty ?? data.comparison};
+  if (rows.every(Boolean)) target.rolloutPairs[other] = result;
+  target.analysis = {...target.analysis, ...data.data};
+  target.rollout_report = result.rollout_report;
+  target.rollout_status = result.rollout_status;
+  target.n_rollouts = result.n;
+  target.analysis_status = "ready";
 }
 
 async function watchRollout(job) {
@@ -256,11 +292,14 @@ async function watchRollout(job) {
       if (!current()) return;
       if (!res.ok || data.job_id !== job_id) throw new Error("模拟任务不匹配");
       if (data.status === "computing") {
-        target.analysis_completed = data.completed ?? 0;
+        target.analysis_completed = rolloutProgress(data.completed);
         if (target.live || pzRevealed) {
           const panel = target.live ? "#playCoach" : "#pzAnswerPanel";
-          const status = document.querySelector(panel + " .pz-public-head [role=status]");
-          if (status) status.textContent = rolloutStatus(target);
+          const card = document.querySelector(panel + " .pz-validation");
+          const status = card?.querySelector("[role=status]");
+          const fill = card?.querySelector(".pz-sim-progress-fill");
+          if (status) status.textContent = target.analysis_completed + " / 500";
+          if (fill) fill.style.width = target.analysis_completed / 5 + "%";
         }
         await new Promise(resolve => {
           job.wake = resolve;
@@ -270,28 +309,28 @@ async function watchRollout(job) {
         continue;
       }
       if (data.status !== "ready") throw new Error(data.detail || "模拟已失效");
-      target.analysis = data.data;
-      target.rollout_report = data.report;
-      target.rollout_status = data.truncated ? "truncated" : data.insufficient_samples ? "insufficient_samples"
-        : data.uncertain ? "uncertain" : data.uncertainty ?? data.comparison;
-      target.n_rollouts = data.n;
-      target.analysis_status = "ready";
-      rollout = null;
+      saveRolloutResult(target, job.other, data);
       refresh();
+      rollout = null;
       return;
     }
   } catch (err) {
     if (!current()) return;
-    stopRollout();
-    target.analysis_status = "error";
-    refresh();
+    console.error(err);
+    if (target.analysis_status === "ready") {
+      rollout = null;
+      showToast("推演结果显示失败：" + err.message);
+      return;
+    }
     showToast(err.message);
+    stopRollout(true);
+    if (!target.live) refresh();
   }
 }
 
 function triggerDeepRollout(live = false) {
   if (live) {
-    if (libraryOpen || activeTab !== "play" || !liveCard?.puzzle_id || liveCard.n_rollouts === 500) return;
+    if (libraryOpen || activeTab !== "play" || !liveCard?.puzzle_id) return;
     if (rollout?.target === liveCard) return stopRollout();
     if (busy && !gState?.waiting_for_bots) return;
     launchRollout(liveCard, actionKey(liveCard.ranked[1]));
@@ -362,7 +401,10 @@ function prevPuzzle() {
 }
 
 async function loadPuzzle(forceNew = false) {
-  if (pzLoading) return;
+  if (pzLoading) {
+    if (!forceNew) return;
+    cancelPuzzleRequest();
+  }
   if (msJob && !forceNew) {
     if (msJobIdx + 1 < msJob.items.length) {
       await loadMajsoulMistakeItem(msJobIdx + 1);
@@ -378,14 +420,12 @@ async function loadPuzzle(forceNew = false) {
   }
   stopRollout();
   clearOpponentCues("pz");
-  pzLoading = true;
-  const token = ++puzzleRequest;
+  const token = beginPuzzleRequest();
   const prior = pzHistory[pzHistIdx];
   const before = pzData;
-  resetPuzzlePicks();
+  // Keep the last answer intact if another filter change syncs history again.
+  cancelPuzzleLesson();
   bindPuzzleHandFocus.cleanup?.();
-  const filters = document.querySelectorAll("#subPuzzle select");
-  filters.forEach(el => { el.disabled = true; });
   const btn = document.getElementById("genPuzzleBtn");
   btn.textContent = "生成中…";
   btn.disabled = true;
@@ -404,19 +444,21 @@ async function loadPuzzle(forceNew = false) {
   try {
     const res = await fetch("/api/puzzle", {
       method: "POST",
+      signal: puzzleAbortController?.signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ stage: pzStage, num_choices: pzNumChoices, level: pzLevel }),
     });
     if (!res.ok) throw new Error(await res.text());
     const next = checkedSatori(await res.json());
     if (token !== puzzleRequest || pzData !== before) return;
+    resetPuzzlePicks();
     pzData = next;
     setPuzzlePrefetch(activeTab === 'puzzle' && !libraryOpen && !document.hidden);
     pushPuzzleToHistory();
     renderPuzzle();
 
   } catch (e) {
-    if (token !== puzzleRequest || pzData !== before) return;
+    if (e?.name === "AbortError" || token !== puzzleRequest || pzData !== before) return;
     console.error(e);
     if (prior) {
       restorePuzzleFromHistory(pzHistIdx);
@@ -426,8 +468,8 @@ async function loadPuzzle(forceNew = false) {
     }
   } finally {
     if (token !== puzzleRequest) return;
+    puzzleAbortController = null;
     pzLoading = false;
-    filters.forEach(el => { el.disabled = false; });
     btn.textContent = "下一题 →";
     btn.disabled = false;
     if (prevBtn) prevBtn.disabled = pzHistIdx <= 0;
@@ -474,7 +516,8 @@ function renderPuzzle() {
   if (!pzData) return;
   const count = pzData._imported && [2, 4].includes(pzData.num_choices) ? pzData.num_choices : pzNumChoices;
   document.getElementById("pzChoiceSel").value = String(count);
-  const b = {...pzData.board, table_danger:pzData.table_danger};
+  const b = {...pzData.board, table_danger:pzData.table_danger,
+    wait_options:pzData.wait_options, no_yaku_waits:pzData.no_yaku_waits};
   const dt = b.dora_tiles;
   const freeMode = isFreePuzzle();
 

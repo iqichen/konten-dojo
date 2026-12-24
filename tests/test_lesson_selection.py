@@ -6,11 +6,11 @@ from contextlib import nullcontext
 from copy import deepcopy
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from backend.api.schemas import PuzzleReq
 from backend.puzzle.lesson_selection import LEVELS, lesson_choices
-from backend.puzzle.puzzle_gen import SatoriModel, PuzzleBank
+from backend.puzzle.puzzle_gen import SatoriModel, PuzzleBank, PuzzleSuperseded
 from tests.lesson_fixtures import native_cut
 
 
@@ -264,7 +264,7 @@ class LessonSelection(unittest.TestCase):
                                              ("challenge", "late", "jade", "defense")):
                 req = PuzzleReq(level=old, stage=topic)
                 self.bank.get_puzzle(req.stage, req.num_choices, req.level)
-                build.assert_called_with(stage, 4, level=room)
+                build.assert_called_with(stage, 4, level=room, cancel_check=ANY)
 
     def test_bounded_search_rejects_missing_outcome_without_borrowing_other_topics(self):
         short = snapshot(.25)
@@ -339,15 +339,79 @@ class LessonSelection(unittest.TestCase):
             rollout.assert_called_once()
             self.assertEqual(rollout.call_args.kwargs["target_stage"], "all")
 
-    def test_promoted_warmup_is_claimed_once_by_two_concurrent_requests(self):
+    def test_superseded_foreground_releases_lane_and_skips_stale_waiter(self):
+        bank = self.bank
         started = Event()
+        release = Event()
+
+        def build(stage, count, cancel_check, level):
+            if stage == "all":
+                started.set()
+                with bank._worker_cv:
+                    self.assertTrue(bank._worker_cv.wait_for(cancel_check, 2))
+                self.assertTrue(release.wait(2))
+                return None
+            self.assertFalse(cancel_check())
+            return {"stage": stage}, {}
+
+        with (patch.object(bank, "start_worker"),
+              patch.object(bank, "_build_one_puzzle", side_effect=build) as generate,
+              ThreadPoolExecutor(3) as threads):
+            first = threads.submit(bank.get_puzzle)
+            self.assertTrue(started.wait(2))
+            queued = threads.submit(bank.get_puzzle, "call")
+            with bank._worker_cv:
+                self.assertTrue(bank._worker_cv.wait_for(lambda: bank._request_epoch == 2, 2))
+            latest = threads.submit(bank.get_puzzle, "defense")
+            with bank._worker_cv:
+                self.assertTrue(bank._worker_cv.wait_for(lambda: bank._request_epoch == 3, 2))
+            release.set()
+            for old in (first, queued):
+                with self.assertRaises(PuzzleSuperseded):
+                    old.result(2)
+            self.assertEqual(latest.result(2), {"stage": "defense"})
+            self.assertEqual(generate.call_count, 2)
+        self.assertFalse(bank._ready)
+        self.assertFalse(bank._request_lock.locked())
+        self.assertEqual(bank._pause_bg, 0)
+
+    def test_ready_hit_interrupts_foreground_and_api_returns_499(self):
+        from backend.api import server
+        bank = self.bank
+        started = Event()
+        bank._enqueue(("all", 4, "jade"), {"puzzle_id": "ready"})
+
+        def interrupted(stage, count, cancel_check, level):
+            started.set()
+            with bank._worker_cv:
+                self.assertTrue(bank._worker_cv.wait_for(cancel_check, 2))
+            raise InterruptedError
+
+        with (patch.object(server, "get_puzzle_bank", return_value=bank),
+              patch.object(bank, "start_worker"),
+              patch.object(bank, "_build_one_puzzle", side_effect=interrupted),
+              ThreadPoolExecutor(1) as threads):
+            first = threads.submit(server.api_puzzle, PuzzleReq())
+            self.assertTrue(started.wait(2))
+            self.assertEqual(bank.get_puzzle(level="jade")["puzzle_id"], "ready")
+            with self.assertRaises(server.HTTPException) as error:
+                first.result(2)
+            self.assertEqual(error.exception.status_code, 499)
+        self.assertFalse(bank._ready)
+
+    def test_new_request_interrupts_promoted_warmup_without_publishing_stale_result(self):
+        started = Event()
+        promoted = Event()
 
         def build(stage, count, cancelled=None, level=None, **kwargs):
             if cancelled is None:
                 return {"puzzle_id": "second"}, {}
             started.set()
             self.assertTrue(kwargs["generation"].promoted.wait(2))
-            self.assertFalse(cancelled())
+            promoted.set()
+            with self.bank._worker_cv:
+                self.assertTrue(self.bank._worker_cv.wait_for(cancelled, 2))
+            # Even a late completed result must not enter the ready queue.
             return {"puzzle_id": "first"}, {}
 
         with (patch.object(self.bank, "start_worker"),
@@ -355,9 +419,13 @@ class LessonSelection(unittest.TestCase):
               ThreadPoolExecutor(3) as threads):
             warm = threads.submit(self.bank.warmup)
             self.assertTrue(started.wait(2))
-            requests = [threads.submit(self.bank.get_puzzle) for _ in range(2)]
+            first = threads.submit(self.bank.get_puzzle)
+            self.assertTrue(promoted.wait(2))
+            latest = threads.submit(self.bank.get_puzzle, "defense")
             warm.result(2)
-            self.assertCountEqual([r.result(2)["puzzle_id"] for r in requests], ["first", "second"])
+            with self.assertRaises(PuzzleSuperseded):
+                first.result(2)
+            self.assertEqual(latest.result(2)["puzzle_id"], "second")
             self.assertEqual(generate.call_count, 2)
         self.assertFalse(self.bank._ready)
         self.assertFalse(self.bank._inflight)
@@ -586,7 +654,8 @@ class LessonSelection(unittest.TestCase):
         self.assertEqual(self.bank._pause_bg, 0)
 
     def test_foreground_miss_pauses_prefetch_until_success_or_failure(self):
-        def build(stage, choices, level):
+        def build(stage, choices, level, cancel_check):
+            self.assertFalse(cancel_check())
             self.assertGreater(self.bank._pause_bg, 0)
             self.assertFalse(self.bank._prefetch_active)
             if stage == "call":

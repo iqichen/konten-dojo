@@ -24,6 +24,13 @@ def furiten_reason(board, cut, waits):
     return f"切{TILE_CN[cut]}后，{who}{TILE_CN[tile]}{why}，{effect}。"
 
 
+def _open_warning(c, side, live):
+    missing = [p for p in live if p in c.get(side+"_no_yaku_waits", [])]
+    if not missing:
+        return ""
+    return "，但通常无役" if len(missing) == len(live) else f"，其中{_names(missing)}通常无役"
+
+
 def ready_or_wait(c, exp, ai_reach, user_reach):
     """One discard reaches tenpai. State the real wait before discussing its cost."""
     if exp["reason"] != "shanten" or min(c["ai_shanten"], c["user_shanten"]) != 0:
@@ -35,6 +42,7 @@ def ready_or_wait(c, exp, ai_reach, user_reach):
     a, b = TILE_CN[c[ready+"_pai"]], TILE_CN[c[slow+"_pai"]]
     declared = ai_reach if ready == "ai" else user_reach
     lead = f"切{a}{'立直' if declared else ''}听{_names(live)}"
+    lead += _open_warning(c, ready, live)
     dama = exp["dama"].get(ready)
     if dama:
         yaku = dama["yaku_by_wait"]
@@ -103,7 +111,7 @@ def listening_tip(board, c, exp, ai_reach, user_reach) -> tuple[str, str] | None
 
     def shape(s):
         verb = "听" if len(live[s]) == len(waits[s]) else "还能等"
-        return f"切{cut[s]}{verb}{_names(live[s])}"
+        return f"切{cut[s]}{verb}{_names(live[s])}" + _open_warning(c, s, live[s])
 
     def dama(s):
         if not good[s]:
@@ -118,6 +126,8 @@ def listening_tip(board, c, exp, ai_reach, user_reach) -> tuple[str, str] | None
             return line + "，但会振听，不能荣和。"
         if reach[s]:
             return line + "，立直能荣和，但难再换听。"
+        if _open_warning(c, s, live[s]):
+            return line + "。"
         if s not in good:
             return line + ("，能避开这次振听。" if bad else "，还得看有没有役。")
         if not good[s]:
@@ -143,6 +153,9 @@ def listening_tip(board, c, exp, ai_reach, user_reach) -> tuple[str, str] | None
         if same:
             return why, "立直也解不了振听，想换听就先默听。"
         return why, alternative("user" if s == "ai" else "ai")
+
+    if any(_open_warning(c, s, live[s]) for s in sides):
+        return shape("ai") + "。", shape("user") + "。"
 
     if ai_reach != user_reach:
         s = "user" if ai_reach else "ai"

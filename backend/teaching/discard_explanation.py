@@ -1,5 +1,6 @@
 """Contrast two legal discards using only the player's view at decision time."""
 
+from backend.engine.board_utils import no_yaku_waits
 from backend.analysis.dama_evidence import evaluate_dama
 from backend.analysis.intent_analyzer import compute_discard_comparison
 from backend.ai.satori_engine import TILE_CN
@@ -101,6 +102,7 @@ def explain_discard(board: dict, ai_pai: str, user_pai: str, *,
                 raise ValueError("立直切牌后须听牌")
             continue
         cut, waits = c[side+"_pai"], c[side+"_waits"]
+        c[side+"_no_yaku_waits"] = no_yaku_waits(view, [w["pai"] for w in waits], cut)
         if cut not in checked:
             checked[cut] = evaluate_dama(view, cut, waits)
         if not reach:
@@ -129,7 +131,9 @@ def explain_discard(board: dict, ai_pai: str, user_pai: str, *,
         # Older clients only return a subset of the rule metrics. The two
         # sides already share the exact visible-tile calculation above.
         for row, side in zip(c["explanation"]["evidence"], ("ai", "user")):
-            row.update(shanten=c[side+"_shanten"], ukeire=c[side+"_ukeire"],
+            row.update(waits=[w["pai"] for w in c[side+"_waits"]],
+                       no_yaku_waits=c.get(side+"_no_yaku_waits", []),
+                       shanten=c[side+"_shanten"], ukeire=c[side+"_ukeire"],
                        ukeire_kinds=len(c[side+"_only"]) + len(c["shared"]),
                        wait_count=c[side+"_ukeire"] if c[side+"_shanten"] == 0 else None)
             tc = c["tenpai_compare"]

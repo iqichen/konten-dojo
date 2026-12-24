@@ -31,6 +31,57 @@ def compute_hand_shanten_waits(hand_136: List[int], state: Any) -> Tuple[int, Li
     return sh, waits
 
 
+def no_yaku_waits(board, waits, discard=None):
+    """Open hands only. Test ordinary wins independently of furiten and visibility."""
+    calls = (board.get("melds") or [[]])[0]
+    if not waits or not any(m.get("type") in ("chi", "pon", "daiminkan", "kakan") for m in calls):
+        return []
+    seat = (board.get("seat_winds") or [None])[0]
+    wind = (board.get("round_label") or "")[:1]
+    if seat not in WIND_CN or wind not in WIND_CN:
+        return []  # Incomplete legacy snapshot: don't guess the value winds.
+
+    from riichienv import _riichienv as core
+
+    winds = (riichienv.Wind.East, riichienv.Wind.South, riichienv.Wind.West, riichienv.Wind.North)
+    conditions = [core.Conditions(tsumo=tsumo, player_wind=winds[WIND_CN.index(seat)],
+                                  round_wind=winds[WIND_CN.index(wind)]) for tsumo in (False, True)]
+    # Red and ordinary fives have identical yaku. Use distinct physical IDs
+    # across the hand and melds, reserving one unused copy for the win.
+    used = [0] * 34
+
+    def allocate(p):
+        k = TILE_NAMES_37.index(mjai_to_deaka(p))
+        used[k] += 1
+        if used[k] > 4:
+            raise ValueError("too many copies")
+        return k * 4 + 4 - used[k]
+
+    try:
+        tiles = list(board["human_hand"])
+        if discard is not None:
+            tiles.remove(discard)
+        if len(tiles) + 3 * len(calls) != 13:
+            return []
+        melds = [riichienv.Meld(getattr(riichienv.MeldType, m["type"].capitalize()),
+                               sorted(map(allocate, m["tiles"])), m["type"] != "ankan") for m in calls]
+        hand = list(map(allocate, tiles))
+        missing = []
+        for pai in waits:
+            k = TILE_NAMES_37.index(pai)
+            if used[k] == 4:
+                continue
+            tile = k * 4 + 3 - used[k]
+            # Native scorer expects a completed hand, including after a kan.
+            evaluator = core.HandEvaluator(sorted(hand + [tile]), melds)
+            ron = evaluator.calc(tile, [], [], conditions[0])
+            if ron.has_win_shape and not ron.is_win and not evaluator.calc(tile, [], [], conditions[1]).is_win:
+                missing.append(pai)
+        return missing
+    except (KeyError, ValueError, AttributeError):
+        return []  # Unknown meld or inconsistent imported hand.
+
+
 def discard_maps(board, legal, visible, current_shanten, state):
     """Share one shape calculation per tile kind between live ukeire and previews."""
     if not legal:
@@ -50,10 +101,11 @@ def discard_maps(board, legal, visible, current_shanten, state):
         if cut not in by_kind:
             info = compute_discard_ukeire(board, pai, include_tiles=True, visible=visible,
                                           include_waits=True)
-            waits = info.pop("waits")
+            waits = info["waits"]
+            info["no_yaku_waits"] = no_yaku_waits(board, waits, pai)
             sh = info["shanten"]
             by_kind[cut] = info, {
-                "shanten": sh, "waits": waits,
+                "shanten": sh, "waits": waits, "no_yaku_waits": info["no_yaku_waits"],
                 "remaining": info["ukeire"] if sh == 0 else 0,
                 "ukeire": info["ukeire"],
                 "furiten": sh == 0 and (temporary or cut in waits or not river.isdisjoint(waits)),
@@ -69,6 +121,18 @@ def discard_waits(previews):
              if p["shanten"] == 0 and p["waits"]}
     tiles = sorted(set().union(*lines), key=sort_tile_key)
     return (tiles, []) if len(lines) == 1 else ([], tiles)
+
+
+def table_waits(board, shanten, waits, previews):
+    """A tile is unconditionally yakuless only if every cut offering it is."""
+    if shanten != 0 or waits or not previews:
+        return waits, [], no_yaku_waits(board, waits) if shanten == 0 else []
+    direct, options = discard_waits(previews)
+    viable = {w for p in previews.values() for w in p["waits"] if w not in p["no_yaku_waits"]}
+    if direct and any(viable.intersection(p["no_yaku_waits"]) for p in previews.values()):
+        # Identical shapes can still need different cuts to secure a yaku.
+        direct, options = [], direct
+    return direct, options, [w for w in direct or options if w not in viable]
 
 
 def find_legal_idx(obs, chosen_act) -> int:

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from backend.analysis.intent_analyzer import count_visible_tiles
 from unittest.mock import patch
 
-from backend.engine.board_utils import discard_maps, discard_waits, reconstruct_kyoku_state, rotate_kyoku_state
+from backend.engine.board_utils import discard_maps, discard_waits, table_waits, reconstruct_kyoku_state, rotate_kyoku_state
 from backend.puzzle import puzzle_gen
 
 
@@ -22,11 +22,11 @@ class DiscardPreviewTests(unittest.TestCase):
 
     def test_waits_and_backtrack(self):
         previews = self.previews("N", "5mr", "N")
-        self.assertEqual(previews["N"], dict(shanten=0, waits=["3m", "6m"],
+        self.assertEqual(previews["N"], dict(shanten=0, waits=["3m", "6m"], no_yaku_waits=[],
                                             remaining=3, ukeire=3, furiten=True, backtrack=False))
         self.assertGreater(previews["5mr"]["ukeire"], 0)
         self.assertEqual({k: v for k, v in previews["5mr"].items() if k != "ukeire"},
-                         dict(shanten=1, waits=[], remaining=0, furiten=False, backtrack=True))
+                         dict(shanten=1, waits=[], no_yaku_waits=[], remaining=0, furiten=False, backtrack=True))
 
     def test_exhausted_wait_and_temporary_furiten(self):
         self.board["dora_markers"].append("3m")
@@ -44,6 +44,49 @@ class DiscardPreviewTests(unittest.TestCase):
         previews["E"] = dict(shanten=0, waits=["6m", "9m"])
         self.assertEqual(discard_waits(previews), ([], ["3m", "6m", "9m"]))
         self.assertTrue(previews["N"]["furiten"])
+
+    def test_open_waits_and_value_winds(self):
+        self.board.update(round_label="南1局", seat_winds=["西"],
+                          human_hand="2m 3m 4m 6s 7s 8s E E 8p 8p N".split())
+        self.board["melds"][0] = [dict(type="chi", tiles="1p 2p 3p".split())]
+        preview = self.previews("N")["N"]
+        self.assertEqual(preview["waits"], ["8p", "E"])
+        self.assertEqual(preview["no_yaku_waits"], preview["waits"])
+        for wind, seat in [("东", "西"), ("南", "东")]:
+            self.board.update(round_label=wind+"1局", seat_winds=[seat])
+            self.assertEqual(self.previews("N")["N"]["no_yaku_waits"], ["8p"])
+        obj = self.finalize(2, [("dahai", "N"), ("dahai", "2m")])
+        self.assertEqual(obj["no_yaku_waits"], ["8p"])
+        self.assertEqual(obj["all_legal"][0]["no_yaku_waits"], ["8p"])
+        self.board["human_hand"].pop()
+        self.assertEqual(table_waits(self.board, 0, preview["waits"], {})[2], ["8p"])
+
+    def test_open_tanyao_and_closed_kan(self):
+        self.board.update(round_label="东1局", seat_winds=["南"],
+                          human_hand="2m 3m 4m 6s 7s 8s 4p 4p 8p 8p N".split())
+        for kind, tiles in [("chi", "5p 6p 7p"), ("ankan", "1p 1p 1p 1p"),
+                            ("pon", "P P P"), ("kakan", "P P P P"), ("daiminkan", "P P P P")]:
+            self.board["melds"][0] = [dict(type=kind, tiles=tiles.split())]
+            preview = self.previews("N")["N"]
+            self.assertTrue(preview["waits"])
+            self.assertEqual(preview["no_yaku_waits"], [], kind)
+
+    def test_shared_wait_requires_a_specific_cut_to_have_yaku(self):
+        previews = {
+            "N": dict(shanten=0, waits=["E", "8p"], no_yaku_waits=["E", "8p"]),
+            "W": dict(shanten=0, waits=["E", "8p"], no_yaku_waits=["8p"]),
+        }
+        self.assertEqual(table_waits(self.board, 0, [], previews), ([], ["8p", "E"], ["8p"]))
+
+    def test_open_kan_and_furiten_do_not_hide_yakuless_waits(self):
+        self.board.update(round_label="东1局", seat_winds=["南"],
+                          human_hand="2m 3m 4m 6s 7s 8s 4p 4p 8p 8p N".split())
+        self.board["discards"][0] = [dict(pai="8p")]
+        for kind in ("daiminkan", "kakan"):
+            self.board["melds"][0] = [dict(type=kind, tiles=["1p"] * 4)]
+            preview = self.previews("N")["N"]
+            self.assertEqual(preview["no_yaku_waits"], ["4p", "8p"])
+            self.assertTrue(preview["furiten"])
 
     def test_no_discard(self):
         self.assertEqual(self.previews(), {})

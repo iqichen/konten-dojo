@@ -113,7 +113,7 @@ const target = {live:true, puzzle_id:"live:test", ranked, summary_label:"第6巡
 context.puzzleActionName = move => move.label;
 for (const pick of ranked) {
   const html = context.publicEvidence(target, pick);
-  assert.match(html, /500盘</);
+  assert.match(html, /500盘推演</);
   assert.doesNotMatch(html, /80盘</);
   assert.doesNotMatch(context.publicEvidence({...target, analysis_status:"computing"}, pick), /80盘</);
 }
@@ -146,17 +146,19 @@ const htmlRoutes = render();
 assert.equal(htmlRoutes.match(/局均收支/g).length,1);
 assert.equal(htmlRoutes.match(/class="pz-outcomes"/g).length,2);
 assert.equal(htmlRoutes.match(/style="flex:/g).length,10);
-for (const part of ["26.4%","首选 +260 (±110)","a&quot;b","胜31/平48/负21%","流局听牌率","顺位下降",
+for (const part of ["26.4%","首选 +260 (±110)","a&quot;b","胜31 / 平48 / 负21%","流局听牌率","顺位下降",
   '<span class="pz-yaku-chip cj">平和 <b>56%</b></span>',
   '<span class="pz-yaku-chip ca">立直 <b>50%</b></span>',
   '均 <span class="j">+5400</span>/<span class="a">样本少</span>',
-  'title="即铳 1%/1% · 均损 -5800/-5800">即铳 <span class="j">1%</span>/<span class="a">1%</span>',
-  '被自摸 <span class="j">23%</span>/<span class="a">23%</span>',
+  'title="均损 -5800/-5800">均损 <span class="j">-5800</span>/<span class="a">-5800</span>',
   '顺位上升 <b><span class="j">10%</span> / <span class="a">10%</span></b>'
 ]) assert.ok(htmlRoutes.includes(part),part);
-assert.equal(htmlRoutes.match(/class="pz-public-metric/g).length,4);
+assert.equal(htmlRoutes.match(/class="pz-public-metric/g).length,3);
 assert.match(htmlRoutes,/<div>和牌率<\/div><strong title="首选 切南 26\.4% \/ 你选 切北 26\.4%">/);
 assert.match(css,/\.pz-public-box\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+assert.match(css,/\.pz-validation \.pz-public-box\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+assert.ok(htmlRoutes.indexOf("pz-outcome-key") < htmlRoutes.indexOf("局均收支"));
+assert.ok(htmlRoutes.indexOf("放铳率") < htmlRoutes.indexOf("立直与顺位"));
 assert.match(css,/\.dock-body,\s*\.dock-body :is\([^)]*#playCoach\)\s*\{[^}]*scrollbar-width:\s*none/);
 const drawer = {};
 const drawerKey = htmlRoutes.match(/data-key="([^"]+)" aria-expanded="false"/)[1].replaceAll("&quot;", '"');
@@ -168,11 +170,11 @@ puzzle.n_rollouts = 80;
 alt.deal_ins = 9;
 alt.comparison.status = "close";
 assert.match(render(),/>误差内 \(±110\)<\/small>[^]*26%/);
-assert.doesNotMatch(render(),/胜31|-5800/);
+assert.doesNotMatch(render(),/胜31|-5800\/-5800/);
 alt.comparison.status = "selected_higher";
 assert.match(render(),/你选 \+260/);
 puzzle.analysis_status = "computing";
-assert.doesNotMatch(render(),/结局与路线/);
+assert.doesNotMatch(render(),/做牌路线与结局/);
 
 const singleResult = context.publicEvidence({...puzzle,live:true,summary_label:"本局末次决策",
   ranked:[firstMove],analysis_status:"ready",analysis:{1:stats}},firstMove);

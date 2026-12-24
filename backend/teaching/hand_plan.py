@@ -2,6 +2,7 @@
 from collections import Counter
 
 from backend.engine.board_utils import dora_from_marker
+from backend.engine.board_utils import no_yaku_waits
 from backend.analysis.dama_evidence import evaluate_dama
 from backend.analysis.intent_analyzer import compute_discard_comparison, compute_discard_ukeire, count_visible_tiles
 from backend.ai.satori_engine import TILE_CN, TILE_NAMES_37, mjai_to_deaka
@@ -67,6 +68,9 @@ def _finish(board, cut, waits, furiten):
         return "舍牌振听，不能荣和"
     if not any(t["rem"] for t in waits):
         return "待牌已见尽"
+    missing = no_yaku_waits(board, [t["pai"] for t in waits if t["rem"]], cut)
+    if missing:
+        return "、".join(TILE_CN[t] for t in missing) + "通常无役"
     dama = evaluate_dama(board, cut, waits)
     if not dama:
         return "只验牌形，仍需核对役"

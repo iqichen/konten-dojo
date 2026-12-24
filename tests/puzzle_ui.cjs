@@ -18,7 +18,7 @@ async function run(browser) {
   const compact = async () => {
     assert.equal(await card.locator("details").count(),0);
     assert.equal(await page.locator("#pzAnswerPanel .hint-item:visible").count(), 0);
-    assert.doesNotMatch(await card.innerText(), /盘推演| Q |同摸|下一巡|待牌见尽 \d/);
+    assert.doesNotMatch(await card.innerText(), /盘推演中| Q |同摸|下一巡|待牌见尽 \d/);
     assert((await bar.locator(".pz-diff-bar-txt").innerText()).length < 100);
     const rows = bar.locator(".pz-choice");
     const options = await page.evaluate(() => puzzleDisplayList(pzData, getPickedOptionObj()));
@@ -204,7 +204,7 @@ async function run(browser) {
       && r.postDataJSON().job_id === job_id);
     await page.locator("#pzDeepBtn.running").click();
     await cancelled;
-    assert.equal(await page.locator("#pzDeepBtn").innerText(), "500盘");
+    assert.equal(await page.locator("#pzDeepBtn").innerText(), "开始推演");
     console.log("PASS deep cancellation");
   }
   assert.deepEqual(errors, []);

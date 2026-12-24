@@ -71,11 +71,11 @@ async function run(browser) {
   assert.deepEqual(await card.locator(".pz-radar text").evaluateAll(nodes=>nodes.map(n=>n.lastChild.textContent)),[..."速和番防避形"]);
   await card.locator(".pz-score-row").nth(1).click();
   assert.equal(await card.locator(".pz-radar").count(),1);
-  assert.equal(await deep.innerText(),"500盘");
-  assert.equal(await box.locator(".pz-public-head #pzDeepBtn").count(),1);
+  assert.equal(await deep.innerText(),"开始推演");
+  assert.equal(await box.locator(".pz-validation #pzDeepBtn").count(),1);
   await deep.click();
   await done(500);
-  assert.equal(await box.locator(".pz-public-metric").count(),8);
+  assert.equal(await box.locator(".pz-validation .pz-public-metric").count(),3);
   assert.equal(await box.locator(".pz-points + .pz-validation .pz-outcomes").count(),2);
   assert.deepEqual(requests[0], {puzzle_id:id,n:500,other_id:second});
   assert.deepEqual(await page.evaluate(()=>Object.keys(pzData.analysis).sort()), [String(first.action_id), String(second)].sort());
@@ -92,10 +92,10 @@ async function run(browser) {
   await deep.click();
   await done(500);
   assert.deepEqual(requests[1], {puzzle_id:next,n:500,other_id:other.action_id});
-  assert.match(await box.innerText(),/500盘精算/);
+  assert.match(await box.innerText(),/500盘推演 · 做牌路线与结局/);
   assert(await box.evaluate(el => el.scrollWidth <= el.clientWidth+1));
   await page.locator("#prevPzBtn").click();
-  assert.match(await box.innerText(), /500盘精算/);
+  assert.match(await box.innerText(), /500盘推演 · 做牌路线与结局/);
   assert.equal(requests.length,2);
   assert.deepEqual(errors,[]);
   console.log("PASS native Outcome and manual 500, single and paired results, history and request targets");

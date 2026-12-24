@@ -288,6 +288,8 @@ function _buildUnifiedBaseSnapshot(board, meta) {
       melds: _formatMeldsCompact(board.melds[0]),
       shanten: meta.shanten,
       waits: meta.waits || [],
+      wait_options: meta.wait_options || [],
+      no_yaku_waits: meta.no_yaku_waits || [],
       at_furiten: !!meta.at_furiten,
     },
     players: _buildPlayersSummary(board),
@@ -328,6 +330,8 @@ function buildCurrentExportPayload() {
       turn: pzData.turn,
       shanten: pzData.shanten,
       waits: pzData.waits,
+      wait_options: pzData.wait_options,
+      no_yaku_waits: pzData.no_yaku_waits,
       at_furiten: pzData.at_furiten,
       hidden_hands: pzData.hidden_hands,
       replay: pzData.replay,
@@ -387,6 +391,8 @@ function buildCurrentExportPayload() {
       turn: turnNum,
       shanten: gState.shanten,
       waits: gState.waits,
+      wait_options: gState.wait_options,
+      no_yaku_waits: gState.no_yaku_waits,
       at_furiten: gState.at_furiten,
       hidden_hands: gState.hidden_hands,
       replay: gState.replay,
@@ -660,7 +666,9 @@ async function applyImportedJson(data, targetTab = null) {
       turn: (data.round && data.round.turn) || 0,
       num_choices: options.length,
       shanten: (data.self && data.self.shanten !== undefined) ? data.self.shanten : 0,
-      waits: (data.self && data.self.waits) || [],
+      waits: data.self?.waits || [],
+      wait_options: data.self?.wait_options || [],
+      no_yaku_waits: data.self?.no_yaku_waits || [],
       at_furiten: !!(data.self && data.self.at_furiten),
       board,
       trigger_cue: data.trigger_cue,
@@ -785,6 +793,7 @@ document.addEventListener("keydown", (e) => {
 /* ===== Majsoul One-Click Import (Play 1: Mistake Queue, Play 2: Original/Random Wall Takeover) ===== */
 let msJob = null;
 let msJobIdx = -1;
+let msPendingIdx = null;
 let msPlayContext = null;
 let msPrewarmed = null; // { jobId, idx, numChoices, promise }
 
@@ -843,6 +852,7 @@ function renderMajsoulQueueBar() {
 
 function exitMajsoulQueue(silent = false) {
   if (msJob) cancelPuzzleRequest();
+  msPendingIdx = null;
   msPrewarmed = null;
   msJob = null;
   msJobIdx = -1;
@@ -884,10 +894,10 @@ function clearMajsoulPlayBar() {
 
 async function loadMajsoulMistakeItem(idx) {
   if (!msJob || !msJob.items || idx < 0 || idx >= msJob.items.length || pzLoading) return;
-  const token = ++puzzleRequest;
+  const token = beginPuzzleRequest();
   const before = pzData;
   stopRollout();
-  pzLoading = true;
+  msPendingIdx = idx;
   renderMajsoulQueueBar();
   const btn = document.getElementById("genPuzzleBtn");
   if (btn) { btn.textContent = "还原中…"; btn.disabled = true; }
@@ -906,6 +916,7 @@ async function loadMajsoulMistakeItem(idx) {
     if (pzData === before) {
       const res = await fetch("/api/majsoul_load_turn", {
         method: "POST",
+        signal: puzzleAbortController?.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           job_id: msJob.job_id,
@@ -932,6 +943,8 @@ async function loadMajsoulMistakeItem(idx) {
     showToast("局面还原失败：" + (e.message || e));
   } finally {
     if (token !== puzzleRequest) return;
+    puzzleAbortController = null;
+    msPendingIdx = null;
     pzLoading = false;
     const prev = document.getElementById('prevPzBtn');
     if (prev) prev.disabled = pzHistIdx <= 0;

@@ -50,7 +50,8 @@ def _waits(view, c, exp, reaches):
                 note = f"默听只有{TILE_CN[good[0]]}有役" if len(good) == 1 else "默听仅部分待牌有役"
         label = "立直" if reach else "默听" if dama and any(reaches) else "听牌"
         rows.append(dict(label=label, cut=c[side + "_pai"], groups=[[w["pai"] for w in waits]],
-                         dead=dead, furiten=furiten, note=note))
+                         dead=dead, furiten=furiten, note=note,
+                         no_yaku_waits=c.get(side+"_no_yaku_waits", [])))
     return dict(kind="waits", title="切牌后的听口", rows=rows) if rows else None
 
 

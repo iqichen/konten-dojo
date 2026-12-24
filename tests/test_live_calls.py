@@ -64,6 +64,13 @@ class LiveCallTests(unittest.TestCase):
         self.assertIn("无役", active[0])
         self.assertIn("立直", passed[0])
 
+    def test_native_call_diagram_checks_yaku_even_without_a_pick(self):
+        from unittest.mock import patch
+        with patch("backend.teaching.live_calls.native_contrast",
+                   return_value={"lead": "吃牌", "facts": {"和率": "更快"}}):
+            result = call_feedback(open_hand(CHI_P), CHI_SIX, PASS, None)
+        self.assertIn("无役", result[3]["rows"][0]["note"])
+
     def test_partial_yaku_and_furiten_across_a_dead_wait(self):
         b = position("4m 5m 6m 1s 1s P P 7p 8p N", "9p", melds=[CHI_M])
         self.assertIn("只有白能荣和", self.compare(b, CHI_NINE)[0][0])

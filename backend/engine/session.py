@@ -15,7 +15,7 @@ from backend.engine.board_utils import (
     compute_ron_tiles,
     menu_weight,
     discard_maps,
-    discard_waits,
+    table_waits,
     dora_from_marker,
     extract_hidden_hands,
     find_legal_idx,
@@ -926,10 +926,8 @@ class GameSession:
 
         # A unique discard preview can populate the badge, but it is not
         # a committed 13-tile wait for the tenpai animation.
-        wait_options = []
         preview_waits = shanten == 0 and not waits and bool(discard_previews)
-        if preview_waits:
-            waits, wait_options = discard_waits(discard_previews)
+        waits, wait_options, missing = table_waits(rot, shanten, waits, discard_previews)
         wait_counts = []
         if shanten == 0 and waits:
             for w in waits:
@@ -1028,6 +1026,7 @@ class GameSession:
             "waiting_for_bots": waiting_bots,
             "shanten": shanten,
             "waits": waits,
+            "no_yaku_waits": missing,
             "wait_counts": wait_counts,
             "wait_options": wait_options,
             "preview_waits": preview_waits,

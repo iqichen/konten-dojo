@@ -1053,11 +1053,11 @@
     .dock-fab :is(.fab-ghost, .fab-primary) { padding-inline: 1px; }
   }
   .pz-deep-btn {
-    padding:2px 5px; font-size:11px; line-height:1.4; white-space:nowrap;
-    border:1px solid rgba(245,185,91,.45); border-radius:5px; color:#f5b95b; background:transparent;
-    transition:background-color .15s;
+    flex:none; padding:6px 10px; font-size:11px; line-height:1.4; white-space:nowrap;
+    border:1px solid #5eead466; border-radius:6px; color:#092c25; background:var(--jade);
   }
-  .pz-deep-btn:hover:not(:disabled) { background:rgba(245,185,91,.1); border-color:rgba(245,185,91,.45); }
+  .pz-deep-btn.running { background:transparent; border-color:#f5b95b66; color:var(--amber); }
+  .pz-deep-btn:hover:not(:disabled) { filter:brightness(1.12); }
 /* 何切答题结果 */
 :is(#pzAnswerPanel,#playCoach) .pz-diff-card {
   margin: 0 0 6px;
@@ -1087,10 +1087,10 @@
   color:#b6cfc3; font-size:11px; font-variant-numeric:tabular-nums;
 }
 .pz-comparison-head,.pz-comparison-head + :last-child,.pz-comparison-head + .pz-public-box,.pz-routes { grid-column:1 / -1; }
-.pz-comparison-head,.pz-legend,.pz-public-head {
+.pz-comparison-head,.pz-legend {
   display:flex; align-items:center; flex-wrap:wrap; gap:5px 9px;
 }
-.pz-public-head { margin-left:auto; gap:6px; color:#c6dad0; white-space:nowrap; }
+.pz-comparison-head .live-detail-fold { margin-left:auto; }
 .pz-legend span { display:inline-flex; align-items:center; gap:4px; color:var(--jade); }
 .pz-legend span::before { content:""; width:15px; border-top:2px solid; }
 .pz-legend span + span { color:var(--amber); }
@@ -1119,13 +1119,29 @@
 .pz-public-box {
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; min-width:0; line-height:1.35;
 }
-.pz-public-box > :is(span,small) { grid-column:1 / -1; color:#9bb8ac; font-size:11px; }
-.pz-public-ev:nth-last-child(3),.pz-public-ev:last-child { grid-column:1 / -1; }
 .pz-public-metric {
   background:rgba(255,255,255,0.028); border:1px solid rgba(154,206,184,0.09);
   border-radius:6px; padding:6px 8px; display:grid; gap:2px; min-width:0; align-content:start;
 }
-.pz-validation { grid-column:1/-1; display:grid; gap:7px; padding-top:8px; border-top:1px solid #d9b46b44; color:#dfbf82; }
+.pz-validation {
+  grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr); gap:8px;
+  min-width:0; padding:10px; margin-top:3px; background:#081f1c80;
+  border:1px solid #d9b46b44; border-radius:9px; color:#dfbf82;
+}
+.pz-sim-head { display:flex; align-items:center; justify-content:space-between; gap:5px 9px; }
+.pz-sim-head:has(> span) { flex-wrap:wrap; }
+.pz-sim-head b { font-size:12px; }
+.pz-sim-head span { white-space:nowrap; color:#c6dad0; }
+.pz-validation small { display:block; color:#9bb8ac; font-size:10.5px; line-height:1.45; }
+.pz-sim-head b + small { margin-top:3px; }
+.pz-sim-progress { height:5px; border-radius:4px; overflow:hidden; background:#ffffff16; }
+.pz-sim-progress-fill { height:100%; background:var(--jade); transition:width .35s linear; }
+.pz-validation .pz-public-box {
+  grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; container-type:inline-size;
+}
+.pz-validation .pz-public-metric { padding:6px 2px; text-align:center; grid-template-columns:minmax(0,1fr); }
+.pz-validation .pz-public-metric strong { font-size:clamp(9px,3.55cqi,13px); }
+.pz-validation .pz-public-metric small { font-size:clamp(8px,2.9cqi,10.5px); }
 .pz-comparison > .pz-public-box { container-type:inline-size; gap:4px; }
 .pz-comparison > .pz-public-box .pz-public-metric {
   padding:6px clamp(3px,2cqi,7px); border-radius:7px; font-variant-numeric:tabular-nums;
@@ -1179,7 +1195,7 @@
 .pz-route-head,.pz-route > div:first-child,.pz-outcome-key {
   display:flex; align-items:center; flex-wrap:wrap; gap:4px 7px;
 }
-.pz-route-head span,.pz-outcome-key { color:#9bb8ac; font-size:10px; }
+.pz-outcome-key { color:#9bb8ac; font-size:10px; }
 .pz-route-head button {
   margin-left:auto; background:transparent; border:0; box-shadow:none; padding:1px 4px;
   color:#88aba0; font-size:10.5px; font-weight:500; cursor:pointer;
@@ -1266,6 +1282,7 @@
 .pz-diagram-groups,.pz-diagram-cut { border-radius:4px; }
 .pz-diagram-groups { gap:7px; flex-wrap:wrap; }
 .pz-diagram-group { gap:1px; }
+.pz-no-yaku { display:inline-grid; justify-items:center; color:#cbd5e1; }
 .pz-diagram-row .tile.xs { width:clamp(19px,8.2cqw,28px); height:clamp(26px,11cqw,38px); flex:none; }
 .pz-hand-diagram[data-kind="blocks"] .pz-diagram-groups { gap:4px; }
 .pz-ghost,.pz-dead { display:inline-flex; position:relative; }

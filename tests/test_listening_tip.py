@@ -118,6 +118,10 @@ class ListeningTipTests(unittest.TestCase):
         b["discards"][1] = [{"pai": "5s"}] * 3 + [{"pai": "5sr"}]
         why, action = self.tip(b, "3s", "6s")
         self.assertIn("见尽", why)
+        self.assertIn("二索，但通常无役", action)
+        self.assertNotIn("立直", action)
+        b.pop("seat_winds")
+        _, action = self.tip(b, "3s", "6s")
         self.assertIn("有没有役", action)
         self.assertNotIn("立直", action)
 

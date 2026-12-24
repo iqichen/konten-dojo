@@ -25,7 +25,7 @@ from backend.ai.satori_identity import MODEL_DISPLAY_NAME, MODEL_TAG
 from backend.ai.satori_engine import DIFFICULTY_PRESETS, SatoriModel
 from backend.replay.majsoul_bridge import build_majsoul_replay_spec
 from backend.replay import paipu_store
-from backend.puzzle.puzzle_gen import get_puzzle_bank, pause_prefetch
+from backend.puzzle.puzzle_gen import PuzzleSuperseded, get_puzzle_bank, pause_prefetch
 from backend.replay.review_paipu import evaluate_all_seats, load_paipu_bytes
 from backend.api.schemas import (
     NewGameReq,
@@ -314,7 +314,10 @@ def api_puzzle_prefetch(enabled: bool, client_id: Optional[str] = None,
 
 @app.post("/api/puzzle")
 def api_puzzle(req: PuzzleReq):
-    return get_puzzle_bank().get_puzzle(req.stage, req.num_choices, req.level)
+    try:
+        return get_puzzle_bank().get_puzzle(req.stage, req.num_choices, req.level)
+    except PuzzleSuperseded as exc:
+        raise HTTPException(status_code=499, detail=str(exc)) from None
 
 
 @app.post("/api/puzzle_explain_diff")

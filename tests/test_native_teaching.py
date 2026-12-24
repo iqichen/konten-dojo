@@ -160,6 +160,14 @@ class NativeTeachingTests(TestCase):
         exp = self.explanation(move("5pr"), move("4m", -.04))
         self.assertEqual(exp["public"]["dora"]["ai_lost"], 3)
 
+    def test_open_wait_diagram_and_native_summary(self):
+        self.board = board_for("2m 3m 4m 6s 7s 8s E E 8p 8p N")
+        self.board["melds"][0] = [dict(type="chi", tiles=["1p", "2p", "3p"])]
+        exp = self.explanation(move("N", win=.3), move("2m", -.05, value=6000))
+        self.assertEqual(exp["diagram"]["rows"][0]["no_yaku_waits"], ["8p"])
+        self.assertEqual(exp["evidence"][0]["no_yaku_waits"], ["8p"])
+        self.assertIn("八筒通常无役", exp["summary"])
+
     def test_call_pass_route(self):
         view = board_for("1m 3m 5m 8m 2p 4p 6p 2s 3s 4s 8s P P")
         pon = dict(move("P", win=.3), mjai_type="pon", consumed=["P", "P"])

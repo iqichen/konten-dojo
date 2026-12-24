@@ -5,7 +5,7 @@ function actionKey(move) {
 
 function teachingEvidence(o) {
   const keys = ["action_id","radar_v","teaching_axes","opponents","conditional_loss",
-    "attack","ledger_vs_best","p_deal_in_now","pai","shanten","ukeire","avg_tenpai_waits","ukeire_kinds","relative_pt","native_mjai"];
+    "attack","ledger_vs_best","p_deal_in_now","pai","shanten","waits","no_yaku_waits","ukeire","avg_tenpai_waits","ukeire_kinds","relative_pt","native_mjai"];
   return Object.fromEntries(keys.filter(k => Object.hasOwn(o, k)).map(k => [k,o[k]]));
 }
 

@@ -131,10 +131,16 @@ function puzzleRadar(target, choices, other) {
     </svg></figure>`;
 }
 
-function rolloutStatus(target) {
-  if (target.analysis_status === "computing")
-    return `模拟中（${target.analysis_completed ?? 0}/500）…`;
-  return {error:"模拟未完成", cancelled:"已取消"}[target.analysis_status] || "";
+function rolloutProgress(completed) {
+  return Math.min(500, Math.max(0, Number(completed) || 0));
+}
+
+function rolloutResult(target, moves) {
+  if (target.rolloutPairs) return target.rolloutPairs[actionKey(moves[1])];
+  const rows = moves.map(o => target.analysis?.[actionKey(o)]);
+  if (!rows.every(Boolean)) return null;
+  return {rows, n:target.n_rollouts ?? rows[0].n_rollouts,
+    rollout_report:target.rollout_report, rollout_status:target.rollout_status};
 }
 
 const rolloutDrawers = new Set();
@@ -142,7 +148,7 @@ const rolloutDrawers = new Set();
 function toggleRolloutDrawer(button) {
   const open = button.getAttribute("aria-expanded") !== "true";
   button.setAttribute("aria-expanded", String(open));
-  button.closest(".pz-routes").querySelector(".pz-extra").hidden = !open;
+  button.closest(".pz-validation").querySelector(".pz-extra").hidden = !open;
   if (open) rolloutDrawers.add(button.dataset.key);
   else rolloutDrawers.delete(button.dataset.key);
 }
@@ -151,7 +157,7 @@ function rolloutPair(values, separator = " / ") {
   return values.map((value,i) => `<span class="${i ? "a" : "j"}">${evidenceText(value)}</span>`).join(separator);
 }
 
-function rolloutRoutes(target, moves, rows, n) {
+function rolloutRoutes(moves, rows) {
   const parts = [
     ["和","win_rate","#5eead4"], ["铳","deal_in_rate","#e88380"],
     ["被自摸","tsumo_loss_rate","#8da2e8"], ["横移","other_ron_rate","#3b554c"],
@@ -163,16 +169,6 @@ function rolloutRoutes(target, moves, rows, n) {
     return Array.isArray(list) ? list.filter(Boolean).slice(0,3) : [];
   };
   if (!rows.some(r => complete(r) || tags(r).length)) return "";
-  const b = rows[1];
-  const pair = [b?.paired_baseline_better_pct,b?.paired_tie_pct,b?.paired_selected_better_pct];
-  const summary = n >= 200 && pair.every(Number.isFinite)
-    ? `<span title="同一局面配对，按首选相对第二手的去极值平均收支比较胜平负">· 胜${pair[0]}/平${pair[1]}/负${pair[2]}%</span>` : "";
-  const extra = [["后续立直率","riichi_rate"],["后续副露率","call_rate"],["顺位上升","rank_up_rate"],
-    ["顺位下降","rank_down_rate"],["流局听牌率","draw_tenpai_rate"]]
-    .filter(([,k]) => rows.some(r => Number.isFinite(r[k])))
-    .map(([name,k]) => `<div>${name} <b>${rolloutPair(rows.map(r => Number.isFinite(r[k]) ? r[k]+"%" : "—"))}</b></div>`).join("");
-  const key = JSON.stringify([!!target.live,target.puzzle_id,...moves.map(actionKey)]);
-  const open = rolloutDrawers.has(key);
   const groups = rows.map((r,i) => {
     const chips = tags(r).map(y =>
       `<span class="pz-yaku-chip ${i ? "ca" : "cj"}">${evidenceText(y.name)} <b>${evidenceText(y.pct)}%</b></span>`).join("");
@@ -184,10 +180,19 @@ function rolloutRoutes(target, moves, rows, n) {
   }).join("");
   const legend = rows.every(complete) ? parts
     .map(([name,k,c]) => `<span><i style="background:${c}"></i>${name} ${rows.map(r => Math.round(r[k])).join("/")}%</span>`).join("") : "";
-  return `<div class="pz-routes"><div class="pz-route-head"><b>结局与路线</b>${summary}
-    ${extra ? `<button type="button" data-key="${evidenceText(key)}" aria-expanded="${open}" onclick="toggleRolloutDrawer(this)">立直与顺位</button>` : ""}</div>
-    ${groups}<div class="pz-outcome-key">${legend}</div>
-    <div class="pz-extra" ${open ? "" : "hidden"}>${extra}</div></div>`;
+  return `<div class="pz-routes">${groups}<div class="pz-outcome-key">${legend}</div></div>`;
+}
+
+function rolloutDrawer(target, moves, rows) {
+  const extra = [["后续立直率","riichi_rate"],["后续副露率","call_rate"],["顺位上升","rank_up_rate"],
+    ["顺位下降","rank_down_rate"],["流局听牌率","draw_tenpai_rate"]]
+    .filter(([,k]) => rows.some(r => Number.isFinite(r[k])))
+    .map(([name,k]) => `<div>${name} <b>${rolloutPair(rows.map(r => Number.isFinite(r[k]) ? r[k]+"%" : "—"))}</b></div>`).join("");
+  if (!extra) return "";
+  const key = JSON.stringify([!!target.live,target.puzzle_id,...moves.map(actionKey)]);
+  const open = rolloutDrawers.has(key);
+  return `<div class="pz-route-head"><button type="button" data-key="${evidenceText(key)}" aria-expanded="${open}" onclick="toggleRolloutDrawer(this)">立直与顺位</button></div>
+    <div class="pz-extra" ${open ? "" : "hidden"}>${extra}</div>`;
 }
 
 function rolloutMetrics(rows, labels, n) {
@@ -220,14 +225,9 @@ function rolloutMetrics(rows, labels, n) {
   const win = has("robust_win_pts") && (rows.every(few)
     ? {html:"均 样本少", title:"和牌均点 样本少"}
     : subline("均", r => few(r) ? "样本少" : "+" + r.robust_win_pts));
-  const instant = has("instant_deal_in_rate") && subline("即铳", r => Math.round(r.instant_deal_in_rate) + "%");
-  const loss = has("avg_deal_in_pts") && rows.every(r => r.deal_ins >= 10) &&
-    subline("均损", r => "-" + r.avg_deal_in_pts);
-  const risk = instant && loss ? {html:instant.html, title:instant.title + " · " + loss.title} : instant || loss;
-  const tsumo = has("tsumo_loss_rate") && subline("被自摸", r => Math.round(r.tsumo_loss_rate) + "%");
+  const loss = has("avg_deal_in_pts") && subline("均损", r => r.deal_ins < 10 ? "样本少" : "-" + r.avg_deal_in_pts);
   return metric("局均收支","robust_ev",{html:verdict, title:[verdict,c?.detail].filter(Boolean).join(" · ")},tone) +
-    metric("和牌率","win_rate",win) + metric("本局放铳率","deal_in_rate",risk) +
-    metric("听牌率","tenpai_rate",tsumo);
+    metric("和牌率","win_rate",win) + metric("放铳率","deal_in_rate",loss);
 }
 
 function instantPair(values) {
@@ -273,6 +273,12 @@ function nativePt(value) {
   return Number.isFinite(value) ? value.toFixed(3)+" pt" : "—";
 }
 
+function tenpaiLabel(move) {
+  const missing = move?.no_yaku_waits;
+  if (!Array.isArray(missing) || !missing.length || !Array.isArray(move.waits)) return "听牌";
+  return move.waits.every(p => missing.includes(p)) ? "无役听牌" : "片和";
+}
+
 function outcomePanel(moves, pickedBest = false) {
   if (!moves.every(m => m.radar_v === 3 && m.attack)) return {body:"", routes:""};
   const pair = fn => instantPair(moves.map(fn));
@@ -290,7 +296,7 @@ function outcomePanel(moves, pickedBest = false) {
   const value = Number.isFinite(net) ? (Math.round(net) === 0 ? "0" : signedPoints(net))+"点"
     : !moves[1] && ref.relative_pt === 0 ? "0点" : "—";
   const shape = m => ["dahai","reach"].includes(m.mjai_type) && Number.isInteger(m.shanten) && m.shanten >= 0 ? m.shanten : null;
-  const shanten = m => shape(m) === null ? "—" : m.shanten ? m.shanten+"向听" : "听牌";
+  const shanten = m => shape(m) === null ? "—" : m.shanten ? m.shanten+"向听" : tenpaiLabel(m);
   const waits = m => shape(m) === 1 && Number.isFinite(m.avg_tenpai_waits);
   const kind = m => shape(m) === null ? "" : waits(m) ? "均待" : m.shanten ? "进张" : "待牌";
   const common = moves.every(m => kind(m) === kind(ref)) ? kind(ref) : "";
@@ -318,9 +324,41 @@ function rolloutNotice(target, rows) {
   const flagged = key => status === key || comparison?.[key] || report?.[key];
   if (flagged("truncated") || rows.some(r => r.truncated)) return "部分模拟达到步数上限";
   if (flagged("insufficient_samples")) return "配对样本不足";
-  if (flagged("uncertain") || status === "close") return "收支差在估计误差内，难分高下";
   if (status === "limited" || status === "unavailable") return comparison.summary || "配对结果不足以判断高下";
   return "";
+}
+
+function rolloutCard(target, moves, labels) {
+  const running = target.analysis_status === "computing";
+  const result = running ? null : rolloutResult(target, moves);
+  const scope = evidenceText((running && target.simulatedPair) || moves.map(puzzleActionName).join(" vs "));
+  const canStart = target.puzzle_id && moves.length >= 2;
+  if (!result && !canStart && !running) return "";
+  const button = `<button type="button" class="pz-deep-btn${running ? " running" : ""}"
+    title="${scope}" aria-label="${running ? "取消模拟" : "模拟500盘"} ${scope}" id="${target.live ? "playDeepBtn" : "pzDeepBtn"}"
+    onclick="triggerDeepRollout(${!!target.live})">${running ? "取消" : "开始推演"}</button>`;
+  const card = content => `<section class="pz-validation" aria-label="推演">${content}</section>`;
+  if (running) {
+    const completed = rolloutProgress(target.analysis_completed);
+    return card(`<div class="pz-sim-head"><b>500盘推演中</b><span role="status">${completed} / 500</span></div>
+      <div class="pz-sim-progress"><div class="pz-sim-progress-fill" style="width:${completed / 5}%"></div></div>
+      <div class="pz-sim-head"><small>${scope}</small>${button}</div>`);
+  }
+  const start = canStart && result?.n !== 500 ? `<div class="pz-sim-head">
+    <div><b>500盘推演</b><small>${scope} · 对比后续做牌路线、役种与局终结局</small></div>${button}</div>` : "";
+  if (!result) return card(start);
+  const {rows, n} = result;
+  const b = rows[1];
+  const pair = [b?.paired_baseline_better_pct,b?.paired_tie_pct,b?.paired_selected_better_pct];
+  const summary = n >= 200 && pair.every(Number.isFinite)
+    ? `<span title="同一局面下首选相对第二手的配对胜平负">胜${pair[0]} / 平${pair[1]} / 负${pair[2]}%</span>` : "";
+  const notice = rolloutNotice(result, rows);
+  const title = Number.isInteger(n) && n > 0 ? n + "盘推演" : "推演结果";
+  return card(`${start}<div class="pz-sim-head"><b>${title} · 做牌路线与结局</b>${summary}</div>
+    ${notice ? `<small role="status">${evidenceText(notice)}</small>` : ""}
+    ${rolloutRoutes(moves, rows)}
+    <div class="pz-public-box">${rolloutMetrics(rows,labels,n)}</div>
+    ${rolloutDrawer(target, moves, rows)}`);
 }
 
 function publicEvidence(target, pick, radar = "", other, hasLesson = false) {
@@ -332,40 +370,18 @@ function publicEvidence(target, pick, radar = "", other, hasLesson = false) {
     : target.ranked.find(o => o.is_contrast) || target.ranked[1] || null;
   const moves = second ? [first, second] : [first];
   const key = moves.map(o => `<span>${evidenceText(puzzleActionName(o))}</span>`).join("");
-  const rows = moves.map(o => target.analysis?.[actionKey(o)]);
-  const running = target.analysis_status === "computing";
-  const ready = !running && rows.every(Boolean);
-  const n = ready ? (target.n_rollouts ?? rows[0].n_rollouts) : null;
-  const title = running ? rolloutStatus(target) : ready && Number.isInteger(n) && n > 0 ? `${n}盘模拟` : "";
-  const done = ready && n === 500;
-  const scope = running ? target.simulatedPair : moves.map(puzzleActionName).join(" vs ");
-  const button = !target.puzzle_id || done || moves.length < 2 ? "" : `<button type="button" class="pz-deep-btn${running ? " running" : ""}"
-    title="${evidenceText(scope)}" aria-label="${running ? "取消模拟" : "模拟500盘"} ${evidenceText(scope)}" id="${target.live ? "playDeepBtn" : "pzDeepBtn"}" onclick="triggerDeepRollout(${!!target.live})"
-    >${running ? "取消模拟" : "模拟500盘"}</button>`;
   const labels = moves.map((o,i) => (i ? (actionKey(o) === actionKey(pick) ? "你选 " : o === target.ranked[1] ? "次选 " : "对照 ") : "首选 ") + evidenceText(puzzleActionName(o)));
-  const status = !running && rolloutStatus(target);
   const live = target.live === true;
   const detailFolded = detailHidden(target);
-  const notice = ready && !detailFolded ? rolloutNotice(target, rows) : "";
   const foldBtn = live ? `<button type="button" class="live-fold live-detail-fold" onclick="toggleLiveDetail()"
     aria-expanded="${!detailFolded}" aria-label="${detailFolded ? "展开" : "收起"}详情">${detailFolded ? "▸" : "▾"}</button>` : "";
   const {body, routes} = detailFolded ? {body:"", routes:""} : outcomePanel(moves, pick && actionKey(pick) === actionKey(first));
-  return `<section class="pz-comparison" aria-label="${target.puzzle_id ? "模拟，" + labels.join(" / ") : "六维对比"}">
-    <div class="pz-comparison-head">
-      <div class="pz-legend">${key}</div>
-      ${target.puzzle_id || ready || live ? `<div class="pz-public-head"><b role="status">${title}</b>${button}${foldBtn}</div>` : ""}
-    </div>
-    ${detailFolded ? "" : `${radar}
-    ${(body || status || running) ? `<div class="pz-public-box" role="group" aria-label="即时，${labels.join(" / ")}">
-      ${running && scope ? `<small>正在模拟 ${evidenceText(scope)}</small>` : ""}
-      ${status ? `<span role="status">${status}</span>` : ""}
-      ${body}
-    </div>` : ""}
+  return `<section class="pz-comparison" aria-label="对比，${labels.join(" / ")}">
+    <div class="pz-comparison-head"><div class="pz-legend">${key}</div>${foldBtn}</div>
+    ${radar && !detailFolded ? radar : ""}
+    ${body ? `<div class="pz-public-box" role="group" aria-label="即时，${labels.join(" / ")}">${body}</div>` : ""}
     ${routes}
-    ${ready ? `<section class="pz-validation" aria-label="模拟结果"><b>${Number.isInteger(n) && n > 0 ? `${n}盘模拟` : "模拟结果"}</b>
-      ${notice ? `<small role="status">${evidenceText(notice)}</small>` : ""}
-      <div class="pz-public-box">${rolloutMetrics(rows,labels,n)}</div>
-      ${rolloutRoutes(target,moves,rows,n)}</section>` : ""}`}
+    ${rolloutCard(target, moves, labels)}
   </section>`;
 }
 
@@ -445,7 +461,9 @@ function puzzleScores(target, choices, pick, other, dt, diff) {
     let shape = "";
     if (isCut && !target._missingTable && Number.isInteger(sh) && sh >= 0 && Number.isInteger(count)) {
       const furiten = !sh && key && diff?.[key + "_furiten"];
-      shape = sh ? `${sh}向听·${count}枚` : `${furiten ? "振听" : "听牌"}·余${count}枚`;
+      const label = tenpaiLabel(target.discard_previews?.[o.pai] ?? o);
+      const status = furiten ? (label === "听牌" ? "振听" : "振听·" + label) : label;
+      shape = sh ? `${sh}向听·${count}枚` : `${status}·余${count}枚`;
     }
     const control = i && !target.live ? `role="button" tabindex="0" data-compare="${actionKey(o)}" aria-pressed="${other === o}"` : "";
     return `<div class="pz-score-row pz-choice ${grade}${i === 0 ? " first" : ""}${mine ? " mine" : ""}" ${control}>
@@ -478,7 +496,11 @@ function puzzleDiagram(diagram, dt, hand, interactive = true) {
       return true;
     });
     const groups = r.groups.map((g, i) => {
-      const real = g.map(p => r.dead?.includes(p) ? `<span class="pz-dead" title="已见尽">${face(p)}</span>` : face(p));
+      const real = g.map(p => {
+        const tile = r.dead?.includes(p) ? `<span class="pz-dead" title="已见尽">${face(p)}</span>` : face(p);
+        return waiting && r.no_yaku_waits?.includes(p)
+          ? `<span class="pz-no-yaku">${tile}<small>无役</small></span>` : tile;
+      });
       const needed = i === r.groups.length-1 ? (r.ghost || []).map(p =>
         `<span class="pz-ghost" title="所需牌张">${face(p)}</span>`).join("") : "";
       if (needed) real.splice(r.ghost_at ?? real.length, 0, needed);

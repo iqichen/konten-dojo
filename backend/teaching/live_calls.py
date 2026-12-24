@@ -225,9 +225,14 @@ def call_feedback(view, first, other, pick) -> tuple[str, str, str, dict | None]
                     detail = f"{active}，{keep}" if picked == 1-i else f"{keep}，{active}"
                 if threats:
                     detail += "，" + "、".join(_SEATS[s] for s in threats) + "已立直，鸣后还要考虑出牌风险"
-                # Keep the real tiles, without attaching a speculative yaku route.
-                diagram["rows"][1-i]["note"] = "补摸岭上牌" if after is None else (
-                    "可听牌" if after == 0 else f"最快{after}向听")
+                row = diagram["rows"][1-i]
+                if after == 0:
+                    branch = branches[1-i]
+                    checked = _ready(view, choices[1-i][0], row["groups"][0], branch.rest,
+                                     branch.best, count_visible_tiles(view))
+                    row["note"] = "可听牌" + ("，" + checked if checked else "")
+                else:
+                    row["note"] = "补摸岭上牌" if after is None else f"最快{after}向听"
                 main = main or next(iter(facts.values()), "")
                 lead = data["lead"] + "，" + (main or detail)
                 return "鸣牌取舍", lead + "。", detail + "。" if main else "", diagram

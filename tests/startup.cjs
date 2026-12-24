@@ -53,7 +53,7 @@ test("play requests state first and warms one preferred puzzle without claiming 
   assert.equal(run("activeTab"), "play");
   assert.equal(nodes.modeSeg["data-idx"], "0");
   assert.deepEqual(calls, ["/api/state",
-    "/api/puzzle/prefetch?enabled=true&first_only=true&stage=call&level=jade&num_choices=2"]);
+    "/api/puzzle/prefetch?enabled=true&first_only=true&stage=all&level=jade&num_choices=4"]);
   run("document.hidden = true");
   listeners.visibilitychange();
   assert.equal(calls.length, 2);
@@ -68,5 +68,6 @@ test("explicit puzzle links still open the requested room", async () => {
   const {calls, run} = await startup("?level=guided&stage=early");
   assert.equal(run("activeTab"), "puzzle");
   assert.equal(run("pzLevel"), "silver");
+  assert.equal(run("pzStage"), "efficiency");
   assert.deepEqual(calls, ["/api/puzzle"]);
 });

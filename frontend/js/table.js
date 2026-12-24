@@ -171,13 +171,35 @@ function previewTileName(pai) {
   return Z_CN[pai] || (pai.endsWith("r") ? "赤" : "") + "〇一二三四五六七八九"[pai[0]] + suit;
 }
 
+function isWaitTile(p) {
+  return typeof p === "string" && /^([1-9][mps]r?|[ESWNPFC])$/.test(p);
+}
+
+function waitBadge(waits, missing, {select = false, remaining} = {}) {
+  if (!Array.isArray(waits) || !waits.every(isWaitTile)) return "";
+  const preview = Number.isInteger(remaining);
+  const blocked = new Set(Array.isArray(missing) ? missing : []);
+  const all = waits.every(p => blocked.has(p));
+  const tiles = waits.map(p => {
+    const name = preview ? previewTileName(p) : Z_CN[p] || p;
+    return name + (!all && blocked.has(p) ? "(无役)" : "");
+  });
+  const notes = [];
+  if (preview) notes.push("余 " + remaining + " 枚");
+  if (all) notes.push("无役");
+  if (select) notes.push("选切");
+  const suffix = notes.length ? "（" + notes.join(preview ? " · " : "·") + "）" : "";
+  const cls = (preview ? " preview" : "") + (all ? " no-yaku" : "");
+  return `<span class="tenpai-pill${cls}">${select ? "可听" : "听"} ${tiles.join(" ")}${suffix}</span>`;
+}
+
 function renderDiscardPreview(info) {
   let html = "";
   if (info) {
     if (!Number.isInteger(info.shanten)) return "";
     if (info.shanten === 0 && Array.isArray(info.waits) && info.waits.length &&
-        info.waits.every(p => typeof p === "string" && /^([1-9][mps]r?|[ESWNPFC])$/.test(p)) && Number.isInteger(info.remaining)) {
-      html = `<span class="tenpai-pill preview">听 ${info.waits.map(previewTileName).join(" ")}（余 ${info.remaining} 枚）</span>`;
+        info.waits.every(isWaitTile) && Number.isInteger(info.remaining)) {
+      html = waitBadge(info.waits, info.no_yaku_waits, info);
       if (info.furiten) html += '<span class="furiten-pill">振听</span>';
     } else {
       const uke = Number.isInteger(info.ukeire) && info.ukeire >= 0
@@ -524,15 +546,14 @@ function renderSharedTable(prefix, board, shanten, waits, atFuriten, canWin = fa
   if (shanten < 0 && canWin) {
     statusHtml = `<span class="tenpai-pill" style="background:rgba(34,197,94,0.22);border-color:rgba(74,222,128,0.65);color:#86efac;">可和牌</span>`;
   } else if (shanten < 0) {
-    statusHtml = `<span class="tenpai-pill" style="background:rgba(148,163,184,0.18);border-color:rgba(148,163,184,0.5);color:#cbd5e1;">和牌形（无役）</span>`;
+    statusHtml = '<span class="tenpai-pill no-yaku">和牌形（无役）</span>';
   } else if (shanten === 0 && waits && waits.length > 0) {
-    statusHtml = `<span class="tenpai-pill">听 ${waits.map(w => Z_CN[w] || w).join(" ")}</span>`;
+    statusHtml = waitBadge(waits, board.no_yaku_waits);
   } else if (shanten === 0) {
     const options = board.wait_options || [];
-    const hint = options.length && options.length <= 6
-      ? `可听 ${options.map(w => Z_CN[w] || w).join(" ")}（选切）`
-      : "选切看听口";
-    statusHtml = `<span class="tenpai-pill">${hint}</span>`;
+    statusHtml = options.length && (options.length <= 6 || board.no_yaku_waits?.length)
+      ? waitBadge(options, board.no_yaku_waits, {select:true})
+      : '<span class="tenpai-pill">选切看听口</span>';
   } else {
     statusHtml = `<span style="color:#9ec4b6;">${shanten} 向听</span>`;
   }

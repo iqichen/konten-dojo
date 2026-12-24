@@ -13,6 +13,7 @@ import riichienv
 
 from backend.engine.board_utils import (
     discard_maps,
+    table_waits,
     hand_to_136,
     compute_hand_shanten_waits,
     compute_ron_tiles,
@@ -52,9 +53,17 @@ from backend.ai.satori_engine import (
 PrefetchKey = Tuple[str, int, str]
 
 
+class PuzzleSuperseded(RuntimeError):
+    """A newer foreground request owns the generation lane."""
+
+    def __init__(self):
+        super().__init__("puzzle request superseded")
+
+
 @dataclass
 class _Generation:
     promoted: threading.Event = field(default_factory=threading.Event)
+    request_epoch: Optional[int] = None
     first: bool = False
     claimed: Optional[dict] = None
     exhausted: bool = False
@@ -130,6 +139,7 @@ class PuzzleBank:
         self._worker_cv = threading.Condition()
         # One actor lane. Serialize misses, but allow ready hits during inference.
         self._request_lock = threading.Lock()
+        self._request_epoch = 0
         self._inflight: Dict[PrefetchKey, _Generation] = {}
         self._worker_started = False
         self._pause_bg = 0
@@ -231,14 +241,17 @@ class PuzzleBank:
             return dict(job.result, job_id=job_id, status=job.status, model_tag=self.model.tag)
 
     @contextmanager
-    def pause_background(self, request_key=None):
+    def pause_background(self, request_key=None, request_epoch=None):
         """Signal even a request that finishes between two prefetch ticks."""
         with self._worker_cv:
+            if request_epoch is not None and request_epoch != self._request_epoch:
+                raise PuzzleSuperseded()
             task = self._inflight.get(request_key)
             if request_key is not None:
                 self._first_target = None
                 self._prefetch_target = request_key
                 if task is not None:
+                    task.request_epoch = self._request_epoch
                     task.promoted.set()
             self._pause_bg += 1
             self._foreground_epoch += 1
@@ -271,6 +284,8 @@ class PuzzleBank:
         with self._worker_cv:
             task = self._inflight.pop(key)
             try:
+                if task.promoted.is_set() and task.request_epoch != self._request_epoch:
+                    return
                 if puzzle is not None:
                     if self._first_target == key:
                         self._first_target = None
@@ -295,7 +310,7 @@ class PuzzleBank:
         def cancelled():
             with self._worker_cv:
                 if task.promoted.is_set():
-                    return False
+                    return task.request_epoch != self._request_epoch
                 target = self._first_target or self._prefetch_target
                 return bool(epoch != self._foreground_epoch or self._pause_bg or self._pending()
                             or (target and target != self.DEFAULT_KEY))
@@ -426,7 +441,7 @@ class PuzzleBank:
             def cancelled():
                 with self._worker_cv:
                     if task.promoted.is_set():
-                        return False
+                        return task.request_epoch != self._request_epoch
                     return bool(epoch != self._foreground_epoch
                                 or not (self._first_target or self._prefetch_enabled)
                                 or self._pause_bg or self._pending()
@@ -1013,6 +1028,7 @@ class PuzzleBank:
         cuts = [dict(kind="discard", tile=c["mjai"].get("pai"))
                 for c in all_cands if c["mjai"]["type"] in ("dahai", "reach")]
         uke_cache, previews = discard_maps(board, cuts, vis_counts, shanten, state)
+        waits, wait_options, missing = table_waits(board, shanten, waits, previews)
         cue = puzzle_trigger_cue(kyoku_events, pov_seat, board, all_cands)
         all_legal = self._build_options(all_cands, board, max_q, uke_cache, vis_counts, actual_idx)
         by_id = {option["action_id"]: option for option in all_legal}
@@ -1053,6 +1069,8 @@ class PuzzleBank:
             "num_choices": 0 if is_free else len(cands),
             "shanten": shanten,
             "waits": waits,
+            "wait_options": wait_options,
+            "no_yaku_waits": missing,
             "at_furiten": at_furiten,
             "board": board,
             "hidden_hands": extract_hidden_hands(env_snap, pov_seat) if env_snap is not None else {},
@@ -1392,15 +1410,27 @@ class PuzzleBank:
         num_choices = self._normalize_num_choices(num_choices)
         key = (stage, num_choices, level)
         with self._worker_cv:
+            # Signal the current owner before waiting for the generation lane.
+            # Even an immediate ready hit supersedes a slower previous request.
+            self._request_epoch += 1
+            req_epoch = self._request_epoch
+            self._worker_cv.notify_all()
             ready = self._dequeue(key)
             if ready is not None:
                 self._first_target = None
                 self._prefetch_target = key
                 self.start_worker()
                 return ready
-        with self._request_lock, self.pause_background(key) as task:
+
+        def cancelled():
+            with self._worker_cv:
+                return req_epoch != self._request_epoch
+
+        with self._request_lock, self.pause_background(key, req_epoch) as task:
             with self._worker_cv:
                 self._worker_cv.wait_for(lambda: not self._prefetch_active)
+                if cancelled():
+                    raise PuzzleSuperseded()
                 ready = task.claimed if task is not None else None
                 if ready is None:
                     ready = self._dequeue(key)
@@ -1408,7 +1438,17 @@ class PuzzleBank:
                 if ready is None and task is not None and task.exhausted:
                     raise RuntimeError(self.NO_LESSON)
             if ready is None:
-                ready = self._build_one_puzzle(stage, num_choices, level=level)[0]
+                try:
+                    built = self._build_one_puzzle(stage, num_choices, cancel_check=cancelled, level=level)
+                except InterruptedError:
+                    if cancelled():
+                        raise PuzzleSuperseded() from None
+                    raise
+                if cancelled():
+                    raise PuzzleSuperseded()
+                if not built:
+                    raise RuntimeError(self.NO_LESSON)
+                ready = built[0]
         self.start_worker()
         return ready
 

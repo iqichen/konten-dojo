@@ -755,6 +755,7 @@
     padding: 2px 8px; border-radius: 99px; font-weight: 700;
   }
   .hand-status .tenpai-pill { background: #28473d; border-color: #557e6a; color: #c5e6cd; }
+  .tenpai-pill.no-yaku { background:rgba(148,163,184,.18); border-color:rgba(148,163,184,.5); color:#cbd5e1; }
   .hand-status .furiten-pill, .backtrack-pill {
     font-size: 12px; padding: 1px 7px; border-radius: 99px;
     color: #edb0a9; background: #492728; border: 1px solid #804346;

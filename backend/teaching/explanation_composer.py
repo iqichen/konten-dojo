@@ -46,6 +46,10 @@ def _native_card(view, c, ar, ur, evidence):
         note = next(iter(exp["dama"].values()))
         if note and note.get("summary"):
             shape += "，" + note["summary"]
+    for side, action in (("ai", a), ("user", b)):
+        missing = c.get(side+"_no_yaku_waits")
+        if missing:
+            shape += f"，{action}后{'、'.join(TILE_CN[t] for t in missing)}通常无役"
     topic = ("立直抉择" if ar != ur else "押退判断" if focus == "防守" else
              "听口取舍" if min(sa, sb) == 0 else "手牌路线" if focus in ("打点", "路线") else "牌效何切")
     theme = {"防守": "防守避铳", "打点": "打点取舍", "路线": "和牌路线", "和率": "和牌率"}.get(focus, "综合取舍")
