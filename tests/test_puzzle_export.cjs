@@ -418,13 +418,13 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.0.1 and userscript 5.0 share the Satori model", () => {
+test("dojo 5.0.2 and userscript 5.0 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.0.1 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.0\.1<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.0.2 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.0\.2<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
     assert.match(plugin, /@description.*魂天道场 5\.0\.0，/);
@@ -433,10 +433,10 @@ test("dojo 5.0.1 and userscript 5.0 share the Satori model", () => {
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.0.1"));
+  assert.ok(assets.includes("js/table.js?v=5.0.2"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.0.1", file);
+    assert.equal(query, "v=5.0.2", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -575,9 +575,8 @@ test("four leaders plus only an outside pick, radar defaults and local switching
       assert.ok(Math.abs(y-95+r*Math.cos(angle)) < .01);
     });
   }
-  assert.equal(render(extra).match(/即铳 /g).length, 5);
-  assert.equal(render(a).match(/即铳 /g).length, 4);
-  assert.match(render(a),/pz-cut-risk warn">即铳 3.0%/);
+  assert.doesNotMatch(render(extra),/pz-cut-risk|即铳 /);
+  assert.doesNotMatch(render(a),/pz-cut-risk|即铳 /);
   assert.doesNotMatch(ui.puzzleRadar(data,[a,b],b),/即铳 \d/);
   const row = {dataset:{compare:String(c.action_id)}};
   ui.renderPuzzleAnswer = () => {};
@@ -585,21 +584,21 @@ test("four leaders plus only an outside pick, radar defaults and local switching
   row.onclick();
   assert.equal(points()[0],before[0]);
   assert.notEqual(points()[1],before[1]);
-  assert.equal(render(a).match(/即铳 /g).length, 4);
+  assert.doesNotMatch(render(a),/pz-cut-risk|即铳 /);
   delete c.p_deal_in_now;
-  assert.equal(render(a).match(/即铳 /g).length, 3);
+  assert.doesNotMatch(render(a),/pz-cut-risk|即铳 /);
   assert.doesNotMatch(ui.puzzleScores(data,[{...a,mjai_type:"pon"}],a,null,[]),/即铳/);
   const close = [.007,.004,.006,.002];
   close.forEach((p,i) => { data.ranked[i].p_deal_in_now = p; });
-  assert.equal(render(a).match(/即铳 /g).length, 4);
-  assert.equal(render(extra).match(/即铳 /g).length,5);
+  assert.doesNotMatch(render(a),/pz-cut-risk|即铳 /);
+  assert.doesNotMatch(render(extra),/pz-cut-risk|即铳 /);
   const riskRows = (p, mjai_type = "dahai") => ui.puzzleScores(data,
     [{...a,p_deal_in_now:.01},{...b,mjai_type,p_deal_in_now:p}],a,null,[]);
-  assert.equal(riskRows(.02999).match(/即铳 /g).length,2);
-  assert.equal(riskRows(.03).match(/即铳 /g).length,2);
-  assert.equal(riskRows(.9,"pon").match(/即铳 /g).length,1);
+  assert.doesNotMatch(riskRows(.02999),/pz-cut-risk|即铳 /);
+  assert.doesNotMatch(riskRows(.03),/pz-cut-risk|即铳 /);
+  assert.doesNotMatch(riskRows(.9,"pon"),/pz-cut-risk|即铳 /);
   assert.match(render(a),/pz-radar/);
-  assert.match(riskRows(.0001,"reach"),/即铳 ＜0.1%/);
+  assert.doesNotMatch(riskRows(.0001,"reach"),/即铳/);
   assert.match(ui.puzzleRadar(data,[a,b],{...b,mjai_type:"reach"}),/<polygon/);
   c.teaching_axes = null;
   assert.doesNotMatch(render(a),/pz-radar/);
@@ -648,7 +647,7 @@ test("quiet hands keep instant rates and routes without negligible losses or sea
   const html = ui.puzzleDiffCard(pz,a,[],null);
   assert.match(html,/避大铳与损失控制[^<]*3717点/);
   assert.doesNotMatch(html.replace(/<title>[^<]*<\/title>/g,""),/3717|分家危险度|pz-model-facts|AI 预估|80盘/);
-  assert.match(html,/即铳 ＜0\.1%/);
+  assert.doesNotMatch(html,/pz-cut-risk/);
   assert.equal(html.match(/pz-public-metric/g).length,4);
   assert.equal(html.match(/>模拟500盘</g).length,1);
   assert.match(html,/和牌路线分布/);
@@ -679,7 +678,9 @@ test("saved simulation results are shown only for the selected comparison", asyn
   const instant = ui.publicEvidence(pz,a);
   assert.equal(instant.match(/pz-public-metric/g).length,4);
   assert.equal(instant.match(/pz-outcomes/g).length,2);
-  assert.match(instant.replace(/<[^>]+>/g,""),/攻防净差[^]*-80点[^]*攻 -30 · 防 -50[^]*和牌率[^]*6300[^]*即铳率[^]*向听数[^]*立直·高立直·速默听副露·高副露·速/);
+  assert.match(instant.replace(/<[^>]+>/g,""),/攻防净差[^]*\+80点[^]*攻 \+30 · 防 \+50[^]*和牌率[^]*6300[^]*即铳率[^]*向听数[^]*立直·高立直·速默听副露·高副露·速/);
+  assert.match(ui.publicEvidence({...pz,live:true,agreed:true},a),/class="positive">\+80点/);
+  assert.match(ui.publicEvidence(pz,b).replace(/<[^>]+>/g,""),/-80点\s*攻 -30 · 防 -50/);
   assert.equal(instant.match(/>模拟500盘</g).length,1);
   assert.doesNotMatch(instant,/80盘|AI 预估/);
   delete b.relative_pt;
@@ -927,7 +928,7 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   assert.equal(requests.length,0);
   assert.equal(box.innerHTML.match(/pz-score-row/g).length,2);
   assert.match(box.innerHTML,/防守合理[^]*pz-legend[^]*playDeepBtn[^]*500盘[^]*pz-radar[^]*AI解析/);
-  assert.equal(box.innerHTML.match(/pz-cut-risk/g).length,2);
+  assert.doesNotMatch(box.innerHTML,/pz-cut-risk/);
   ui.triggerDeepRollout(true);
   assert.deepEqual(requests[0][1],{puzzle_id:"live:one",n:500,other_id:pick.action_id});
   assert.match(box.innerHTML,/模拟中（0\/500）…[^]*取消模拟/);

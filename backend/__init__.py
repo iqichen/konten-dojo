@@ -1,5 +1,5 @@
 """Konten Dojo application. Importing this package never loads a model."""
 from pathlib import Path
 
-APP_VERSION = "5.0.1"
+APP_VERSION = "5.0.2"
 ROOT = Path(__file__).resolve().parent.parent

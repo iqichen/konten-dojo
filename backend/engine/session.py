@@ -378,7 +378,14 @@ class GameSession:
         evs = list(obs.new_events())
         declaring = p == self.human_seat and self._round_eval["reach_choice"] is not None
         # Keep the native event stream current even when a heuristic picks the discard.
-        coach = p == self.human_seat and not fast_only and not declaring and len(obs.legal_actions()) > 1
+        legal = obs.legal_actions() if p == self.human_seat else ()
+        # The first forced draw can carry reach_accepted in this very batch.
+        auto_draw = (
+            len(legal) == 1 and self.auto_riichi_tsumogiri and not declaring
+            and legal[0].action_type == riichienv.ActionType.DISCARD
+            and (self.states[p].self_riichi_accepted or getattr(self.states[p], "self_riichi_declared", False))
+        )
+        coach = auto_draw or (not fast_only and not declaring and len(legal) > 1)
         self.states[p].update_events(evs, encode_last=coach, need_outcome=coach, sequence=self._step_id)
         self.states[p].sync_rules(self.env)
         self._synced_step[p] = self._step_id
@@ -612,6 +619,9 @@ class GameSession:
             log_before = self.mjai_cursor
             actions = {}
             if h in self.obs_map and self._is_human_auto_riichi_tsumogiri():
+                # Preserve the draw's defense before the discard advances the state.
+                snap = reconstruct_kyoku_state(self.env.mjai_log[self.kyoku_start_idx:])
+                self._refresh_table_danger(rotate_kyoku_state(snap, h), forced=True)
                 actions[h] = self.obs_map[h].legal_actions()[0]
             for p, obs in self.obs_map.items():
                 if p == h:
@@ -647,6 +657,12 @@ class GameSession:
                 decision = self.model.evaluate_state(self.states[h], h)
             self._human_eval_cache = (key, decision)
         return self._human_eval_cache[1]
+
+    def _refresh_table_danger(self, rot, *, forced):
+        decision = self._human_decision(forced=forced)
+        danger = build_table_danger(decision, rot["riichi_declared"], rot["human_hand"])
+        if danger is not None:
+            self._table_danger = danger
 
     def _review_human_choice(self, legal, chosen):
         """Freeze the public position before stepping, even on the final discard."""
@@ -848,10 +864,7 @@ class GameSession:
                 wait_counts.append({"pai": w, "rem": max(0, 4 - vis_counts[w34])})
 
         if legal_ui and not waiting_bots:
-            decision = self._human_decision(forced=len(legal_ui) == 1)
-            danger = build_table_danger(decision, rot["riichi_declared"], human_hand)
-            if danger is not None:
-                self._table_danger = danger
+            self._refresh_table_danger(rot, forced=len(legal_ui) == 1)
         ukeire_map, discard_previews = discard_maps(
             rot, [] if waiting_bots else legal_ui, vis_counts, shanten, self.states[h]
         )

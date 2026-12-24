@@ -273,16 +273,17 @@ function nativePt(value) {
   return Number.isFinite(value) ? value.toFixed(3)+" pt" : "—";
 }
 
-function outcomePanel(moves) {
+function outcomePanel(moves, pickedBest = false) {
   if (!moves.every(m => m.radar_v === 3 && m.attack)) return {body:"", routes:""};
   const pair = fn => instantPair(moves.map(fn));
   const cell = (name,main,note,hint) => `<div class="pz-public-metric" title="${evidenceText(hint)}">
     <div>${name}</div><strong>${main}</strong><small>${note}</small></div>`;
   const ref = moves[1] || moves[0];
   const ledger = ref.ledger_vs_best;
+  const flip = pickedBest && moves.length > 1;
   const sum = side => {
     const eff = ledger?.[side+"_eff"], val = ledger?.[side+"_val"];
-    return Number.isFinite(eff) && Number.isFinite(val) ? eff + val : NaN;
+    return Number.isFinite(eff) && Number.isFinite(val) ? (flip ? -1 : 1) * (eff + val) : NaN;
   };
   const attack = sum("attack"), defense = sum("defense");
   const net = attack + defense;
@@ -301,7 +302,7 @@ function outcomePanel(moves) {
   const part = n => `<span class="${tone(n)}">${signedPoints(n)}</span>`;
   const threats = moves.map(m => puzzleActionName(m)+" "+moveEvidence(m,true)).join(" ｜ ");
   const body = cell("攻防净差",`<span class="${tone(net)}">${value}</span>`,
-      "攻 "+part(attack)+" · 防 "+part(defense),"相对首选 · "+value) +
+      "攻 "+part(attack)+" · 防 "+part(defense),(flip ? "相对对照 · " : "相对首选 · ")+value) +
     cell("和牌率",pair(m => rateText(m.attack.total_win_prob) || "—"),
       "均 "+pair(m => m.attack.expected_win_points > 0 ? signedPoints(m.attack.expected_win_points) : "—"),"和牌平均打点") +
     cell("即铳率",pair(m => rateText(m.p_deal_in_now) || "—"),
@@ -348,7 +349,7 @@ function publicEvidence(target, pick, radar = "", other, hasLesson = false) {
   const notice = ready && !detailFolded ? rolloutNotice(target, rows) : "";
   const foldBtn = live ? `<button type="button" class="live-fold live-detail-fold" onclick="toggleLiveDetail()"
     aria-expanded="${!detailFolded}" aria-label="${detailFolded ? "展开" : "收起"}详情">${detailFolded ? "▸" : "▾"}</button>` : "";
-  const {body, routes} = detailFolded ? {body:"", routes:""} : outcomePanel(moves);
+  const {body, routes} = detailFolded ? {body:"", routes:""} : outcomePanel(moves, pick && actionKey(pick) === actionKey(first));
   return `<section class="pz-comparison" aria-label="${target.puzzle_id ? "模拟，" + labels.join(" / ") : "六维对比"}">
     <div class="pz-comparison-head">
       <div class="pz-legend">${key}</div>
@@ -450,8 +451,6 @@ function puzzleScores(target, choices, pick, other, dt, diff) {
       shape = sh ? `${sh}向听·${count}枚` : `${furiten ? "振听" : "听牌"}·余${count}枚`;
     }
     const p = o.p_deal_in_now;
-    const risk = isCut && validRisk(p) && !(o.mjai_type === "reach" && o.radar_v !== 3 && p === 0)
-      ? `<span class="pz-cut-risk${p >= .03 ? " warn" : ""}">即铳 ${rateText(p)}</span>` : "";
     const facts = pressure || p >= .03 ? moveEvidence(o) : "";
     const control = i && !target.live ? `role="button" tabindex="0" data-compare="${actionKey(o)}" aria-pressed="${other === o}"` : "";
     return `<div class="pz-score-row pz-choice ${grade}${i === 0 ? " first" : ""}${mine ? " mine" : ""}" ${control}>
@@ -459,7 +458,7 @@ function puzzleScores(target, choices, pick, other, dt, diff) {
         ${letter ? `<small>${evidenceText(letter)}</small>` : ""}${tile}<b>${evidenceText(action)}</b></span>
         ${tag ? `<em>${tag}</em>` : ""}</div>
       <div class="pz-score-weight">
-        <span class="pz-score-info"><span class="pz-score-shape">${shape}</span>${risk}</span>
+        <span class="pz-score-info"><span class="pz-score-shape">${shape}</span></span>
         <span class="pz-score-grade ${grade}">${puzzleGradeLabel(grade)}</span>
         <strong>${percent == null ? "—" : percent + "%"}</strong>
         <span class="pz-score-track" aria-hidden="true"><i style="width:${width}%"></i></span>
