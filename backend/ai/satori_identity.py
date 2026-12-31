@@ -3,11 +3,8 @@ import re
 import sys
 from typing import Final
 
-from backend import ROOT
+from backend import MODEL_DISPLAY_NAME, MODEL_TAG, MODEL_VERSION, ROOT
 
-MODEL_VERSION: Final = "3.1"
-MODEL_TAG: Final = f"satori-{MODEL_VERSION}"
-MODEL_DISPLAY_NAME: Final = f"Satori {MODEL_VERSION}"
 DEFAULT_BOT: Final = "C"
 
 WIN_RELEASE_TAG: Final = MODEL_TAG

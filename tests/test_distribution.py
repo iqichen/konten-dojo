@@ -26,7 +26,7 @@ class Distribution(unittest.TestCase):
 
     def test_release_identity(self):
         html = index().body.decode()
-        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.4.3", "satori-3.1"))
+        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.4.4", "satori-3.1"))
         self.assertEqual(app.version, APP_VERSION)
         self.assertIn(f"魂天道场 v{APP_VERSION} · {MODEL_DISPLAY_NAME}", html)
         self.assertEqual(MajsoulImportJobReq(model_tag=MODEL_TAG).model_tag, MODEL_TAG)

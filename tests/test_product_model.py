@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from backend.replay import paipu_store as store
 from backend.api import server
@@ -25,13 +25,15 @@ class StartupContract(unittest.IsolatedAsyncioTestCase):
                                        ("cuda", "1", False)):
             with (self.subTest(device=device, skip=skip),
                   patch.dict(os.environ, SATORI_DEVICE=device, DOJO_SKIP_WARMUP=skip),
-                  patch.object(SatoriModel, "get") as get, patch("uvicorn.run") as run,
+                  patch.object(SatoriModel, "get") as get, patch("uvicorn.Server") as server_cls,
+                  patch("uvicorn.Config") as config, patch.object(launcher, "PORT", 0),
                   patch.object(launcher.threading, "Thread") as thread,
                   patch.object(launcher.sys, "argv", ["dojo"]),
                   patch.object(launcher.logging, "getLogger"), patch("builtins.print")):
                 launcher.main()
                 get.assert_not_called()
-                run.assert_called_once_with(server.app, host="127.0.0.1", port=8765)
+                config.assert_called_once_with(server.app, host="127.0.0.1", port=0)
+                server_cls.return_value.run.assert_called_once_with(sockets=[ANY])
                 if expected and sys.platform != "darwin" and find_spec("torch") is not None:
                     thread.assert_called_once_with(target=launcher._preimport_torch,
                                                    name="torch-import", daemon=True)
